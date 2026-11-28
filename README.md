@@ -419,6 +419,23 @@ Five paired release runs compared Milestone 4 with commit `443d177` on the Linux
 
 In the paired persistence runs, the dense fixture's median open time went from 65.32 to 64.72 ms, the first CPU raster from 2.66 to 2.60 ms, and a changed PDF commit from 406.50 to 401.56 ms.
 
+### 1.5.1 stabilization benchmarks
+
+Five alternating release runs on the same Linux desktop and Btrfs volume compared the current branch with the archived pre-Milestone 4 benchmark build. All results are medians in milliseconds.
+
+| Operation | Archived build | 1.5.1 branch |
+|---|---:|---:|
+| Open dense PDF and load study data | 87.46 | 87.22 |
+| Reopen dense PDF with study data | 115.48 | 110.47 |
+| Changed PDF commit, dense fixture | 433.29 | 416.03 |
+| Unchanged PDF commit, dense fixture | 5.01 | 4.42 |
+| 120 idle checkpoint checks | 2,103.59 | 0.00421 |
+| 30 reading-position updates and flush | 232.03 | 7.44 |
+| First PDF search index request | 79.67 | 0.054 |
+| First PDF search index ready | 79.67 | 79.35 |
+
+Dense PDF open and reopen times were higher than the historical measurements on both builds. The alternating runs showed similar open times and a modest improvement on reopen. These fixtures do not cover application startup, GPU upload or memory use.
+
 ### Manual release checks
 
 Use disposable copies of PDFs and media. Record the platform, display backend, scaling, window size, and whether each workflow passed.
@@ -426,8 +443,11 @@ Use disposable copies of PDFs and media. Record the platform, display backend, s
 1. **Document handling and recovery.** Open from Home, the file picker, a recent entry and a file drop. Edit notes, annotations and a sketch during Save, then switch, close and reopen. Try an invalid candidate and a PDF locked by another window. Force a write failure and exercise Retry and local-backup continuation. Terminate the app after a completed edit and verify recovery on reopen.
 2. **PDF exchange and page changes.** Save standard annotations, edit them in another viewer and reopen. Include an external edit that leaves the byte length unchanged. Insert, move and delete pages with notes, bookmarks, sketches, memos and transcript markers. Check recovery, signature prompts, compaction, and the PDF export variants using an independent reader.
 3. **Worker and audio state.** Switch documents and reorder a page while an image paste is pending. Record a memo, change pages before stopping, and verify the original page association. Exercise import, trim, transcription cancellation, missing FFmpeg or model files, and a denied audio-index write. Check that an unsuccessful replacement leaves the previous recording and index usable.
-4. **Workspace and input.** Check Wayland, X11 and Windows. Include the 560 × 400 minimum window, wide and portrait layouts, 100% and fractional scaling, all three densities, both topbar positions and auto-hide, horizontal and vertical tools, side and bottom notes, Book, Split and both presentation modes. Check text selection, wheel/trackpad movement, focus, Escape, undo and redo in PDF, Sketch and Markdown.
-5. **Windows distribution.** Build on the Windows MSVC toolchain and test a clean install and an upgrade with existing data. Include Unicode and long paths, clipboard, file dialogs, an already-open PDF, and an external viewer holding the PDF open during save.
+4. **Workspace and input.** Check Wayland, X11 and Windows. Include the 560 × 400 minimum window, wide and portrait layouts, 100% and fractional scaling, all three densities, both topbar positions and auto-hide, horizontal and vertical tools, side and bottom notes, Book, Split and both presentation modes. Check text selection, wheel and trackpad movement, focus, Escape, and undo and redo in PDF, Sketch and Markdown. Paste a screenshot and a browser image into the PDF and into Notes, then crop a PDF image and undo the crop.
+5. **Tutorial and flashcards.** Start with a temporary configuration, dismiss the first-launch offer, and restart. Open Tutorial from Home, follow a contents link, and edit a sample note. Close the tutorial and verify that it stays out of Recent Documents and starts fresh next time. Review a free-recall card and a multiple-choice card. Try the displayed number keys and Enter, check that a missed card comes back, and check the panel at the minimum window size.
+6. **Windows distribution.** Build on the Windows MSVC toolchain and test a clean install and an upgrade with existing data. Include Unicode and long paths, clipboard, file dialogs, an already-open PDF, and an external viewer holding the PDF open during save.
+
+The stabilization pass covered native Wayland startup with a PDF and XWayland smoke checks for first launch, tutorial reopening and disposal, keyboard flashcard review at the minimum window size, and the Slideshow + Notes transition. The full platform and device matrix remains to be run.
 
 Releases are built by GitHub Actions: pushing a `v*` tag builds the Windows installer and portable archive and creates a **draft** release to complete and publish by hand.
 
@@ -508,8 +528,6 @@ The result is a single study document combining the original lecture material, y
 
 ### Planned in next releases
 
-**Documents and export**
-- [x] Alternative export layouts for pages with notes: notes on a following page, notes below the page, or notes as PDF comments.
 - [ ] Add SHA256 verification to model downloads (installer, `install.sh` and `install.ps1`).
 
 

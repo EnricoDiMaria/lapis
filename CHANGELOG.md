@@ -17,7 +17,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Use repeated `A:` lines for multiple-choice flashcards. Lapis treats the first answer as correct, shuffles the choices on each attempt, and requeues missed cards.
 - Center the Notes header and keep the hover Exit control in Slideshow + Notes. Double-click the divider to fit the page and notes together. Returning to a reading view opens Notes.
-- Choose export content from a dropdown and the destination from a Save dialog. PDF and Markdown export dialogs start in the source PDF's folder.
+- Choose export content from a dropdown and the destination from a Save dialog. For regular documents, PDF and Markdown export dialogs start in the source PDF's folder.
 - Use CommonMark for printable notes, including tables, nested lists, task lists, footnotes, and reference links. Embed available Unicode glyphs for the same math notation used in the notes preview. Use “page” in labels and export headings.
 - Use shared styling for notes and annotation controls. Center their icons using the visible glyph bounds.
 - Share annotation controls across the horizontal toolbar and vertical rail. Keep color swatches visible on the horizontal bar when they fit, with popups for controls that need more room.
@@ -25,9 +25,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep the tutorial's section names distinct from the first lesson in each outline group.
 - Wrap long outline and bookmark titles within the sidebar so switching tabs preserves its width.
 - Read the clipboard in the background on Ctrl+V key-down so fast taps paste browser images once. On Linux, the clipboard fallback also reads JPEG and WebP.
-- Render `::` flashcards as blocks in printed notes, matching the notes preview.
+- Render free-recall and multiple-choice flashcards as blocks in printed notes, matching the notes preview.
 - Preserve the topbar and image control cursors over PDF content. Export textboxes once as native PDF annotations. Give note comments a valid PDF timestamp and omit the generic author label.
 - Keep navigation and the File and Notes menus reachable in narrow windows by moving controls into overflow as space runs out.
 - Detect same-size external PDF edits using a content checksum. Keep untouched native annotations and acknowledge an external revision after its annotations have been imported and backed up. Validate page rewrites and check for competing changes before publication.
@@ -44,6 +45,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Development
 
+- Recorded release benchmark results and extended the manual checklist to cover tutorial disposal, flashcard keyboard review, and image clipboard and crop workflows.
 - Isolated disk-backed tests from installed app data and other tests on Linux and Windows.
 - Added regression coverage for document switching, audio-index retry, raw recording recovery, and native PDF annotations. Extended qpdf validation to page changes and both PDF export paths.
 - Added a repeatable persistence benchmark and manual release checklist. Documented the Rust 1.95 dependency minimum.

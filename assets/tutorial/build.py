@@ -119,10 +119,11 @@ def lesson_link(x, y, title, number):
 def page(number, topic=None, intro=None, guide_section=""):
     key = f"lesson-{number}"
     c.bookmarkPage(key)
-    if number == 2:
-        c.addOutlineEntry("Reading and study", key)
-    if number == MORE_TOPICS:
-        c.addOutlineEntry("More tools", key)
+    group = {2: "Reading and study", MORE_TOPICS: "More tools"}.get(number)
+    if group:
+        group_key = f"group-{number}"
+        c.bookmarkPage(group_key)
+        c.addOutlineEntry(group, group_key)
     c.addOutlineEntry(LESSONS[number - 1], key, level=int(number > 1))
     panel(0, 0, W, H, color=PAPER, radius=0)
     if topic:

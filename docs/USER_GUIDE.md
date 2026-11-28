@@ -839,7 +839,7 @@ If multiple sections refer to the same page, their content is combined.
 
 ### Exporting notes
 
-Use **FILE → Export Raw Notes** to save a Markdown file with notes ordered by page. The Save dialog starts in the PDF's folder. Choose a different destination in the dialog if needed.
+Use **FILE → Export Raw Notes** to save a Markdown file with notes ordered by page. The Save dialog starts in the PDF's folder for regular documents. When exporting the tutorial, choose a folder outside its disposable session.
 
 ### Exporting a PDF
 
@@ -851,7 +851,7 @@ Use **FILE → Export PDF (…)**. The label shows what will be exported; change
 | **Notes only** | Pages with notes in the selected layout. | `<name>_notes.pdf` |
 | **Annotations + notes** | Pages with annotations and notes. | `<name>_annotated_notes.pdf` |
 
-The Save dialog starts in the original PDF's folder. Choose any destination in the dialog. Set the notes placement under **Settings → Export & PDF → PDF export options → Notes layout**.
+The Save dialog starts in the source PDF's folder for regular documents. When exporting the tutorial, choose a folder outside its disposable session. Set the notes placement under **Settings → Export & PDF → PDF export options → Notes layout**.
 
 | Notes layout | Placement |
 |---|---|

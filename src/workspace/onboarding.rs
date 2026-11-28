@@ -205,8 +205,10 @@ mod tests {
         app.open_tutorial(&ctx);
         assert_eq!(app.total_pages, 14);
         assert_eq!(app.outline.len(), 3);
+        assert_eq!(app.outline[1].title, "Reading and study");
         assert_eq!(app.outline[1].children.len(), 8);
         assert_eq!(app.outline[1].children[2].page, Some(4));
+        assert_eq!(app.outline[2].title, "More tools");
         assert_eq!(app.outline[2].children.len(), 5);
         let first = app.pdf_path.clone();
         let first_key = crate::docid::resolve_key(&first);
