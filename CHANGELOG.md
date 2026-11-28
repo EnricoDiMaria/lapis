@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Open the offline **Tutorial** using the book button beside Settings on Home. New users see a one-time popup. The tutorial has topic-based walkthroughs, editable examples, and links to the User Guide. Each session starts fresh and is cleared on close.
 - Crop a pasted image by dragging its borders with the Crop button next to Delete. Each crop can be undone.
 - Export notes beside the original page, below it, on following pages, or as PDF comments. **Side by side, then notes only** continues long notes on full-width pages. In the comments layout, images and sketches remain printable on following pages.
 - Reveal the laser pointer toggle at the bottom center of either slideshow mode. The pointer appears as a red laser spot over the PDF.
@@ -14,6 +15,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Use repeated `A:` lines for multiple-choice flashcards. Lapis treats the first answer as correct, shuffles the choices on each attempt, and requeues missed cards.
 - Center the Notes header and keep the hover Exit control in Slideshow + Notes. Double-click the divider to fit the page and notes together. Returning to a reading view opens Notes.
 - Choose export content from a dropdown and the destination from a Save dialog. PDF and Markdown export dialogs start in the source PDF's folder.
 - Use CommonMark for printable notes, including tables, nested lists, task lists, footnotes, and reference links. Embed available Unicode glyphs for the same math notation used in the notes preview. Use “page” in labels and export headings.

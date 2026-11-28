@@ -2891,11 +2891,13 @@ impl Lapis {
         let (tx, cancel) = self.new_asr_job();
         let w_ctx = ctx.clone();
 
+        let tutorial = self.tutorial_session.clone();
         thread::spawn(move || {
             audio::transcribe_lecture(&model_dir, &wav_path, &cancel, &mut |msg| {
                 let _ = tx.send(msg);
                 w_ctx.request_repaint();
             });
+            drop(tutorial);
         });
     }
 
@@ -2917,8 +2919,10 @@ impl Lapis {
         let (pdf, total, notes) = (self.pdf_path.clone(), self.total_pages, self.notes.clone());
         let (tx, cancel) = self.new_asr_job();
         let ctx = ctx.clone();
+        let tutorial = self.tutorial_session.clone();
         thread::spawn(move || {
             let texts = extract_slide_texts(&pdf, total, &notes);
+            drop(tutorial);
             idx.align_to_slides(&texts, (lo, hi));
             let msg = if cancel.load(std::sync::atomic::Ordering::Relaxed) {
                 audio::AsrJobResult::Cancelled
@@ -2973,8 +2977,10 @@ impl Lapis {
 
         let (tx, cancel) = self.new_asr_job();
         let w_ctx = ctx.clone();
+        let tutorial = self.tutorial_session.clone();
         thread::spawn(move || {
             let msg = audio::transcribe_memo(&model_dir, &wav_path, filename, &cancel);
+            drop(tutorial);
             let _ = tx.send(msg);
             w_ctx.request_repaint();
         });

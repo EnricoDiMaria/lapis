@@ -38,6 +38,12 @@ Once a document is loaded, Lapis provides a workspace containing the PDF viewer,
 
 The current document is the context for your work: notes, annotations, bookmarks, and associated audio information are organized around its pages.
 
+### Lapis Tutorial
+
+On the first visit to Home, new users see a **New to Lapis?** popup. Choose **Open tutorial** to open a real PDF with examples, or choose **Skip**. Pick a topic from the contents or the Outline. Each walkthrough links to the relevant section of this guide. The PDF works offline, and the transcription tools themselves require the Parakeet model.
+
+The **Tutorial** button beside Settings starts a fresh practice session every time. You can annotate the PDF and edit its sample notes and sketches. Lapis clears those edits when you close the tutorial. To keep your work, export it to a folder of your choice.
+
 ### Saving your work
 
 Use the Save action or its keyboard shortcut to save notes and annotations. PDF commits run on a background worker. The workspace stays visible and editable while saving, with toast-only feedback. Closing or switching waits for all current edits to be committed. Inserting, deleting, reordering or compacting PDF pages is temporarily unavailable during the commit. Page insertion, deletion and reordering also wait until audio recording or transcription has finished. If a PDF commit fails, retry, keep working, or continue with the local backup only when the backup was successfully written.
@@ -609,35 +615,46 @@ Lapis includes a flashcard trainer that extracts supported question-and-answer p
 Open it using the **Flashcards** toolbar button or the corresponding Command Palette action.
 
 <p align="center">
-  <img src="images/13-flashcards-trainer.png" alt="Flashcards active recall trainer" width="85%">
+  <img src="images/13-flashcards-trainer.png" alt="A free-recall card in the Flashcards trainer" width="85%">
 </p>
 
-The trainer allows you to review cards, reveal answers, and track your study progress. The Flashcards toolbar button can show a notification dot when the document contains flashcards; **Settings → Tools & Study → Active recall** lets you hide the dot without hiding the button.
+The trainer supports free recall and multiple choice. The Flashcards toolbar button can show a notification dot when the document contains flashcards. **Settings → Tools & Study → Active recall** lets you hide the dot while keeping the button visible.
 
 ### Creating flashcards from notes
 
 Lapis recognizes supported question-and-answer formats in your notes.
 
-One supported format is:
+For a free-recall card, write the question and answer on one line.
 
 ```markdown
 What is the function of mitochondria? :: ATP production through cellular respiration.
 ```
 
-Another supported format is:
+Use a `Q:` block with one `A:` for a free-recall answer that spans several lines.
 
 ```markdown
 Q: What is the function of mitochondria?
 A: ATP production through cellular respiration.
 ```
 
-Write these patterns in the notes associated with your document, then open the Flashcards trainer. Separators inside code and LaTeX are ignored, so `std::vector` or `$a::b$` alone never creates a card. You can still use Markdown and math in a card, for example `` `word` :: Definition `` or `$x^2$ :: Square`. Preview displays the same recognized cards as styled callouts, including fenced code and display math in Q/A answers.
+For multiple choice, write each option on its own `A:` line. **The first answer is always correct.** Write the other choices after it, and put a blank line between cards.
+
+```markdown
+Q: What is the main role of mitochondria in a cell?
+A: Producing ATP
+A: Storing most of the cell's DNA
+A: Assembling proteins on ribosomes
+```
+
+Write cards in any page's Notes. Use **Refresh** in the trainer after editing them. **Help** in the trainer also shows the syntax.
+
+You can use Markdown, fenced code and LaTeX in questions and answers. A marker inside code or math is treated as part of that content. Notes Preview shows multiple-choice cards as callouts with the correct answer and the other choices.
 
 ### Reviewing cards
 
-The trainer presents questions and allows you to reveal their answers.
+On a free-recall card, think of an answer, then choose **Show Answer** and rate your recall with **Again**, **Good**, or **Easy**.
 
-Use the available review controls to track whether you remembered each card.
+On a multiple-choice card, the trainer shuffles the choices on each attempt. Click an answer or press its displayed number from `1` to `9` to see whether you got it right. Press `Enter` or click **Next card** to advance. Missed cards return to the end of the queue for another attempt.
 
 ### Anki export
 
@@ -645,7 +662,7 @@ Lapis can export supported flashcards to an Anki-compatible TSV file.
 
 Use the **Export Flashcards to Anki (.tsv)** action in the Command Palette.
 
-The resulting file can be imported into Anki for spaced-repetition review.
+Import the TSV into Anki for spaced-repetition review. Multiple-choice cards list the shuffled choices on the front and put the correct answer on the back.
 
 ### Occlusion-based recall
 
@@ -743,7 +760,9 @@ Named palettes are stored in `custom_themes.json` alongside the active `theme.js
 
 **Topbar** sets where the topbar sits and when it shows. **Position** moves it to the **Top** (default) or **Bottom** edge of the window; at the bottom its menus, the bookmark popup and the search popup open upwards, and notifications move up to stay clear of it. The annotation toolbar follows by default, but its edge can be set independently under **Tools & Study → Annotation toolbar**. The vertical rail stays on the right edge. **Auto-hide topbar** is described under [Auto-hide topbar](#auto-hide-topbar--altt). The command palette also has **Move Topbar to Bottom / Top**.
 
-**PDF & notes text** holds PDF dark mode, the notes font size and the custom notes font.
+Under **Appearance → PDF & notes text**, use **Notes font size** to resize the text in Notes. To choose a font, scroll to **Custom notes font**, click **Load Font (.ttf/.otf)…**, and select a font file. Lapis shows the active filename there. **Reset Font** switches back to the default. Keep the font file in place so Lapis can load it when you reopen the app.
+
+Use **PDF Dark Mode** in the same section to change how the PDF page is drawn. Change the size of printed notes in **Export & PDF**.
 
 ### Keybindings
 
@@ -844,7 +863,7 @@ The Save dialog starts in the original PDF's folder. Choose any destination in t
 
 Vector exports preserve selectable text, links, and the PDF outline. The raster fallback retains the same notes layouts and renders each original page on a 16:9 canvas. Textboxes remain editable PDF annotations in either export path. Hidden pages are omitted.
 
-Printed notes support CommonMark, including tables, nested and task lists, footnotes, code blocks, reference links, and local images. Flashcards written with `::` appear as blocks, as in Preview. Relative image paths resolve from the original PDF's folder. Inline and display math use Lapis's LaTeX-to-Unicode formatting and an embedded font for supported glyphs. PDF readers display native comments as plain text, including the original Markdown.
+Printed notes support CommonMark, including tables, nested and task lists, footnotes, code blocks, reference links, and local images. Free-recall and multiple-choice flashcards appear as blocks, as in Preview. Relative image paths resolve from the original PDF's folder. Inline and display math use Lapis's LaTeX-to-Unicode formatting and an embedded font for supported glyphs. PDF readers display native comments as plain text, including the original Markdown.
 
 ### Original PDF
 

@@ -33,6 +33,7 @@ mod audio_session;
 mod document;
 mod frame;
 mod navigation;
+mod onboarding;
 mod pdf_text;
 mod save;
 #[cfg(test)]
@@ -215,6 +216,8 @@ struct ImageDrag {
 }
 
 pub(crate) struct Lapis {
+    show_tutorial_offer: bool,
+    tutorial_session: Option<Arc<crate::tutorial::PracticeSession>>,
     current_page: u32,
     target_page: u32,
     total_pages: u32,
@@ -384,6 +387,9 @@ pub(crate) struct Lapis {
     flashcards_deck: Vec<flashcards::Flashcard>,
     flashcard_idx: usize,
     flashcard_revealed: bool,
+    flashcard_choices: Vec<usize>,
+    flashcard_selected_choice: Option<usize>,
+    flashcard_attempt: u64,
     flashcard_sync_slide: bool,
     /// Session score counters: `(again_hard, good, easy)`
     flashcard_stats: (u32, u32, u32),
@@ -441,6 +447,7 @@ impl Lapis {
         let theme = SuiteTheme::load_or_init();
         theme.apply(&cc.egui_ctx);
         let app_state = AppState::load();
+        let show_tutorial_offer = !app_state.tutorial_offer_seen;
         theme.apply_density(&cc.egui_ctx, app_state.settings.ui_density);
 
         let (export_tx, export_rx) = channel::<Result<PathBuf, String>>();
@@ -453,6 +460,8 @@ impl Lapis {
         );
 
         let mut app = Self {
+            show_tutorial_offer,
+            tutorial_session: None,
             current_page: 1,
             target_page: 1,
             total_pages: 1,
@@ -594,6 +603,9 @@ impl Lapis {
             flashcards_deck: Vec::new(),
             flashcard_idx: 0,
             flashcard_revealed: false,
+            flashcard_choices: Vec::new(),
+            flashcard_selected_choice: None,
+            flashcard_attempt: 0,
             flashcard_sync_slide: false,
             flashcard_stats: (0, 0, 0),
             show_command_palette: false,
@@ -882,7 +894,9 @@ impl Lapis {
             .title("Export PDF")
             .filter("PDF", &["pdf"])
             .file_name(default_name);
-        if let Some(parent) = self.pdf_path.parent() {
+        if self.tutorial_session.is_none()
+            && let Some(parent) = self.pdf_path.parent()
+        {
             spec = spec.directory(parent);
         }
         self.dialogs.open(
@@ -925,6 +939,7 @@ impl Lapis {
             HashMap::new()
         };
 
+        let tutorial = self.tutorial_session.clone();
         thread::spawn(move || {
             let res = export::publish_export(
                 &source_path,
@@ -943,6 +958,7 @@ impl Lapis {
                     )
                 },
             );
+            drop(tutorial);
             match res {
                 Ok(_) => {
                     let _ = tx.send(Ok(out_path));
@@ -1025,7 +1041,9 @@ impl Lapis {
             .filter("Markdown", &["md"])
             .filter("Text", &["txt"])
             .file_name(default_name);
-        if let Some(parent) = self.pdf_path.parent() {
+        if self.tutorial_session.is_none()
+            && let Some(parent) = self.pdf_path.parent()
+        {
             spec = spec.directory(parent);
         }
         self.dialogs.open(
@@ -1043,6 +1061,14 @@ impl Lapis {
         }
         if doc_lock::canonical(path) == doc_lock::canonical(&self.pdf_path) {
             self.audio_toast("Choose a different file for the export");
+            return false;
+        }
+        if self
+            .tutorial_session
+            .as_ref()
+            .is_some_and(|session| session.contains(path))
+        {
+            self.audio_toast("Choose a folder outside the tutorial for the export");
             return false;
         }
         true

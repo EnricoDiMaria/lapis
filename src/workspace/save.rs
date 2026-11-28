@@ -24,6 +24,9 @@ impl Lapis {
         }
         let view_mode = self.reading_view_mode();
         self.saved_view_mode = view_mode;
+        if self.tutorial_session.is_some() {
+            return;
+        }
         let changed = self.app_state.upsert_recent(RecentFileEntry {
             path: self.pdf_path.clone(),
             name: self.pdf_name.clone(),
@@ -189,6 +192,10 @@ impl Lapis {
     }
 
     fn start_pdf_save(&mut self, after: AfterPdfSave, ctx: &egui::Context) {
+        if self.tutorial_session.is_some() && !matches!(&after, AfterPdfSave::Stay) {
+            self.complete_pdf_save(after, ctx);
+            return;
+        }
         self.finish_sketch_edit();
         if self.has_uncheckpointed_edits()
             && let Err(err) = self.sync_local_checkpoint()
@@ -268,16 +275,24 @@ impl Lapis {
                 self.toast_message = Some(("󰄬 Saved".into(), std::time::Instant::now()));
             }
             AfterPdfSave::Home => {
+                let tutorial = self.tutorial_session.is_some();
                 self.close_pdf();
-                self.toast_message = Some(("󰄬 Saved".into(), std::time::Instant::now()));
+                self.toast_message =
+                    (!tutorial).then(|| ("󰄬 Saved".into(), std::time::Instant::now()));
             }
             AfterPdfSave::Open(path) => {
-                self.toast_message = Some(("󰄬 Saved".into(), std::time::Instant::now()));
+                if self.tutorial_session.is_none() {
+                    self.toast_message = Some(("󰄬 Saved".into(), std::time::Instant::now()));
+                }
                 return self.open_pdf(path, ctx);
             }
             AfterPdfSave::Exit => {
-                self.save_session_state();
-                self.flush_session_state();
+                if self.tutorial_session.is_some() {
+                    self.close_pdf();
+                } else {
+                    self.save_session_state();
+                    self.flush_session_state();
+                }
                 // Send Close in the next frame, separate from any CancelClose command.
                 self.allow_window_close = true;
             }

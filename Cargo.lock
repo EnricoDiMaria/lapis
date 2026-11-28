@@ -2135,6 +2135,7 @@ dependencies = [
  "mupdf",
  "parakeet-rs",
  "pulldown-cmark",
+ "rand 0.9.5",
  "rfd",
  "rodio",
  "serde",

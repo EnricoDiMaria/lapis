@@ -988,6 +988,9 @@ pub fn get_backup_dir() -> PathBuf {
 }
 
 pub fn get_backup_path(pdf_path: &Path) -> PathBuf {
+    if let Some(dir) = crate::tutorial::session_dir_for(pdf_path) {
+        return dir.join("notes.json");
+    }
     get_backup_dir().join(format!("{}.json", crate::docid::resolve_key(pdf_path)))
 }
 
@@ -1255,13 +1258,14 @@ fn same_content(a: &DocData, b: &DocData) -> bool {
 /// When one version wins over the other, the loser is kept (if different and not empty) as
 /// `notes/<id>.conflict-<ms>.bak` (newest 5 kept) so a wrong choice never loses data.
 /// The `.bak` extension keeps these files out of the storage manager list.
-fn stash_conflict(key: &str, lost: &DocData, kept: &DocData) {
+fn stash_conflict(pdf_path: &Path, key: &str, lost: &DocData, kept: &DocData) {
     if (lost.notes.is_empty() && lost.annotations.is_empty() && lost.sketches.is_empty())
         || same_content(lost, kept)
     {
         return;
     }
-    let dir = get_backup_dir();
+    let dir = crate::tutorial::session_dir_for(pdf_path)
+        .map_or_else(get_backup_dir, Path::to_path_buf);
     if let Ok(json) = serde_json::to_string_pretty(lost) {
         let _ = fs::write(dir.join(format!("{key}.conflict-{}.bak", now_ms())), json);
     }
@@ -1376,17 +1380,17 @@ pub fn load_doc_data(pdf_path: &Path) -> DocData {
     let mut data = match (backup_opt, pdf_opt) {
         (Some(b), Some(p)) if b.rev > 0 && p.rev > 0 => {
             if p.rev > b.rev {
-                stash_conflict(&key, &b, &p);
+                stash_conflict(pdf_path, &key, &b, &p);
                 p
             } else {
                 if b.rev > p.rev {
-                    stash_conflict(&key, &p, &b);
+                    stash_conflict(pdf_path, &key, &p, &b);
                 }
                 b
             }
         }
         (Some(b), Some(p)) if b.rev == 0 && p.rev > 0 => {
-            stash_conflict(&key, &b, &p);
+            stash_conflict(pdf_path, &key, &b, &p);
             p
         }
         (Some(mut b), Some(p)) => {
@@ -3293,6 +3297,9 @@ pub fn original_backup_lookup(pdf_path: &Path) -> PathBuf {
 }
 
 fn original_backup_path_for(pdf_path: &Path, key: &str) -> PathBuf {
+    if let Some(dir) = crate::tutorial::session_dir_for(pdf_path) {
+        return dir.join("original.pdf");
+    }
     let fname = pdf_path
         .file_name()
         .and_then(|n| n.to_str())

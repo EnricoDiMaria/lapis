@@ -114,12 +114,25 @@ impl Lapis {
     }
 
     pub(super) fn open_pdf(&mut self, path: PathBuf, ctx: &egui::Context) -> bool {
+        self.open_pdf_with_tutorial(path, ctx, None)
+    }
+
+    pub(super) fn open_pdf_with_tutorial(
+        &mut self,
+        path: PathBuf,
+        ctx: &egui::Context,
+        tutorial: Option<Arc<crate::tutorial::PracticeSession>>,
+    ) -> bool {
+        let canonical = doc_lock::canonical(&path);
+        if tutorial.is_none() && crate::tutorial::session_dir_for(&canonical).is_some() {
+            self.audio_toast("Open the tutorial from Home");
+            return false;
+        }
         // Do not open a document already locked by another window.
         // Multiple instances would overwrite notes and annotations.
-        let same_doc =
-            self.has_pdf() && doc_lock::canonical(&path) == doc_lock::canonical(&self.pdf_path);
-        let new_lock = if same_doc && self.doc_lock.is_some() {
-            None // The current window already owns the lock.
+        let same_doc = self.has_pdf() && canonical == doc_lock::canonical(&self.pdf_path);
+        let new_lock = if tutorial.is_some() || (same_doc && self.doc_lock.is_some()) {
+            None
         } else {
             match doc_lock::acquire(&path) {
                 Ok(l) => Some(l),
@@ -170,6 +183,10 @@ impl Lapis {
             .unwrap_or_else(|| "Unknown".to_string());
 
         self.invalidate_page_jobs();
+        if self.tutorial_session.is_some() {
+            self.viewer.close();
+        }
+        self.tutorial_session = tutorial;
         self.single_page_wheel = SinglePageWheel::default();
         let doc_data = notes::load_doc_data(&path);
         self.notes = doc_data.notes;
@@ -217,6 +234,18 @@ impl Lapis {
             self.hidden_pages.clear();
             self.panel_sizes = PanelSizes::default();
         }
+        if self.tutorial_session.is_some() {
+            self.zoom_mode = ZoomMode::FitWidth;
+            self.zoom_scale = 1.0;
+            self.view_mode = ViewMode::SinglePage;
+            self.prev_view_mode = self.view_mode;
+            self.split_view_enabled = false;
+            self.pdf_dark_mode = false;
+            self.show_notes = false;
+            self.show_toc = false;
+            self.note_mode = NoteMode::Edit;
+            self.annotation_tool = AnnotationTool::Cursor;
+        }
         // Panels pick up this document's sizes when they are next shown.
         self.panel_apply = [true; 3];
         self.panel_seen = [None; 3];
@@ -235,6 +264,9 @@ impl Lapis {
         self.last_external_merge = None;
         self.pending_signed_page_op = None;
         self.pdf_path = path.clone();
+        if self.app_state.tutorial_offer_seen {
+            self.show_tutorial_offer = false;
+        }
         self.pdf_name = name;
         self.total_pages = total_pages;
         self.outline = outline;
@@ -267,6 +299,8 @@ impl Lapis {
         self.jump_lock_y = None;
         self.flashcards_deck.clear();
         self.flashcard_idx = 0;
+        self.prepare_flashcard();
+        self.show_flashcards_modal = false;
 
         self.save_session_state();
         self.flush_session_state();
@@ -310,6 +344,7 @@ impl Lapis {
         self.pdf_selection = None;
         self.selecting = false;
         self.viewer.close();
+        self.tutorial_session = None;
         self.notes.clear();
         self.annotations.clear();
         self.sketches.clear();
@@ -768,7 +803,7 @@ impl Lapis {
     }
 
     pub(super) fn finish_download_original_pdf(&mut self, dest: PathBuf) {
-        if !self.has_pdf() {
+        if !self.has_pdf() || (self.tutorial_session.is_some() && !self.can_export_to(&dest)) {
             return;
         }
         match notes::export_original_pdf(&self.pdf_path, &dest) {

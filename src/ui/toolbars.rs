@@ -593,7 +593,7 @@ impl Lapis {
         };
         if resp
             .on_hover_text(format!(
-                "Flashcards (parses '::' and 'Q:/A:' from notes) {}",
+                "Flashcards from Notes · free recall and shuffled Q/A choices{}",
                 has_cards_hover
             ))
             .clicked()

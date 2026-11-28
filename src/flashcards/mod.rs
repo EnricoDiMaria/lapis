@@ -1,8 +1,9 @@
-//! Parse and export study cards written in slide notes.
+//! Parse and export study cards written in page notes.
 
 use crate::markdown::{
     code_and_math_ranges, in_ranges, preprocess_markdown_math, preprocess_markdown_view,
 };
+use rand::seq::SliceRandom;
 use std::collections::HashMap;
 use std::fs;
 use std::io;
@@ -13,11 +14,32 @@ pub struct Flashcard {
     pub page: u32,
     pub front: String,
     pub back: String,
+    pub alternatives: Vec<String>,
 }
 
-/// Parses all slide notes to extract flashcards using either:
+impl Flashcard {
+    pub fn shuffled_choices(&self) -> Vec<usize> {
+        if self.alternatives.is_empty() {
+            return Vec::new();
+        }
+        let mut order: Vec<_> = (0..=self.alternatives.len()).collect();
+        order.shuffle(&mut rand::rng());
+        order
+    }
+
+    // Choice zero is always the first answer in the source, regardless of display order.
+    pub fn choice(&self, index: usize) -> &str {
+        if index == 0 {
+            &self.back
+        } else {
+            &self.alternatives[index - 1]
+        }
+    }
+}
+
+/// Parses page notes to extract flashcards using either:
 /// 1. Inline syntax: `Concept :: Definition`
-/// 2. Multi-line block syntax: `Q: Question...` followed by `A: Answer...`
+/// 2. Block syntax: `Q: Question...` followed by one or more `A: Answer...` lines
 pub fn extract_flashcards_from_notes(notes: &HashMap<u32, String>) -> Vec<Flashcard> {
     let mut cards = Vec::new();
     let mut sorted_pages: Vec<u32> = notes.keys().copied().collect();
@@ -82,6 +104,18 @@ fn extract_flashcards_from_page(page: u32, content: &str) -> Vec<Flashcard> {
         .collect()
 }
 
+fn question_marker(line: &str) -> Option<&str> {
+    ["Q:", "**Q:**", "D:"]
+        .iter()
+        .find_map(|marker| line.strip_prefix(marker))
+}
+
+fn answer_marker(line: &str) -> Option<&str> {
+    ["A:", "**A:**", "R:"]
+        .iter()
+        .find_map(|marker| line.strip_prefix(marker))
+}
+
 // The span covers the original source; the bool distinguishes inline and Q/A cards.
 fn flashcard_spans(page: u32, content: &str) -> Vec<(std::ops::Range<usize>, Flashcard, bool)> {
     let mut cards = Vec::new();
@@ -101,14 +135,70 @@ fn flashcard_spans(page: u32, content: &str) -> Vec<(std::ops::Range<usize>, Fla
         // `trimmed` is a subslice of `raw_line`.
         let base = line_off + (trimmed.as_ptr() as usize - raw_line.as_ptr() as usize);
 
-        let question_start = if !in_ranges(&skip, base) {
-            trimmed
-                .strip_prefix("Q:")
-                .or_else(|| trimmed.strip_prefix("**Q:**"))
-                .or_else(|| trimmed.strip_prefix("D:"))
-        } else {
-            None
-        };
+        let question_start = (!in_ranges(&skip, base))
+            .then(|| question_marker(trimmed))
+            .flatten();
+        // Prefer an explicit block over an inline separator in its question.
+        // Check `Q: ...` / `A: ...` block syntax
+        if let Some(q_start) = question_start {
+            let mut end = line_off + raw_line.len();
+            let mut question = q_start.trim().to_string();
+            let mut answers = Vec::<String>::new();
+
+            while let Some(&(next_off, next_raw)) = lines.peek() {
+                let next_trim = strip_list_marker(next_raw);
+                let lead = next_trim.as_ptr() as usize - next_raw.as_ptr() as usize;
+                // Markers inside a code block or math are content, not syntax.
+                let is_syntax = !in_ranges(&skip, next_off + lead);
+                if next_trim.is_empty() && !answers.is_empty() && !in_ranges(&skip, next_off) {
+                    break;
+                }
+                let a_start = is_syntax.then(|| answer_marker(next_trim)).flatten();
+                if (is_syntax && question_marker(next_trim).is_some())
+                    || (a_start.is_none()
+                        && find_outside(next_raw, next_off, "::", &skip).is_some())
+                {
+                    break;
+                }
+
+                let consumed = lines.next().unwrap().1.trim_end_matches(['\r', '\n']);
+                end = next_off + next_raw.len();
+                if let Some(a_start) = a_start {
+                    answers.push(a_start.trim().to_string());
+                } else if let Some(answer) = answers.last_mut() {
+                    if !answer.is_empty() {
+                        answer.push('\n');
+                    }
+                    answer.push_str(consumed);
+                } else if !consumed.is_empty() {
+                    if !question.is_empty() {
+                        question.push('\n');
+                    }
+                    question.push_str(consumed);
+                }
+            }
+
+            let mut answers = answers
+                .into_iter()
+                .map(|answer| answer.trim_end().to_string());
+            if !question.trim().is_empty()
+                && let Some(back) = answers.next()
+                && !back.trim().is_empty()
+            {
+                cards.push((
+                    line_off..end,
+                    Flashcard {
+                        page,
+                        front: question.trim().to_owned(),
+                        alternatives: answers.filter(|answer| !answer.trim().is_empty()).collect(),
+                        back,
+                    },
+                    false,
+                ));
+                continue;
+            }
+        }
+
         // Inline cards must not split a multiline math or code span.
         let line_end = line_off + raw_line.len();
         let first = skip.partition_point(|r| r.end <= line_off);
@@ -126,73 +216,9 @@ fn flashcard_spans(page: u32, content: &str) -> Vec<(std::ops::Range<usize>, Fla
                         page,
                         front: f.to_string(),
                         back: b.to_string(),
+                        alternatives: Vec::new(),
                     },
                     true,
-                ));
-                continue;
-            }
-        }
-
-        // 2. Check `Q: ...` / `A: ...` block syntax
-        if let Some(q_start) = question_start {
-            let mut end = line_off + raw_line.len();
-            let mut question = q_start.trim().to_string();
-            let mut answer = String::new();
-            let mut in_answer = false;
-
-            while let Some(&(next_off, next_raw)) = lines.peek() {
-                let next_trim = next_raw.trim();
-                let lead = next_raw.len() - next_raw.trim_start().len();
-                // Markers inside a code block or math are content, not syntax.
-                let is_syntax = !in_ranges(&skip, next_off + lead);
-                if next_trim.is_empty() && in_answer && !in_ranges(&skip, next_off) {
-                    break;
-                }
-                let a_start = if is_syntax {
-                    next_trim
-                        .strip_prefix("A:")
-                        .or_else(|| next_trim.strip_prefix("**A:**"))
-                        .or_else(|| next_trim.strip_prefix("R:"))
-                } else {
-                    None
-                };
-                if (is_syntax
-                    && (next_trim.starts_with("Q:")
-                        || next_trim.starts_with("**Q:**")
-                        || next_trim.starts_with("D:")))
-                    || (a_start.is_none()
-                        && find_outside(next_raw, next_off, "::", &skip).is_some())
-                {
-                    break;
-                }
-
-                let consumed = lines.next().unwrap().1.trim_end_matches(['\r', '\n']);
-                end = next_off + next_raw.len();
-                if let Some(a_start) = a_start {
-                    in_answer = true;
-                    answer.push_str(a_start.trim());
-                } else if in_answer {
-                    if !answer.is_empty() {
-                        answer.push('\n');
-                    }
-                    answer.push_str(consumed);
-                } else if !consumed.is_empty() {
-                    if !question.is_empty() {
-                        question.push('\n');
-                    }
-                    question.push_str(consumed);
-                }
-            }
-
-            if !question.is_empty() && !answer.is_empty() {
-                cards.push((
-                    line_off..end,
-                    Flashcard {
-                        page,
-                        front: question,
-                        back: answer,
-                    },
-                    false,
                 ));
             }
         }
@@ -306,15 +332,25 @@ pub fn export_flashcards_anki_tsv(
         .map(|c| if c.is_alphanumeric() { c } else { '_' })
         .collect();
 
+    let format_field = |text: &str| {
+        preprocess_markdown_math(text)
+            .trim_end()
+            .replace('\t', " ")
+            .replace("  \n", "<br>")
+            .replace('\n', "<br>")
+    };
     for c in cards {
-        let front_fmt = preprocess_markdown_math(&c.front)
-            .replace('\t', " ")
-            .replace("  \n", "<br>")
-            .replace('\n', "<br>");
-        let back_fmt = preprocess_markdown_math(&c.back)
-            .replace('\t', " ")
-            .replace("  \n", "<br>")
-            .replace('\n', "<br>");
+        let mut front_fmt = format_field(&c.front);
+        let choices = c.shuffled_choices();
+        if !choices.is_empty() {
+            front_fmt.push_str("<br><br>");
+            for index in choices {
+                front_fmt.push_str("• ");
+                front_fmt.push_str(&format_field(c.choice(index)));
+                front_fmt.push_str("<br>");
+            }
+        }
+        let back_fmt = format_field(&c.back);
         let tag = format!("{} page_{}", clean_deck_tag, c.page);
         out.push_str(&format!("{}\t{}\t{}\n", front_fmt, back_fmt, tag));
     }
@@ -363,13 +399,24 @@ pub(crate) fn notes_with_flashcard_blocks(
                 quote(&mut out, &format!("{front}  "));
             }
         } else {
-            out.push_str("> **Domanda**  \n");
+            out.push_str("> **Question**  \n");
             quote(&mut out, &front);
-            out.push_str(">\n> **Risposta**  \n");
+            out.push_str(if card.alternatives.is_empty() {
+                ">\n> **Answer**  \n"
+            } else {
+                ">\n> **Correct answer**  \n"
+            });
         }
         // Separate the answer from the title, including fenced code and display math.
         out.push_str(">\n");
         quote(&mut out, &back);
+        if !card.alternatives.is_empty() {
+            out.push_str(">\n> **Other choices**  \n");
+            for choice in &card.alternatives {
+                out.push_str(">\n");
+                quote(&mut out, &prepare(choice));
+            }
+        }
         out.push('\n');
         pos = span.end;
     }
@@ -425,6 +472,10 @@ mod tests {
             ["`std::vector`"]
         );
         assert_eq!(card_fronts("Vector :: uses `a::b` inside"), ["Vector"]);
+        assert_eq!(
+            card_fronts("Q: Still inline :: one answer"),
+            ["Q: Still inline"]
+        );
     }
 
     #[test]
@@ -479,6 +530,68 @@ mod tests {
         );
         assert!(page_has_flashcards("Q: a\nA: b"));
         assert!(!page_has_flashcards("```\na :: b\n```"));
+    }
+
+    #[test]
+    fn repeated_answer_markers_keep_the_first_choice_correct() {
+        let note = "\
+- **Q:** What does the :: in this question mean?
+  - **A:** A literal separator
+    with a follow-up line
+  - **A:** An operator in `C++`
+  - **A:** A Markdown heading
+
+D: Does the answer include an example?
+R: Yes
+```text
+A: this line belongs to the answer
+```
+R: No
+
+Free recall :: One answer"
+            .replace('\n', "\r\n");
+        let cards = extract_flashcards_from_page(1, &note);
+        assert_eq!(cards.len(), 3);
+        assert_eq!(cards[0].front, "What does the :: in this question mean?");
+        assert!(cards[0].back.starts_with("A literal separator"));
+        assert!(cards[0].back.contains("with a follow-up line"));
+        assert_eq!(
+            cards[0].alternatives,
+            ["An operator in `C++`", "A Markdown heading"]
+        );
+        let mut order = cards[0].shuffled_choices();
+        order.sort_unstable();
+        assert_eq!(order, [0, 1, 2]);
+        assert_eq!(cards[0].choice(0), cards[0].back);
+        assert!(cards[1].back.contains("A: this line belongs to the answer"));
+        assert_eq!(cards[1].alternatives, ["No"]);
+        assert!(cards[2].shuffled_choices().is_empty());
+
+        let preview = preprocess_notes_preview(&note);
+        assert!(preview.contains("> **Correct answer**"));
+        assert!(preview.contains("> **Other choices**"));
+        assert!(preview.contains("> A Markdown heading"));
+        assert!(!page_has_flashcards(
+            "Q: Missing first answer\nA:\nA: This is a distractor"
+        ));
+    }
+
+    #[test]
+    fn anki_export_puts_choices_on_the_front_and_the_correct_answer_on_the_back() {
+        let root = crate::test_support::isolated_dir!(
+            anki_export_puts_choices_on_the_front_and_the_correct_answer_on_the_back
+        );
+        let path = root.join("cards.tsv");
+        let cards =
+            extract_flashcards_from_page(2, "Q: Pick the capital\nA: Rome\nA: Milan\nA: Turin");
+        export_flashcards_anki_tsv(&path, "Italy.pdf", &cards).unwrap();
+        let contents = fs::read_to_string(path).unwrap();
+        let fields: Vec<_> = contents.lines().last().unwrap().split('\t').collect();
+        assert!(fields[0].starts_with("Pick the capital<br>"));
+        for choice in ["Rome", "Milan", "Turin"] {
+            assert!(fields[0].contains(choice));
+        }
+        assert_eq!(&fields[1..], ["Rome", "Italy page_2"]);
     }
 
     #[test]

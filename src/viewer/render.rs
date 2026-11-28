@@ -199,7 +199,15 @@ fn spawn_worker(
             eprintln!("Non-UTF-8 PDF path: {:?}", path);
             return;
         };
-        let doc = match Document::open(path_str) {
+        // Keep the disposable PDF out of the worker's open file handles.
+        let opened = if crate::tutorial::session_dir_for(&path).is_some() {
+            std::fs::read(&path)
+                .map_err(mupdf::Error::from)
+                .and_then(|bytes| Document::from_bytes(&bytes, "pdf"))
+        } else {
+            Document::open(path_str)
+        };
+        let doc = match opened {
             Ok(d) => d,
             Err(e) => {
                 eprintln!("Error opening PDF in worker: {:?}", e);

@@ -73,7 +73,7 @@ fn outline_rows(
 impl eframe::App for Lapis {
     fn on_exit(&mut self) {
         if !self.allow_window_close && !self.finish_audio_before_transition() {
-            eprintln!("Lapis: could not finalize audio on forced exit; recording files retained");
+            eprintln!("Lapis: could not finalize audio on forced exit");
         }
         self.audio_engine.shutdown_output();
         self.memo_audio_engine.shutdown_output();
@@ -83,6 +83,10 @@ impl eframe::App for Lapis {
         // The normal close path joins before issuing Close. Handle forced shutdown too.
         if let Some(job) = self.pdf_save_job.take() {
             let _ = job.worker.join();
+        }
+        if self.tutorial_session.is_some() {
+            self.close_pdf();
+            return;
         }
         self.finish_sketch_edit();
         self.sync_and_save();
@@ -2352,6 +2356,7 @@ impl eframe::App for Lapis {
                                             {
                                                 self.show_settings = true;
                                             }
+                                            self.render_tutorial_button(ui);
                                         },
                                     );
                                 });
@@ -2496,7 +2501,7 @@ impl eframe::App for Lapis {
                                     }
                                 });
 
-                                ui.add_space(32.0);
+                                ui.add_space(24.0);
 
                                 // 3. Recent Documents
                                 ui.horizontal(|ui| {
@@ -2997,6 +3002,10 @@ impl eframe::App for Lapis {
 
                     if let Some(p) = file_to_open {
                         self.open_pdf_user(p, ui.ctx());
+                    }
+
+                    if !self.has_pdf() {
+                        self.render_tutorial_offer(ui);
                     }
 
                     return;

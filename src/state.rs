@@ -467,6 +467,9 @@ impl AppSettings {
 #[serde(default)]
 pub struct AppState {
     pub recent_files: VecDeque<RecentFileEntry>,
+    // Older state files represent installations that already used Lapis.
+    #[serde(default = "existing_tutorial_offer")]
+    pub tutorial_offer_seen: bool,
     #[serde(default = "default_home_grid_view")]
     pub home_grid_view: bool,
     pub export_settings: ExportSettings,
@@ -491,6 +494,7 @@ impl Default for AppState {
     fn default() -> Self {
         Self {
             recent_files: VecDeque::new(),
+            tutorial_offer_seen: false,
             home_grid_view: false,
             export_settings: ExportSettings::default(),
             shortcuts: ShortcutsConfig::default(),
@@ -504,6 +508,10 @@ fn default_home_grid_view() -> bool {
     true
 }
 
+fn existing_tutorial_offer() -> bool {
+    true
+}
+
 impl AppState {
     pub fn config_path() -> PathBuf {
         crate::paths::config_dir().join("state.json")
@@ -511,20 +519,31 @@ impl AppState {
 
     pub fn load() -> Self {
         let path = Self::config_path();
-        if let Ok(content) = fs::read_to_string(&path) {
-            match serde_json::from_str::<Self>(&content) {
-                Ok(mut state) => {
-                    state.shortcuts.migrate_layout();
-                    // Filter out files that were deleted or moved from disk
-                    state.recent_files.retain(|entry| entry.path.exists());
-                    return state;
+        let tutorial_offer_seen = match fs::read_to_string(&path) {
+            Ok(content) => {
+                match serde_json::from_str::<Self>(&content) {
+                    Ok(mut state) => {
+                        state.shortcuts.migrate_layout();
+                        state.recent_files.retain(|entry| {
+                            entry.path.exists() && !crate::tutorial::is_practice_copy(&entry.path)
+                        });
+                        return state;
+                    }
+                    Err(_) => {
+                        // Keep the unreadable file before any later save.
+                        crate::paths::quarantine_corrupt(&path);
+                    }
                 }
-                // Keep the unreadable file: the next save would otherwise overwrite it.
-                Err(_) => { crate::paths::quarantine_corrupt(&path); }
+                true
             }
-        }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                crate::paths::has_document_history()
+            }
+            Err(_) => true,
+        };
         Self {
             home_grid_view: true,
+            tutorial_offer_seen,
             ..Self::default()
         }
     }
@@ -552,6 +571,9 @@ impl AppState {
         }
         if let Ok(canon) = dunce::canonicalize(&entry.path) {
             entry.path = canon;
+        }
+        if crate::tutorial::is_practice_copy(&entry.path) {
+            return false;
         }
         if self.recent_files.front() == Some(&entry) {
             return false;

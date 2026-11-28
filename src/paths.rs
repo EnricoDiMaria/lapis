@@ -58,6 +58,14 @@ pub fn data_dir() -> PathBuf {
     ensure(data_base().join("lapis"))
 }
 
+pub(crate) fn has_document_history() -> bool {
+    let base = data_base();
+    base.join("lapis/docs.json").is_file()
+        || ["lapis/notes", "lapispdf/notes"].into_iter().any(|folder| {
+            fs::read_dir(base.join(folder)).is_ok_and(|mut entries| entries.next().is_some())
+        })
+}
+
 pub fn models_dir() -> PathBuf {
     ensure(data_dir().join("models"))
 }

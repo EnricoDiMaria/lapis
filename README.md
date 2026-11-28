@@ -54,7 +54,7 @@ Each PDF page can have its own notes, annotations, audio references, transcript 
 - **Offline Speech Recognition** — Transcribe lectures and individual voice memos with Parakeet.
 - **Page-Aware Transcripts** — Associate transcript segments with PDF pages and navigate between the recording and the corresponding page.
 - **Voice Memos** — Record and transcribe additional audio notes associated with individual pages.
-- **Active Recall** — Use occlusion tapes and flashcards to test your knowledge.
+- **Active Recall** — Use occlusion tapes, free-recall flashcards, and multiple-choice cards with shuffled answers to test your knowledge.
 - **Anki Export** — Export supported question-and-answer notes as TSV decks.
 - **Global Search & Command Palette** — Search across PDF content, notes, and audio transcripts, or quickly access application commands.
 - **Bookmarks, Thumbnails & Outline** — Navigate large documents more efficiently.
@@ -481,6 +481,8 @@ Single-letter shortcuts operate outside text fields. Toolbar and radial-menu hin
 For the complete and current shortcut assignments, open **Settings → Keybindings**.
 
 # Typical Study Workflow
+
+Open **Tutorial** next to Settings on Home and pick a topic from the contents. The PDF includes editable examples and covers reading, notes, audio, export, and how to customize Lapis. Each session starts fresh and is cleared when you close it. [Tutorial guide](docs/USER_GUIDE.md#lapis-tutorial)
 
 A typical Lapis workflow might look like this:
 

@@ -3735,6 +3735,10 @@ A reference link [Example][ref] and a note[^proof].
 
 Flashcard front :: Flashcard answer.
 
+Q: Which city is the capital?
+A: Rome
+A: Turin
+
 $$\frac{1}{\sqrt{x^2}}$$
 
 [^proof]: Footnote body.
@@ -3786,6 +3790,11 @@ $$\frac{1}{\sqrt{x^2}}$$
                 "[x] Nested task",
                 "Symbol",
                 "Value",
+                "Which city is the capital?",
+                "Correct answer",
+                "Rome",
+                "Other choices",
+                "Turin",
                 "α + β",
                 "(1/√(x²))",
                 "Footnote body",

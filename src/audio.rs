@@ -118,7 +118,10 @@ impl AudioDocIndex {
     }
 
     pub fn media_dir_for_pdf(pdf_path: &Path) -> PathBuf {
-        let dir = Self::media_root().join(crate::docid::resolve_key(pdf_path));
+        let dir = match crate::tutorial::session_dir_for(pdf_path) {
+            Some(dir) => dir.join("media"),
+            None => Self::media_root().join(crate::docid::resolve_key(pdf_path)),
+        };
         let _ = fs::create_dir_all(&dir);
         dir
     }

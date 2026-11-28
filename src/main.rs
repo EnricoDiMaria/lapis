@@ -26,6 +26,7 @@ mod sysproc;
 mod test_support;
 mod theme;
 mod theme_picker;
+mod tutorial;
 mod viewer;
 mod workspace;
 

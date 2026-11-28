@@ -125,7 +125,7 @@ fn save_index(idx: &Index) {
 /// Chiave dei dati locali del PDF, creandola (e migrando i dati legacy) se non esiste.
 /// Dopo la prima chiamata è una lookup in memoria.
 pub fn resolve_key(pdf_path: &Path) -> String {
-    if pdf_path.as_os_str().is_empty() {
+    if pdf_path.as_os_str().is_empty() || crate::tutorial::session_dir_for(pdf_path).is_some() {
         return fallback_key(pdf_path);
     }
     if let Some(k) = lock(cache()).get(pdf_path) {
@@ -176,7 +176,7 @@ pub fn resolve_key(pdf_path: &Path) -> String {
 /// Se il documento non è ancora noto restituisce la vecchia chiave legacy, così i dati
 /// non ancora migrati restano visibili (gestione archiviazione, elenco recenti).
 pub fn lookup_key(pdf_path: &Path) -> String {
-    if pdf_path.as_os_str().is_empty() {
+    if pdf_path.as_os_str().is_empty() || crate::tutorial::session_dir_for(pdf_path).is_some() {
         return fallback_key(pdf_path);
     }
     if let Some(k) = lock(cache()).get(pdf_path) {
