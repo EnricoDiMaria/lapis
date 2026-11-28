@@ -3,7 +3,7 @@ All notable changes to Lapis are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [1.5.1] - 2026/11/29
 
 ### Added
 
@@ -48,7 +48,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Recorded release benchmark results and extended the manual checklist to cover tutorial disposal, flashcard keyboard review, and image clipboard and crop workflows.
 - Isolated disk-backed tests from installed app data and other tests on Linux and Windows.
 - Added regression coverage for document switching, audio-index retry, raw recording recovery, and native PDF annotations. Extended qpdf validation to page changes and both PDF export paths.
-- Added a repeatable persistence benchmark and manual release checklist. Documented the Rust 1.95 dependency minimum.
+- Added a repeatable persistence benchmark and manual release checklist.
+- Set the minimum Rust version for source builds to 1.95, matching the locked GUI dependencies.
 - Moved PDF workers, viewport requests, and texture caching into a per-document viewer module. Added coverage for worker retirement, request order, cache eviction, and thumbnail fallback.
 - Split the app into workspace, viewer, annotations, Markdown, flashcards, and UI modules. Moved shortcut handling and save decisions into dedicated files.
 
