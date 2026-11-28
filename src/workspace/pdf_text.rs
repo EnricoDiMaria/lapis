@@ -471,7 +471,7 @@ impl Lapis {
             }
         }
 
-        // Stable: within a page the order stays note, slide, audio, memo.
+        // Stable: within a page the order stays note, page, audio, memo.
         hits.sort_by_key(|h| h.page);
         hits.truncate(search::MAX_HITS);
         self.search_hits = hits;
@@ -641,7 +641,7 @@ impl Lapis {
                                         let te = ui.add(
                                             egui::TextEdit::singleline(&mut self.search_query)
                                                 .id(input_id)
-                                                .hint_text("Search notes, slides, audio…")
+                                                .hint_text("Search notes, pages, audio…")
                                                 .font(egui::FontId::proportional(14.0))
                                                 .frame(egui::Frame::NONE)
                                                 .desired_width(text_w),

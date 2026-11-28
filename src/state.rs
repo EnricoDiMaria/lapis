@@ -10,15 +10,15 @@ const MAX_RECENT_FILES: usize = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum SlideshowEmptyMode {
-    /// 1. Keeps the previous annotated slide's note visible (zero layout shifts)
+    /// 1. Keeps the previous annotated page's note visible (zero layout shifts)
     AutoHold,
     /// 2. Shows Whisper audio transcript & preview of the next upcoming note (zero layout shifts)
     ContextDashboard,
-    /// 3. Automatically skips unannotated slides when navigating with arrows in Slideshow
+    /// 3. Automatically skips unannotated pages when navigating with arrows in Slideshow
     SkipEmpty,
-    /// 4. Hides the right panel on empty slides so the slide expands to 100% fullscreen
+    /// 4. Hides the right panel on empty pages so the page expands to 100% fullscreen
     ExpandFull,
-    /// 5. Keeps the right panel fixed and displays "No notes for this slide."
+    /// 5. Keeps the right panel fixed and displays "No notes for this page."
     #[default]
     StaticEmpty,
 }
@@ -28,7 +28,7 @@ pub enum SlideshowEmptyMode {
 pub enum ExportContent {
     /// The original pages with the drawn annotations on top (no notes).
     Annotations,
-    /// Pages with notes get the "slide | notes" layout; no annotations are drawn.
+    /// Pages with notes get the "page | notes" layout; no annotations are drawn.
     Notes,
     /// Annotations and notes.
     #[default]
@@ -82,15 +82,50 @@ impl ExportContent {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExportNotesLayout {
+    #[default]
+    SideBySide,
+    SideBySideNotesOnlyOverflow,
+    FollowingPage,
+    BelowSlide,
+    PdfComments,
+}
+
+impl ExportNotesLayout {
+    pub const ALL: [Self; 5] = [
+        Self::SideBySide,
+        Self::SideBySideNotesOnlyOverflow,
+        Self::FollowingPage,
+        Self::BelowSlide,
+        Self::PdfComments,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::SideBySide => "Side by side",
+            Self::SideBySideNotesOnlyOverflow => "Side by side, then notes only",
+            Self::FollowingPage => "Following page",
+            Self::BelowSlide => "Below original page",
+            Self::PdfComments => "PDF comments",
+        }
+    }
+
+    pub fn is_side_by_side(self) -> bool {
+        matches!(self, Self::SideBySide | Self::SideBySideNotesOnlyOverflow)
+    }
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ExportSettings {
     /// Base font size in points for exported notes (valid range: 12.0..=32.0)
     pub base_font_size: f32,
-    /// Percentage of the page width occupied by the slide when notes are present (valid range: 40.0..=80.0)
+    /// Percentage of the page width occupied by the page when notes are present (valid range: 40.0..=80.0)
     pub slide_width_pct: f32,
     /// What to export: annotations, notes or both.
     pub content: ExportContent,
+    pub notes_layout: ExportNotesLayout,
 }
 
 impl Default for ExportSettings {
@@ -99,6 +134,7 @@ impl Default for ExportSettings {
             base_font_size: 20.0,
             slide_width_pct: 75.0,
             content: ExportContent::AnnotationsAndNotes,
+            notes_layout: ExportNotesLayout::SideBySide,
         }
     }
 }

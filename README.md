@@ -31,7 +31,7 @@
 
 ## Overview
 
-**Lapis** is a native, feature-rich study environment built in Rust. It brings lecture slides, handwritten-style annotations, structured Markdown notes, mathematical notation, audio recordings, automatic transcription, and active-recall tools together in a single workspace.
+**Lapis** is a native, feature-rich study environment built in Rust. It brings PDFs, handwritten-style annotations, structured Markdown notes, mathematical notation, audio recordings, automatic transcription, and active-recall tools together in a single workspace.
 
 Instead of switching between a PDF reader, a note-taking application, an audio player, and a flashcard program, Lapis lets you work with all these materials in the context of the same document.
 
@@ -52,7 +52,7 @@ Each PDF page can have its own notes, annotations, audio references, transcript 
 - **Spellchecking & Dictionaries** — Offline multi-language Hunspell checking, ranked suggestions with language tags, custom words, and enable/disable controls for each dictionary.
 - **Lecture Audio Workspace** — Import or record lecture audio, inspect its waveform, trim recordings, and navigate through playback.
 - **Offline Speech Recognition** — Transcribe lectures and individual voice memos with Parakeet.
-- **Slide-Aware Transcripts** — Associate transcript segments with PDF pages and navigate between the recording and the corresponding slide.
+- **Page-Aware Transcripts** — Associate transcript segments with PDF pages and navigate between the recording and the corresponding page.
 - **Voice Memos** — Record and transcribe additional audio notes associated with individual pages.
 - **Active Recall** — Use occlusion tapes and flashcards to test your knowledge.
 - **Anki Export** — Export supported question-and-answer notes as TSV decks.
@@ -306,7 +306,7 @@ A short tour of the technology and the design decisions behind Lapis, for contri
 | `src/shortcuts.rs` | Shortcut defaults, keybinding migration, chord capture, and input tracking |
 | `src/persistence.rs` | Save request ordering and decisions about when to repeat a PDF commit |
 | `src/notes.rs` | Study data stored in PDFs, native annotation import and export, local backups, and page operations |
-| `src/export.rs` | PDF export (vector pipeline and rasterised fallback) and note layout |
+| `src/export.rs`, `src/export/` | PDF export (vector pipeline and rasterised fallback) and note layouts |
 | `src/docid.rs` | Stable document identity and migration of legacy data |
 | `src/audio.rs` | Audio recording, playback, media files, and transcription |
 | `src/state.rs`, `src/theme.rs` | Persistent settings, recent files, themes |
@@ -332,7 +332,7 @@ A short tour of the technology and the design decisions behind Lapis, for contri
 
 ## PDF export
 
-Exporting does not re-draw the document. The original PDF is opened, pages without notes are left exactly as they are (with the annotation layer added on top), and pages with notes are rebuilt as *slide + notes* using the original page as an embedded vector object. This keeps page size, resolution, selectable text and bookmarks. Encrypted or damaged files fall back to a rasterised export.
+The vector export preserves the original page content, selectable text, links and outline. Choose **Side by side** (the default), **Side by side, then notes only**, **Following page**, **Below original page**, or **PDF comments** under **Settings → Export & PDF**. Printed notes support CommonMark, flashcard blocks, and the math notation used in Lapis. With **PDF comments**, text goes into a native PDF comment and images and sketches go on printable following pages. The raster fallback uses the same notes layouts. The Save dialog starts in the original PDF's folder.
 
 ## Cross-platform notes
 
@@ -347,7 +347,7 @@ Lapis separates its editable document state from the PDF's native annotation obj
 
 At commit time, Lapis writes a PDF incremental update rather than rewriting the original file. Supported Lapis annotations are exported as standard PDF annotations; imported and exported annotation geometry is converted between PDF page coordinates and Lapis page coordinates. The import path supports PDF `/Ink`, `/Highlight`, `/FreeText`, and `/Text` annotations. Exported Lapis annotations carry `/LapisExported`, `/LapisKind`, and `/LapisSig` entries so they can be recognized and, where their signature changes, synchronized after edits in another PDF viewer.
 
-Exported FreeText annotations include a normal appearance (`/AP`) Form XObject so viewers that rely on annotation appearances can display their text immediately. The appearance uses Helvetica with `WinAnsiEncoding`, including octal escapes for Latin-1 accents and typographic characters such as curly quotes, dashes and bullets, and it includes the box's translucent background when one is set. Text sizes are scaled by the page height (the same 800-unit convention used on screen and in the slides export), and the signature ignores the box height and Lapis-only markers so an unedited box is never mistaken for an external edit. MuPDF page rasterization does not paint PDF annotations into the page image; Lapis renders its own annotation layer to avoid duplicate appearances.
+Exported FreeText annotations include a normal appearance (`/AP`) Form XObject so viewers that rely on annotation appearances can display their text immediately. The appearance uses Helvetica with `WinAnsiEncoding`, including octal escapes for Latin-1 accents and typographic characters such as curly quotes, dashes and bullets, and it includes the box's translucent background when one is set. Text sizes are scaled by the page height (the same 800-unit convention used on screen and in the pages export), and the signature ignores the box height and Lapis-only markers so an unedited box is never mistaken for an external edit. MuPDF page rasterization does not paint PDF annotations into the page image; Lapis renders its own annotation layer to avoid duplicate appearances.
 
 Lapis metadata is delimited by `%LAPIS_CUSTOM_START` and `%LAPIS_CUSTOM_END` and stored as uncompressed bytes in a PDF stream object added to the incremental document. This keeps the metadata searchable by Lapis without placing a large block between `startxref` and `%%EOF`. A short `%LAPIS_INC_EOF` marker identifies the base length for a Lapis-created revision. Cleanup only rolls back a revision when that marker identifies the immediately trailing Lapis update; later external PDF revisions are intended to remain intact. Existing legacy trailing metadata markers remain readable for migration.
 
@@ -425,7 +425,7 @@ Use disposable copies of PDFs and media. Record the platform, display backend, s
 
 1. **Document handling and recovery.** Open from Home, the file picker, a recent entry and a file drop. Edit notes, annotations and a sketch during Save, then switch, close and reopen. Try an invalid candidate and a PDF locked by another window. Force a write failure and exercise Retry and local-backup continuation. Terminate the app after a completed edit and verify recovery on reopen.
 2. **PDF exchange and page changes.** Save standard annotations, edit them in another viewer and reopen. Include an external edit that leaves the byte length unchanged. Insert, move and delete pages with notes, bookmarks, sketches, memos and transcript markers. Check recovery, signature prompts, compaction, and the PDF export variants using an independent reader.
-3. **Worker and audio state.** Switch documents and reorder a page while an image paste is pending. Record a memo, change slides before stopping, and verify the original page association. Exercise import, trim, transcription cancellation, missing FFmpeg or model files, and a denied audio-index write. Check that an unsuccessful replacement leaves the previous recording and index usable.
+3. **Worker and audio state.** Switch documents and reorder a page while an image paste is pending. Record a memo, change pages before stopping, and verify the original page association. Exercise import, trim, transcription cancellation, missing FFmpeg or model files, and a denied audio-index write. Check that an unsuccessful replacement leaves the previous recording and index usable.
 4. **Workspace and input.** Check Wayland, X11 and Windows. Include the 560 × 400 minimum window, wide and portrait layouts, 100% and fractional scaling, all three densities, both topbar positions and auto-hide, horizontal and vertical tools, side and bottom notes, Book, Split and both presentation modes. Check text selection, wheel/trackpad movement, focus, Escape, undo and redo in PDF, Sketch and Markdown.
 5. **Windows distribution.** Build on the Windows MSVC toolchain and test a clean install and an upgrade with existing data. Include Unicode and long paths, clipboard, file dialogs, an already-open PDF, and an external viewer holding the PDF open during save.
 
@@ -476,7 +476,7 @@ Configurable shortcuts are grouped in **Settings → Keybindings**. Uncheck indi
 | `Alt + F` | Fit PDF and right notes panel to the available workspace |
 | Double-click notes divider | Fit PDF and right notes panel |
 
-Single-letter shortcuts operate outside text fields. Toolbar and radial-menu hints reflect the active binding; disabled shortcuts do not appear in those hints. The configurable shortcut system also provides global previous/next slide navigation and other application actions.
+Single-letter shortcuts operate outside text fields. Toolbar and radial-menu hints reflect the active binding; disabled shortcuts do not appear in those hints. The configurable shortcut system also provides global previous/next page navigation and other application actions.
 
 For the complete and current shortcut assignments, open **Settings → Keybindings**.
 
@@ -485,13 +485,13 @@ For the complete and current shortcut assignments, open **Settings → Keybindin
 A typical Lapis workflow might look like this:
 
 1. **Open your lecture PDF.**
-2. **Navigate through the slides** using thumbnails, the outline, bookmarks, or keyboard navigation.
+2. **Navigate through the pages** using thumbnails, the outline, bookmarks, or keyboard navigation.
 3. **Annotate important content** with the drawing, highlighting, shape, and text tools.
-4. **Write structured notes** in Markdown alongside each slide.
+4. **Write structured notes** in Markdown alongside each page.
 5. **Capture diagrams and equations** using the Snip tool.
 6. **Import or record the lecture audio** in the Audio Dock.
 7. **Transcribe the recording offline** using Parakeet.
-8. **Review slide-associated transcript segments** while listening to the lecture.
+8. **Review page-associated transcript segments** while listening to the lecture.
 9. **Create active-recall exercises** with Occlusion Tapes and Markdown flashcards.
 10. **Export your flashcards to Anki** and your notes to Markdown when needed.
 
@@ -507,11 +507,9 @@ The result is a single study document combining the original lecture material, y
 ### Planned in next releases
 
 **Documents and export**
-- [ ] Alternative export layouts for pages with notes: notes on a following page, notes below the slide, or notes as PDF comments.
+- [x] Alternative export layouts for pages with notes: notes on a following page, notes below the page, or notes as PDF comments.
 - [ ] Add SHA256 verification to model downloads (installer, `install.sh` and `install.ps1`).
 
-**Platform and project**
-- [ ] (Optional) Updates availability verification at startup
 
 ---
 

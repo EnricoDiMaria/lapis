@@ -543,13 +543,13 @@ impl Lapis {
                                                             }
 
                                                             settings_subheading(ui, "Slideshow + Notes");
-                                                            ui.weak("What the Notes panel does on slides without annotations.");
+                                                            ui.weak("What the Notes panel does on pages without annotations.");
                                                             ui.add_space(4.0);
                                                             for (mode, label, hint) in [
                                                                 (
                                                                     SlideshowEmptyMode::AutoHold,
                                                                     "Auto-Hold Previous Note",
-                                                                    "Keeps the previous annotated slide's note visible.",
+                                                                    "Keeps the previous annotated page's note visible.",
                                                                 ),
                                                                 (
                                                                     SlideshowEmptyMode::ContextDashboard,
@@ -558,18 +558,18 @@ impl Lapis {
                                                                 ),
                                                                 (
                                                                     SlideshowEmptyMode::SkipEmpty,
-                                                                    "Skip Unannotated Slides",
-                                                                    "Arrow navigation jumps over slides without annotations.",
+                                                                    "Skip Unannotated Pages",
+                                                                    "Arrow navigation jumps over pages without annotations.",
                                                                 ),
                                                                 (
                                                                     SlideshowEmptyMode::ExpandFull,
                                                                     "Auto-Expand Fullscreen",
-                                                                    "Hides the Notes panel on empty slides so the slide fills the screen.",
+                                                                    "Hides the Notes panel on empty pages so the page fills the screen.",
                                                                 ),
                                                                 (
                                                                     SlideshowEmptyMode::StaticEmpty,
-                                                                    "Show Empty-Slide Placeholder",
-                                                                    "Keeps the panel in place and shows \"No notes for this slide.\"",
+                                                                    "Show Empty Page Placeholder",
+                                                                    "Keeps the panel in place and shows \"No notes for this page.\"",
                                                                 ),
                                                             ] {
                                                                 if ui
@@ -656,7 +656,7 @@ impl Lapis {
                                                                 ui,
                                                                 &mut self.pdf_dark_mode,
                                                                 "PDF Dark Mode",
-                                                                "Inverts the slide background to a deep slate for reading at night.",
+                                                                "Inverts the page background to a deep slate for reading at night.",
                                                             )
                                                             .changed()
                                                             {
@@ -746,7 +746,7 @@ impl Lapis {
 
                                                         for (group, description, labels) in [
                                                             ("Document & navigation", "Save, search and move between pages.", &[
-                                                                "Save notes", "Search in notes", "Previous slide (global)", "Next slide (global)"
+                                                                "Save notes", "Search in notes", "Previous page (global)", "Next page (global)"
                                                             ][..]),
                                                             ("View & zoom", "Change PDF view, zoom and appearance.", &[
                                                                 "View: Single page", "View: Continuous", "View: Book spread", "View: Slideshow", "View: Slideshow + Notes", "Toggle Continuous / Single page", "Toggle fullscreen", "Fit Page", "Fit Width", "Fit PDF and notes layout", "PDF night mode"
@@ -903,7 +903,7 @@ impl Lapis {
                                                         });
 
                                                         let mut export_changed = false;
-                                                        settings_section(ui, "PDF export options", "Customize note typography and slide proportions in exported PDFs.", |ui| {
+                                                        settings_section(ui, "PDF export options", "Customize note typography and page proportions in exported PDFs.", |ui| {
                                                             let cfg = &mut self.app_state.export_settings;
 
                                                             egui::Grid::new("export_settings_grid")
@@ -926,31 +926,32 @@ impl Lapis {
 
                                                                     ui.end_row();
 
-                                                                    ui.label("Export content:");
-
-                                                                    ui.vertical(|ui| {
-                                                                        let current = cfg.content;
-
-                                                                        for content in crate::state::ExportContent::ALL {
-                                                                            let btn = crate::theme::selected_button(content.label(), current == content, ui.visuals());
-
-                                                                            if ui
-                                                                                .add_sized([220.0, 28.0], btn)
-                                                                                .clicked()
-                                                                                && current != content
-                                                                            {
-                                                                                cfg.content = content;
-                                                                                export_changed = true;
+                                                                    ui.label("Export content");
+                                                                    egui::ComboBox::from_id_salt("export_content")
+                                                                        .selected_text(cfg.content.label())
+                                                                        .show_ui(ui, |ui| {
+                                                                            for content in state::ExportContent::ALL {
+                                                                                export_changed |= ui.selectable_value(&mut cfg.content, content, content.label()).changed();
                                                                             }
-                                                                        }
-                                                                    });
+                                                                        });
 
                                                                     ui.end_row();
 
-                                                                    ui.label("Slide Width on Split Pages:");
+                                                                    ui.label("Notes layout");
+                                                                    ui.add_enabled_ui(cfg.content.includes_notes(), |ui| {
+                                                                        egui::ComboBox::from_id_salt("export_notes_layout")
+                                                                            .selected_text(cfg.notes_layout.label())
+                                                                            .show_ui(ui, |ui| {
+                                                                                for layout in state::ExportNotesLayout::ALL {
+                                                                                    export_changed |= ui.selectable_value(&mut cfg.notes_layout, layout, layout.label()).changed();
+                                                                                }
+                                                                            });
+                                                                    });
+                                                                    ui.end_row();
 
-                                                                    if ui
-                                                                        .add(
+                                                                    ui.label("Page width (side by side)");
+                                                                    if ui.add_enabled(
+                                                                            cfg.content.includes_notes() && cfg.notes_layout.is_side_by_side(),
                                                                             egui::DragValue::new(&mut cfg.slide_width_pct)
                                                                                 .range(40.0..=80.0)
                                                                                 .speed(0.5)
@@ -1189,7 +1190,7 @@ impl Lapis {
                                                                                         if is_open {
                                                                                             busy
                                                                                         } else {
-                                                                                            "Deletes the lecture recording with its transcript, slide markers and waveform. Voice memos are kept."
+                                                                                            "Deletes the lecture recording with its transcript, page markers and waveform. Voice memos are kept."
                                                                                         },
                                                                                         !is_open,
                                                                                     )

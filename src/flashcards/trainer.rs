@@ -56,7 +56,7 @@ impl Lapis {
         }
     }
 
-    /// Returns true if any slide in the document has at least one flashcard.
+    /// Returns true if any page in the document has at least one flashcard.
     pub(super) fn document_has_flashcards(&self) -> bool {
         self.notes
             .values()
@@ -170,7 +170,7 @@ impl Lapis {
                                 ui.add_space(8.0);
                                 ui.label(
                                     egui::RichText::new(
-                                        "Write flashcards directly inside any slide's Markdown notes using either syntax:",
+                                        "Write flashcards directly inside any page's Markdown notes using either syntax:",
                                     )
                                     .color(rgb(self.theme.fg_muted)),
                                 );
@@ -278,7 +278,7 @@ impl Lapis {
 
                         ui.add_space(6.0);
 
-                        // Progress & Slide Sync Bar
+                        // Progress & Page Sync Bar
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new(format!(
@@ -295,12 +295,12 @@ impl Lapis {
                             ui.add_space(6.0);
 
                             if ui
-                                .small_button(format!("󰈙 Go to Slide {}", card.page))
-                                .on_hover_text("Jump to this slide and hide modal to read (session progress is saved)")
+                                .small_button(format!("󰈙 Go to Page {}", card.page))
+                                .on_hover_text("Jump to this page and hide modal to read (session progress is saved)")
                                 .clicked()
                             {
                                 jump_to_slide = Some(card.page);
-                                self.show_flashcards_modal = false; // Hides modal so you can read the slide immediately!
+                                self.show_flashcards_modal = false; // Hides modal so you can read the page immediately!
                             }
 
                             let remaining = ui.available_size_before_wrap();
@@ -309,7 +309,7 @@ impl Lapis {
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
                                     if ui
-                                        .checkbox(&mut self.flashcard_sync_slide, "Auto-sync slide")
+                                        .checkbox(&mut self.flashcard_sync_slide, "Auto-sync page")
                                         .changed()
                                         && self.flashcard_sync_slide
                                     {

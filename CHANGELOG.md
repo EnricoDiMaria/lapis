@@ -5,13 +5,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Crop a pasted image by dragging its borders with the Crop button next to Delete. Each crop can be undone.
+- Export notes beside the original page, below it, on following pages, or as PDF comments. **Side by side, then notes only** continues long notes on full-width pages. In the comments layout, images and sketches remain printable on following pages.
+- Reveal the laser pointer toggle at the bottom center of either slideshow mode. The pointer appears as a red laser spot over the PDF.
+- Expand and collapse nested sections in the PDF outline.
+
 ### Changed
 
+- Center the Notes header and keep the hover Exit control in Slideshow + Notes. Double-click the divider to fit the page and notes together. Returning to a reading view opens Notes.
+- Choose export content from a dropdown and the destination from a Save dialog. PDF and Markdown export dialogs start in the source PDF's folder.
+- Use CommonMark for printable notes, including tables, nested lists, task lists, footnotes, and reference links. Embed available Unicode glyphs for the same math notation used in the notes preview. Use “page” in labels and export headings.
+- Use shared styling for notes and annotation controls. Center their icons using the visible glyph bounds.
 - Share annotation controls across the horizontal toolbar and vertical rail. Keep color swatches visible on the horizontal bar when they fit, with popups for controls that need more room.
 - Add Command Palette to the File menu and make Book View searchable from the palette.
 
 ### Fixed
 
+- Wrap long outline and bookmark titles within the sidebar so switching tabs preserves its width.
+- Read the clipboard in the background on Ctrl+V key-down so fast taps paste browser images once. On Linux, the clipboard fallback also reads JPEG and WebP.
+- Render `::` flashcards as blocks in printed notes, matching the notes preview.
+- Preserve the topbar and image control cursors over PDF content. Export textboxes once as native PDF annotations. Give note comments a valid PDF timestamp and omit the generic author label.
+- Keep navigation and the File and Notes menus reachable in narrow windows by moving controls into overflow as space runs out.
 - Detect same-size external PDF edits using a content checksum. Keep untouched native annotations and acknowledge an external revision after its annotations have been imported and backed up. Validate page rewrites and check for competing changes before publication.
 - Discard pending image pastes after a document or page change. Preserve the previous export if the source changes during export.
 - Keep the previous recording, transcript, and index until a replacement audio import, trim, or silence removal is ready to publish. Save deletions to the index before removing the associated audio file.

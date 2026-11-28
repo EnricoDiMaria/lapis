@@ -1,35 +1,55 @@
 // Convert LaTeX expressions to Unicode math symbols, superscripts, and subscripts.
-pub(super) fn format_latex_expr(expr: &str) -> String {
+pub(crate) fn format_latex_expr(expr: &str) -> String {
     let mut s = expr.trim().to_string();
 
-    // Convert \frac{a}{b} to (a/b).
-    while let Some(pos) = s.find("\\frac{") {
-        let after_num = &s[pos + 6..];
-        if let Some(close_num) = after_num.find('}') {
-            let num = &after_num[..close_num];
-            let rest = &after_num[close_num + 1..];
-            if let Some(after_den) = rest.strip_prefix('{')
-                && let Some(close_den) = after_den.find('}')
-            {
-                let den = &after_den[..close_den];
-                let replacement = format!("({}/{})", num, den);
-                let total_len = 6 + close_num + 1 + 1 + close_den + 1;
-                s.replace_range(pos..pos + total_len, &replacement);
+    fn group(text: &str) -> Option<(&str, &str)> {
+        let open = text.trim_start().strip_prefix('{')?;
+        let mut depth = 1;
+        let mut escaped = false;
+        for (index, ch) in open.char_indices() {
+            if escaped {
+                escaped = false;
                 continue;
             }
+            match ch {
+                '\\' => escaped = true,
+                '{' => depth += 1,
+                '}' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Some((&open[..index], &open[index + 1..]));
+                    }
+                }
+                _ => {}
+            }
         }
-        break;
+        None
     }
 
-    // Convert \sqrt{x} to √(x).
-    while let Some(pos) = s.find("\\sqrt{") {
-        let after = &s[pos + 6..];
-        if let Some(close) = after.find('}') {
-            let inner = &after[..close];
-            let replacement = format!("√({})", inner);
-            s.replace_range(pos..pos + 6 + close + 1, &replacement);
+    // Parse balanced arguments before replacing nested fractions and roots.
+    let mut from = 0;
+    while let Some(relative) = s[from..].find('\\') {
+        let pos = from + relative;
+        let command = ["\\frac", "\\tfrac", "\\dfrac", "\\sqrt"]
+            .into_iter()
+            .find(|command| s[pos..].starts_with(command));
+        let Some(command) = command else {
+            from = pos + 1;
+            continue;
+        };
+        let parsed = group(&s[pos + command.len()..]).and_then(|(first, tail)| {
+            if command == "\\sqrt" {
+                Some((format!("√({first})"), tail.len()))
+            } else {
+                let (second, tail) = group(tail)?;
+                Some((format!("({first}/{second})"), tail.len()))
+            }
+        });
+        if let Some((formatted, remaining)) = parsed {
+            s.replace_range(pos..s.len() - remaining, &formatted);
+            from = pos;
         } else {
-            break;
+            from = pos + command.len();
         }
     }
 

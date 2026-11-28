@@ -293,7 +293,7 @@ fn escape_stray_in_text(text: &str) -> String {
     out
 }
 
-/// Exports extracted flashcards into an Anki-ready `.tsv` file with automatic slide tags.
+/// Exports extracted flashcards into an Anki-ready `.tsv` file with automatic page tags.
 pub fn export_flashcards_anki_tsv(
     out_path: &Path,
     pdf_name: &str,
@@ -315,7 +315,7 @@ pub fn export_flashcards_anki_tsv(
             .replace('\t', " ")
             .replace("  \n", "<br>")
             .replace('\n', "<br>");
-        let tag = format!("{} slide_{}", clean_deck_tag, c.page);
+        let tag = format!("{} page_{}", clean_deck_tag, c.page);
         out.push_str(&format!("{}\t{}\t{}\n", front_fmt, back_fmt, tag));
     }
 
@@ -324,6 +324,13 @@ pub fn export_flashcards_anki_tsv(
 
 /// Prepare notes for Preview, using the same card boundaries as the trainer.
 pub fn preprocess_notes_preview(markdown: &str) -> String {
+    notes_with_flashcard_blocks(markdown, preprocess_markdown_view)
+}
+
+pub(crate) fn notes_with_flashcard_blocks(
+    markdown: &str,
+    prepare: impl Fn(&str) -> String,
+) -> String {
     fn quote(out: &mut String, text: &str) {
         for line in text.trim_matches('\n').lines() {
             out.push_str("> ");
@@ -333,20 +340,20 @@ pub fn preprocess_notes_preview(markdown: &str) -> String {
     }
 
     if !markdown.contains("::") && !markdown.contains("Q:") && !markdown.contains("D:") {
-        return preprocess_markdown_view(markdown);
+        return prepare(markdown);
     }
     let cards = flashcard_spans(0, markdown);
     if cards.is_empty() {
-        return preprocess_markdown_view(markdown);
+        return prepare(markdown);
     }
     let mut out = String::with_capacity(markdown.len() + 128);
     let mut pos = 0;
     for (span, card, inline) in cards {
-        out.push_str(&preprocess_markdown_view(&markdown[pos..span.start]));
+        out.push_str(&prepare(&markdown[pos..span.start]));
         out.push('\n');
         // Prepare math and code before adding the blockquote prefix.
-        let front = preprocess_markdown_view(&card.front);
-        let back = preprocess_markdown_view(&card.back);
+        let front = prepare(&card.front);
+        let back = prepare(&card.back);
         if inline {
             // Avoid nesting emphasis around an already formatted title.
             let front = front.trim();
@@ -366,7 +373,7 @@ pub fn preprocess_notes_preview(markdown: &str) -> String {
         out.push('\n');
         pos = span.end;
     }
-    out.push_str(&preprocess_markdown_view(&markdown[pos..]));
+    out.push_str(&prepare(&markdown[pos..]));
     out
 }
 

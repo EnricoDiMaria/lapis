@@ -45,7 +45,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
     ("toggle_dark", "󰔎  Toggle PDF Smart Dark Mode", "Appearance"),
     (
         "insert_blank",
-        "󰐕  Insert Blank Ruled Page After Current Slide",
+        "󰐕  Insert Blank Ruled Page After Current Page",
         "Document",
     ),
     ("delete_page", "󰆴  Delete Current Page from PDF", "Document"),
@@ -54,7 +54,7 @@ const COMMANDS: &[(&str, &str, &str)] = &[
         "󰇚  Download / Save Original Unmodified PDF...",
         "Document",
     ),
-    ("global_search", "󰍉  Search notes, slides & audio", "Search"),
+    ("global_search", "󰍉  Search notes, pages & audio", "Search"),
     (
         "flashcards",
         "󰘸  Open Active Recall Flashcards Deck",

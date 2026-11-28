@@ -1,6 +1,75 @@
 use super::*;
 use egui::scroll_area::{DragScroll, ScrollSource};
 
+// Select the row layout before placing any controls, including on the first resize frame.
+fn topbar_stage(width: f32, density: state::UiDensity) -> usize {
+    [1050.0, 910.0, 770.0, 610.0, 480.0]
+        .into_iter()
+        .take_while(|&minimum| width < minimum * density.scale())
+        .count()
+}
+
+fn outline_rows(
+    ui: &mut egui::Ui,
+    items: &[TocItem],
+    current_page: u32,
+    notes: &HashMap<u32, String>,
+    scroll_to_current: bool,
+) -> Option<u32> {
+    let mut target = None;
+    for (index, item) in items.iter().enumerate() {
+        ui.push_id(index, |ui| {
+            let mut title_row = |ui: &mut egui::Ui| {
+                let Some(page) = item.page else {
+                    ui.add(egui::Label::new(&item.title).wrap());
+                    return;
+                };
+                let active = page == current_page;
+                let title = if notes.get(&page).is_some_and(|text| !text.trim().is_empty()) {
+                    format!("● {}", item.title)
+                } else {
+                    item.title.clone()
+                };
+                let response = ui.add(egui::Button::selectable(active, title).wrap());
+                if active && scroll_to_current {
+                    response.scroll_to_me(Some(egui::Align::Center));
+                }
+                if response.clicked() {
+                    target = Some(page);
+                }
+            };
+            if item.children.is_empty() {
+                title_row(ui);
+            } else {
+                let id = ui.make_persistent_id("outline_branch");
+                let (_, _, body) =
+                    egui::collapsing_header::CollapsingState::load_with_default_open(
+                        ui.ctx(),
+                        id,
+                        true,
+                    )
+                    .show_header(ui, title_row)
+                    .body_unindented(|ui| {
+                        // Leave room for the title even in deep trees at narrow widths.
+                        let indent = ui
+                            .spacing()
+                            .indent
+                            .min((ui.available_width() - 58.0).max(0.0));
+                        ui.spacing_mut().indent = indent;
+                        ui.indent(id, |ui| {
+                            outline_rows(ui, &item.children, current_page, notes, scroll_to_current)
+                        })
+                        .inner
+                    });
+                if let Some(page) = body.and_then(|body| body.inner) {
+                    target = Some(page);
+                }
+            }
+        });
+    }
+    target
+}
+
 impl eframe::App for Lapis {
     fn on_exit(&mut self) {
         if !self.allow_window_close && !self.finish_audio_before_transition() {
@@ -36,6 +105,14 @@ impl eframe::App for Lapis {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        screenshots::translate_cut_and_copy(ui.ctx());
+        if self.image_crop.is_some()
+            && (self.annotation_tool != AnnotationTool::Cursor
+                || ui
+                    .input_mut(|input| input.consume_key(egui::Modifiers::NONE, egui::Key::Escape)))
+        {
+            self.image_crop = None;
+        }
         let win_rect = ui.ctx().content_rect();
         ui.ctx().data_mut(|d| {
             d.remove::<(egui::LayerId, egui::Rect)>(egui::Id::unique("annotation_cursor_target"))
@@ -137,7 +214,7 @@ impl eframe::App for Lapis {
                             self.transcript_all = true;
                         }
                         self.report_audio_index_result(format!(
-                            "󰄬 Transcribed {n} segments. Use Align to map them to slides"
+                            "󰄬 Transcribed {n} segments. Use Align to map them to pages"
                         ));
                     } else {
                         self.asr_progress = Some((done_ms, total_ms));
@@ -431,30 +508,20 @@ impl eframe::App for Lapis {
                     act_view_mode = Some(ViewMode::Continuous);
                 }
                 if allowed(&sc.view_twopage) && sc.view_twopage.consume_once(i) {
-                    self.view_mode = ViewMode::TwoPage;
+                    act_view_mode = Some(ViewMode::TwoPage);
                 }
                 if allowed(&sc.view_slideshow) && sc.view_slideshow.consume_once(i) {
-                    if self.view_mode != ViewMode::Slideshow
-                        && self.view_mode != ViewMode::SlideshowWithNotes
-                    {
-                        self.prev_view_mode = self.view_mode;
-                    }
-                    self.view_mode = ViewMode::Slideshow;
+                    act_view_mode = Some(ViewMode::Slideshow);
                 }
                 if allowed(&sc.view_slideshow_notes) && sc.view_slideshow_notes.consume_once(i) {
-                    if self.view_mode != ViewMode::Slideshow
-                        && self.view_mode != ViewMode::SlideshowWithNotes
-                    {
-                        self.prev_view_mode = self.view_mode;
-                    }
-                    self.view_mode = ViewMode::SlideshowWithNotes;
+                    act_view_mode = Some(ViewMode::SlideshowWithNotes);
                 }
 
                 if (self.view_mode == ViewMode::Slideshow
                     || self.view_mode == ViewMode::SlideshowWithNotes)
                     && i.key_pressed(egui::Key::Escape)
                 {
-                    self.view_mode = self.prev_view_mode;
+                    act_view_mode = Some(self.prev_view_mode);
                 }
                 // Toggle Continuous <-> Single page (default: C). Plain key: only when not typing,
                 // and never while a Ctrl/Alt chord (e.g. Ctrl+C copy) is held.
@@ -604,7 +671,7 @@ impl eframe::App for Lapis {
             ViewMode::Slideshow | ViewMode::SlideshowWithNotes
         );
         let shot_ctx = ui.ctx().clone();
-        self.process_screenshots(&shot_ctx, any_focused, in_slideshow);
+        self.process_screenshots(&shot_ctx, in_slideshow);
         // Fullscreen is wanted in slideshow modes and whenever the user asked for it.
         // F11 does nothing in slideshow (Esc exits it); the user choice is kept for afterwards.
         if act_toggle_fullscreen && !in_slideshow {
@@ -649,6 +716,7 @@ impl eframe::App for Lapis {
                 .request_repaint_after(std::time::Duration::from_millis(16));
         }
 
+        let mut topbar_cursor = None;
         if !in_slideshow && self.has_pdf() {
             let topbar_slot = self.topbar_slot(ui);
             // The topbar itself, drawn into whichever ui the slot provides.
@@ -681,18 +749,13 @@ impl eframe::App for Lapis {
                     ui.spacing_mut().button_padding.y = pad_y;
                 }
                 let sq_btn = egui::vec2(bar_h, bar_h);
-
-
-            let bar_rect = ui.max_rect();
+                let bar_rect = ui.max_rect();
                 let bar_w = bar_rect.width();
                 // Fixed-height toolbar row: left group, right group, and title.
                 // are positioned independently at the row edges and center.
                 let row_rect = egui::Rect::from_min_size(bar_rect.min, egui::vec2(bar_w, bar_h));
 
-                // Compactness stage (0 = expanded, 4 = minimal), based on the previous frame.
-                let stage_id = ui.make_persistent_id("topbar_stage");
-                let widths_id = ui.make_persistent_id("topbar_stage_widths");
-                let stage = ui.data(|d| d.get_temp::<usize>(stage_id).unwrap_or(0)).min(3);
+                let stage = topbar_stage(bar_w, density);
                 let menu_id = ui.make_persistent_id("file_menu_open_state");
 
                 let mut left_end_x = row_rect.left();
@@ -704,106 +767,35 @@ impl eframe::App for Lapis {
                 ui.horizontal(|ui| {
                     ui.set_height(bar_h);
 
-                    // Outline toggle
-                    let toc_arrow = if self.show_toc { "" } else { "" };
-                    let toc_btn = crate::theme::selected_button(format!(" {}", toc_arrow), self.show_toc, ui.visuals())
-                        .min_size(egui::vec2(44.0, bar_h));
-                    if ui
-                        .add(toc_btn)
-                        .on_hover_text(self.app_state.shortcuts.toggle_outline.hint("Toggle Outline"))
-                        .clicked()
-                    {
-                        self.show_toc = !self.show_toc;
-                    }
+                    if stage < 5 {
+                        let toc_arrow = if self.show_toc { "" } else { "" };
+                        let toc_btn = crate::theme::selected_button(format!(" {toc_arrow}"), self.show_toc, ui.visuals())
+                            .min_size(egui::vec2(44.0, bar_h));
+                        if ui.add(toc_btn)
+                            .on_hover_text(self.app_state.shortcuts.toggle_outline.hint("Toggle Outline"))
+                            .clicked()
+                        {
+                            self.show_toc = !self.show_toc;
+                        }
+                        ui.separator();
 
-                    ui.separator();
-
-                    // Zoom controls
-                    if stage < 3
-                        && ui
-                            .add(egui::Button::new("󰍴").min_size(sq_btn))
+                        if stage < 3 && centered_icon_button(ui, "󰍴", sq_btn, self.sz(14.0), false)
                             .on_hover_text("Zoom Out [Ctrl+-]")
                             .clicked()
                         {
                             self.enter_custom_zoom();
                             self.zoom_scale = (self.zoom_scale - 0.1).max(0.3);
                         }
-
-                    let zoom_label = match self.zoom_mode {
-                        ZoomMode::FitWidth => "󰤼 Fit Width".to_string(),
-                        ZoomMode::FitHeight => "󰤻 Fit Height".to_string(),
-                        ZoomMode::FitPage => "󰊓 Fit Page".to_string(),
-                        ZoomMode::Custom => format!("󰍉 {:.0}%", self.zoom_scale * 100.0),
-                    };
-
-                    let zoom_menu = Self::glass_menu_button(ui, self.menu_glass(), zoom_label, |ui| {
-                    ui.set_min_width(140.0);
-                    if ui.button("Zoom In [Ctrl++]").clicked() {
-                        self.enter_custom_zoom();
-                        self.zoom_scale = (self.zoom_scale + 0.1).min(3.0);
-                    }
-                    if ui.button("Zoom Out [Ctrl+-]").clicked() {
-                        self.enter_custom_zoom();
-                        self.zoom_scale = (self.zoom_scale - 0.1).max(0.3);
-                    }
-                    ui.separator();
-                    if ui
-                        .selectable_label(self.zoom_mode == ZoomMode::FitWidth, self.app_state.shortcuts.fit_width.hint("󰤼  Fit Width"))
-                        .clicked()
-                    {
-                        self.zoom_mode = ZoomMode::FitWidth;
-                        ui.close();
-                    }
-                    if ui
-                        .selectable_label(
-                            self.zoom_mode == ZoomMode::FitHeight,
-                            "󰤻  Fit Height",
-                        )
-                        .clicked()
-                    {
-                        self.zoom_mode = ZoomMode::FitHeight;
-                        ui.close();
-                    }
-                    if ui
-                        .selectable_label(self.zoom_mode == ZoomMode::FitPage, self.app_state.shortcuts.fit_pdf_page.hint("󰊓  Fit Page"))
-                        .clicked()
-                    {
-                        self.zoom_mode = ZoomMode::FitPage;
-                        ui.close();
-                    }
-                    ui.separator();
-                    if ui
-                        .selectable_label(
-                            self.zoom_mode == ZoomMode::Custom
-                                && (self.zoom_scale - 1.0).abs() < 0.01,
-                            "󰑐  100% [Ctrl+0]",
-                        )
-                        .clicked()
-                    {
-                        self.zoom_scale = 1.0;
-                        self.zoom_mode = ZoomMode::Custom;
-                        ui.close();
-                    }
-                });
-
-                let resp = zoom_menu.response.on_hover_text(format!("Zoom Mode [Ctrl+Scroll] | Right Click: {} | {}", self.app_state.shortcuts.fit_pdf_page.hint("Fit Page"), self.app_state.shortcuts.fit_width.hint("Fit Width")));
-
-                if resp.hovered() && ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Secondary)) {
-                    self.zoom_mode = ZoomMode::FitPage;
-                }
-
-                    if stage < 3
-                        && ui
-                            .add(egui::Button::new("󰐕").min_size(sq_btn))
+                        self.topbar_zoom_menu(ui);
+                        if stage < 3 && centered_icon_button(ui, "󰐕", sq_btn, self.sz(14.0), false)
                             .on_hover_text("Zoom In [Ctrl++]")
                             .clicked()
                         {
                             self.enter_custom_zoom();
                             self.zoom_scale = (self.zoom_scale + 0.1).min(3.0);
                         }
-
-                    ui.separator();
-
+                        ui.separator();
+                    }
                     if stage < 2 {
                         self.topbar_view_mode_menu(ui);
                         self.topbar_split_button(ui, sq_btn, false);
@@ -826,6 +818,12 @@ impl eframe::App for Lapis {
                                 }
                                 ui.separator();
                             }
+                            if stage >= 5 {
+                                if ui.checkbox(&mut self.show_toc, "Outline").changed() {
+                                    ui.close();
+                                }
+                                self.topbar_zoom_menu(ui);
+                            }
                             self.topbar_view_mode_menu(ui);
                             self.topbar_split_button(ui, sq_btn, true);
                             self.topbar_dark_button(ui, sq_btn, true);
@@ -845,33 +843,35 @@ impl eframe::App for Lapis {
                         ui.spacing_mut().item_spacing.x = 4.0;
                         ui.spacing_mut().button_padding = egui::vec2(6.0, pad_y);
 
-                        // Notes
-                        let page_has_note = page_has_notes_or_sketch(
-                            self.current_page,
-                            self.note_page,
-                            &self.current_note,
-                            &self.notes,
-                            &self.sketches,
-                        );
+                        if stage < 5 {
+                            // Notes
+                            let page_has_note = page_has_notes_or_sketch(
+                                self.current_page,
+                                self.note_page,
+                                &self.current_note,
+                                &self.notes,
+                                &self.sketches,
+                            );
 
-                        let notes_arrow = if self.show_notes { "" } else { "" };
-                        let notes_btn = crate::theme::selected_button(format!("{} 󰠮 ", notes_arrow), self.show_notes, ui.visuals())
-                            .min_size(egui::vec2(44.0, bar_h));
+                            let notes_arrow = if self.show_notes { "" } else { "" };
+                            let notes_btn = crate::theme::selected_button(format!("{} 󰠮 ", notes_arrow), self.show_notes, ui.visuals())
+                                .min_size(egui::vec2(44.0, bar_h));
 
-                        let resp = ui.add(notes_btn);
+                            let resp = ui.add(notes_btn);
 
-                        if page_has_note {
-                            self.paint_topbar_dot(ui, resp.rect);
-                        }
-
-                        let has_notes_hover = if page_has_note {"\n(This page contains notes or a sketch)"} else {""};
-                        if resp.on_hover_text(format!("{}{}", self.app_state.shortcuts.toggle_notes.hint("Toggle Notes Panel"), has_notes_hover)).clicked() {
-                            self.show_notes = !self.show_notes;
-                            if self.show_notes && self.note_mode == NoteMode::Edit {
-                                self.focus_note_editor = true;
+                            if page_has_note {
+                                self.paint_topbar_dot(ui, resp.rect);
                             }
+
+                            let has_notes_hover = if page_has_note {"\n(This page contains notes or a sketch)"} else {""};
+                            if resp.on_hover_text(format!("{}{}", self.app_state.shortcuts.toggle_notes.hint("Toggle Notes Panel"), has_notes_hover)).clicked() {
+                                self.show_notes = !self.show_notes;
+                                if self.show_notes && self.note_mode == NoteMode::Edit {
+                                    self.focus_note_editor = true;
+                                }
+                            }
+                            ui.separator();
                         }
-                        ui.separator();
                         let tools_on = self.app_state.settings.tools_button;
                         let flash_on = self.app_state.settings.flash_button;
                         if stage < 4 {
@@ -884,19 +884,19 @@ impl eframe::App for Lapis {
                             ui.separator();
                         }
 
-                        if ui
-                            .add(egui::Button::new("󰁔").min_size(sq_btn))
+                        if centered_icon_button(ui, "󰁔", sq_btn, self.sz(14.0), false)
                             .on_hover_text(self.app_state.shortcuts.next_slide_global.hint("Next Page [→ / J / PageDown]"))
                             .clicked()
                         {
                             self.next_page(ui.ctx());
                         }
 
-                        ui.label(
-                            egui::RichText::new(format!("| {}", self.total_pages))
-                                .color(ui.visuals().weak_text_color()),
-                        );
-
+                        if stage < 5 {
+                            ui.label(
+                                egui::RichText::new(format!("| {}", self.total_pages))
+                                    .color(ui.visuals().weak_text_color()),
+                            );
+                        }
                         let response = ui
                             .add_sized(
                                 [42.0, bar_h - 2.0],
@@ -911,8 +911,7 @@ impl eframe::App for Lapis {
                                 self.go_to_page(self.target_page, ui.ctx());
                             }
 
-                        if ui
-                            .add(egui::Button::new("󰁍").min_size(sq_btn))
+                        if centered_icon_button(ui, "󰁍", sq_btn, self.sz(14.0), false)
                             .on_hover_text(self.app_state.shortcuts.prev_slide_global.hint("Previous Page [← / K / PageUp]"))
                             .clicked()
                         {
@@ -927,6 +926,10 @@ impl eframe::App for Lapis {
                         } else {
                             let more = Self::glass_menu_button(ui, self.menu_glass(), "⋯", |ui| {
                                 ui.set_min_width(200.0);
+                                if stage >= 5 && ui.checkbox(&mut self.show_notes, "Notes").changed() {
+                                    self.focus_note_editor = self.show_notes && self.note_mode == NoteMode::Edit;
+                                    ui.close();
+                                }
                                 self.topbar_search_button(ui, sq_btn, true);
                                 self.topbar_bookmark_button(ui, sq_btn, true);
                                 self.topbar_newpage_button(ui, sq_btn, true);
@@ -945,9 +948,11 @@ impl eframe::App for Lapis {
                     },
                 );
 
+                #[cfg(test)]
+                ui.data_mut(|d| d.insert_temp(egui::Id::unique("topbar_test_edges"), (left_end_x, right_start_x)));
+
                 // Center the title and move File into the left overflow menu when needed.
                 const TITLE_GAP: f32 = 8.0;
-                const TITLE_COMFORT_CHARS: usize = 12;
                 const TITLE_MAX_CHARS: usize = 60;
                 const ALLOW_TITLE_SLIDE: bool = true;
 
@@ -972,64 +977,6 @@ impl eframe::App for Lapis {
                     }
                 };
 
-                // Measure both groups at the current compactness stage.
-                let left_w = (left_end_x - row_rect.left()).max(0.0);
-                let right_w = (row_rect.right() - right_start_x).max(0.0);
-                let mut widths: Vec<f32> = ui
-                    .data(|d| d.get_temp::<Vec<f32>>(widths_id))
-                    .filter(|v| v.len() == 8)
-                    .unwrap_or_else(|| vec![0.0; 8]);
-
-                widths[stage] = left_w;
-                widths[4 + stage] = right_w;
-
-                // Estimate unmeasured stages from the current layout.
-                const L_SAVE: [f32; 3] = [0.0, 160.0, 70.0]; // Left: stage s to s+1.
-                const R_SAVE: [f32; 3] = [75.0, 0.0, 100.0]; // Right: stage s to s+1.
-                let est = |s: usize| -> (f32, f32) {
-                    if widths[s] > 0.0 && widths[4 + s] > 0.0 {
-                        return (widths[s], widths[4 + s]);
-                    }
-                    let (mut l, mut r) = (left_w, right_w);
-                    if s < stage {
-                        for k in s..stage {
-                            l += L_SAVE[k];
-                            r += R_SAVE[k];
-                        }
-                    } else {
-                        for k in stage..s {
-                            l = (l - L_SAVE[k]).max(0.0);
-                            r = (r - R_SAVE[k]).max(0.0);
-                        }
-                    }
-                    (l, r)
-                };
-
-                let comfort_title_w = label_w(&make_label(&"n".repeat(TITLE_COMFORT_CHARS), "▾"));
-                let need = |s: usize| -> f32 {
-                    let (l, r) = est(s);
-
-                    if ALLOW_TITLE_SLIDE {
-                        l + r + comfort_title_w + 3.0 * TITLE_GAP
-                    } else {
-                        2.0 * l.max(r) + comfort_title_w + 2.0 * TITLE_GAP
-                    }
-                };
-
-                let mut new_stage = stage;
-                if stage < 3 && need(stage) > bar_w {
-                    new_stage = stage + 1;
-                } else if stage > 0 && need(stage - 1) + 24.0 <= bar_w {
-                    new_stage = stage - 1; // 24 px hysteresis prevents layout oscillation.
-                }
-                ui.data_mut(|d| {
-                    d.insert_temp(widths_id, widths.clone());
-                    d.insert_temp(stage_id, new_stage);
-                });
-                if new_stage != stage {
-                    ui.ctx().request_repaint();
-                }
-
                 // Use the longest title that fits; otherwise show only the icon.
                 let center_x = row_rect.center().x;
                 let sym_w = (2.0 * ((center_x - left_end_x).min(right_start_x - center_x) - TITLE_GAP)).max(0.0);
@@ -1048,7 +995,7 @@ impl eframe::App for Lapis {
                 let half = total_size.x / 2.0;
                 let lo = left_end_x + TITLE_GAP + half;
                 let hi = right_start_x - TITLE_GAP - half;
-                let title_fits = total_size.x <= max_title_w;
+                let title_fits = stage < 5 && total_size.x <= max_title_w;
 
                 let title_cx = if ALLOW_TITLE_SLIDE && title_fits {
                     center_x.clamp(lo, hi)
@@ -1191,7 +1138,7 @@ impl eframe::App for Lapis {
 
                                     menu_heading(ui, "NOTES & STUDY");
                                     if menu_item(ui, "󰈦  Import Notes (.txt / .md)...", true)
-                                        .on_hover_text("Import notes mapped by slide headers (e.g. # Slide 1)")
+                                        .on_hover_text("Import notes mapped by page headers (e.g. # Page 1)")
                                         .clicked()
                                     {
                                         self.import_notes_dialog(ui.ctx());
@@ -1250,6 +1197,15 @@ impl eframe::App for Lapis {
                 }
 
             });
+                if ui
+                    .input(|i| i.pointer.hover_pos())
+                    .is_some_and(|pos| panel_out.response.rect.contains(pos))
+                {
+                    topbar_cursor = Some((
+                        panel_out.response.layer_id,
+                        ui.ctx().output(|o| o.cursor_icon),
+                    ));
+                }
                 panel_out.response.rect.height()
             };
 
@@ -1877,10 +1833,15 @@ impl eframe::App for Lapis {
                         }
 
                         SidebarTab::Outline => {
+                            // Keep content from changing the width recorded by the resizable panel.
+                            let viewport = ui.available_rect_before_wrap();
+                            let mut outline_ui =
+                                ui.new_child(egui::UiBuilder::new().max_rect(viewport));
+                            outline_ui.shrink_clip_rect(viewport);
                             egui::ScrollArea::vertical()
                                 .id_salt("toc_scroll")
                                 .auto_shrink([false, false])
-                                .show(ui, |ui| {
+                                .show(&mut outline_ui, |ui| {
                                     if self.user_bookmarks.is_empty() && self.outline.is_empty() {
                                         // Remain cleanly empty when document has no outline/bookmarks
                                         return;
@@ -1900,34 +1861,42 @@ impl eframe::App for Lapis {
                                                 .get(&bm.page)
                                                 .map(|s| !s.trim().is_empty())
                                                 .unwrap_or(false);
-                                            ui.horizontal(|ui| {
-                                                let prefix = if has_note { "● " } else { "" };
-                                                let label = format!(
-                                                    "{}{}  (p. {})",
-                                                    prefix, bm.title, bm.page
-                                                );
-                                                let resp = ui.selectable_label(is_active, label);
-                                                if is_active && scroll_sidebar_to_current {
-                                                    resp.scroll_to_me(Some(egui::Align::Center));
-                                                }
-                                                if resp.clicked() {
-                                                    page_to_go = Some(bm.page);
-                                                }
-                                                ui.with_layout(
-                                                    egui::Layout::right_to_left(
-                                                        egui::Align::Center,
-                                                    ),
+                                            let prefix = if has_note { "● " } else { "" };
+                                            let label =
+                                                format!("{prefix}{}  (p. {})", bm.title, bm.page);
+                                            let (delete, title) = ui
+                                                .with_layout(
+                                                    egui::Layout::right_to_left(egui::Align::Min),
                                                     |ui| {
-                                                        if ui
+                                                        let delete = ui
                                                             .small_button("󰅖")
-                                                            .on_hover_text("Delete bookmark")
-                                                            .clicked()
-                                                        {
-                                                            remove_bm_page = Some(bm.page);
-                                                        }
+                                                            .on_hover_text("Delete bookmark");
+                                                        let title = ui.with_layout(
+                                                            egui::Layout::left_to_right(
+                                                                egui::Align::Min,
+                                                            ),
+                                                            |ui| {
+                                                                ui.add(
+                                                                    egui::Button::selectable(
+                                                                        is_active, label,
+                                                                    )
+                                                                    .wrap(),
+                                                                )
+                                                            },
+                                                        );
+                                                        (delete, title.inner)
                                                     },
-                                                );
-                                            });
+                                                )
+                                                .inner;
+                                            if delete.clicked() {
+                                                remove_bm_page = Some(bm.page);
+                                            }
+                                            if is_active && scroll_sidebar_to_current {
+                                                title.scroll_to_me(Some(egui::Align::Center));
+                                            }
+                                            if title.clicked() {
+                                                page_to_go = Some(bm.page);
+                                            }
                                         }
                                         if !self.outline.is_empty() {
                                             ui.separator();
@@ -1941,28 +1910,21 @@ impl eframe::App for Lapis {
                                                 .size(12.0)
                                                 .color(rgb(self.theme.fg_muted)),
                                         );
-                                        for item in &self.outline {
-                                            let is_active = self.current_page == item.page;
-                                            let has_note = self
-                                                .notes
-                                                .get(&item.page)
-                                                .map(|s| !s.trim().is_empty())
-                                                .unwrap_or(false);
-                                            let text = if has_note {
-                                                format!("● {}", item.title)
-                                            } else {
-                                                item.title.clone()
-                                            };
-                                            let resp = ui.selectable_label(is_active, text);
-                                            if is_active && scroll_sidebar_to_current {
-                                                resp.scroll_to_me(Some(egui::Align::Center));
-                                            }
-                                            if resp.clicked() {
-                                                page_to_go = Some(item.page);
-                                            }
+                                        let outline = ui.push_id(&self.pdf_path, |ui| {
+                                            outline_rows(
+                                                ui,
+                                                &self.outline,
+                                                self.current_page,
+                                                &self.notes,
+                                                scroll_sidebar_to_current,
+                                            )
+                                        });
+                                        if let Some(page) = outline.inner {
+                                            page_to_go = Some(page);
                                         }
                                     }
                                 });
+                            ui.allocate_rect(viewport, egui::Sense::hover());
                         }
                     }
 
@@ -1990,7 +1952,7 @@ impl eframe::App for Lapis {
 
         let fit_notes_layout = std::mem::take(&mut self.fit_notes_layout_pending)
             && self.can_fit_notes_layout()
-            && !use_bottom_notes;
+            && (!use_bottom_notes || self.view_mode == ViewMode::SlideshowWithNotes);
 
         // Right Panel (Notes + Bottom Annotation Tools)
         if self.has_pdf() {
@@ -2006,94 +1968,37 @@ impl eframe::App for Lapis {
                         .to_string()
                 };
 
-                // In `ExpandFull` mode, if the current slide has no note (and note page isn't locked),
-                // we hide the right panel completely so the slide expands to 100% fullscreen!
-                let hide_panel_for_expand = self.view_mode == ViewMode::SlideshowWithNotes
-                    && self.app_state.settings.slideshow_empty_mode
-                        == SlideshowEmptyMode::ExpandFull
+                // In `ExpandFull` mode, if the current page has no note (and note page isn't locked),
+                // we hide the right panel completely so the page expands to 100% fullscreen!
+                let slideshow_notes_hidden = self.app_state.settings.slideshow_empty_mode
+                    == SlideshowEmptyMode::ExpandFull
                     && active_slide_note.is_empty()
                     && !self.lock_note_page;
 
-                if self.view_mode == ViewMode::SlideshowWithNotes
-                    && self.has_pdf()
-                    && !hide_panel_for_expand
-                {
-                    let show_hud = ui
-                        .input(|i| i.pointer.hover_pos())
-                        .map(|p| p.y < 60.0)
-                        .unwrap_or(false);
-                    if show_hud {
-                        let theme = &self.theme;
-
-                        let to_color =
-                            |rgb: [u8; 3]| egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2]);
-
-                        egui::Area::new(ui.make_persistent_id("slideshow_hud"))
-                            .anchor(egui::Align2::CENTER_TOP, egui::vec2(0.0, 20.0))
-                            .order(egui::Order::Foreground)
-                            .show(ui.ctx(), |ui| {
-                                egui::Frame::NONE
-                                    .fill(to_color(theme.bg_elevated))
-                                    .corner_radius(20)
-                                    .stroke(egui::Stroke::new(1.0, to_color(theme.border)))
-                                    .inner_margin(egui::Margin::symmetric(14, 6))
-                                    .shadow(egui::epaint::Shadow {
-                                        offset: [0, 4],
-                                        blur: 12,
-                                        spread: 0,
-                                        color: egui::Color32::from_black_alpha(100),
-                                    })
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            ui.spacing_mut().item_spacing.x = 10.0;
-
-                                            ui.scope(|ui| {
-                                                let visuals = &mut ui.style_mut().visuals.widgets;
-
-                                                visuals.hovered.weak_bg_fill =
-                                                    to_color(theme.bg_hover);
-                                                visuals.hovered.fg_stroke =
-                                                    egui::Stroke::new(1.0, to_color(theme.accent));
-                                                visuals.hovered.corner_radius =
-                                                    egui::CornerRadius::same(12);
-
-                                                visuals.active.weak_bg_fill =
-                                                    to_color(theme.bg_active);
-                                                visuals.active.fg_stroke =
-                                                    egui::Stroke::new(1.0, to_color(theme.accent));
-                                                visuals.active.corner_radius =
-                                                    egui::CornerRadius::same(12);
-
-                                                let exit_btn = egui::Button::new(
-                                                    egui::RichText::new("󰅖 Exit")
-                                                        .size(13.0)
-                                                        .strong()
-                                                        .color(to_color(theme.accent)),
-                                                )
-                                                .frame(false)
-                                                .corner_radius(12);
-
-                                                if ui
-                                                    .add(exit_btn)
-                                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                                    .on_hover_text("Press Esc to exit")
-                                                    .clicked()
-                                                {
-                                                    self.view_mode = self.prev_view_mode;
-                                                }
-                                            });
-                                        });
-                                    });
-                            });
+                if !slideshow_notes_hidden {
+                    let available = ui.available_rect_before_wrap();
+                    let min_w = 150.0_f32.min((available.width() - 100.0).max(1.0));
+                    let max_w = (available.width() * 0.8).max(min_w);
+                    if fit_notes_layout {
+                        self.apply_fitted_notes_layout(
+                            ui,
+                            PanelSlot::Slideshow,
+                            available,
+                            min_w,
+                            max_w,
+                        );
                     }
-
-                    let max_w = (win_rect.width() * 0.8).max(150.0);
                     let panel = egui::Panel::right("slideshow_notes_panel")
                         .resizable(true)
                         .default_size(320.0)
-                        .size_range(150.0..=max_w);
+                        .size_range(min_w..=max_w)
+                        .frame(
+                            egui::Frame::side_top_panel(ui.style())
+                                .fill(rgb(self.theme.bg_panel))
+                                .inner_margin(egui::Margin::symmetric(6, 0)),
+                        );
                     let panel =
-                        self.restore_panel_size(panel, PanelSlot::Slideshow, 320.0, (150.0, max_w));
+                        self.restore_panel_size(panel, PanelSlot::Slideshow, 320.0, (min_w, max_w));
                     let resp = panel.show(ui, |ui| {
                         // Keep Markdown widgets from growing the panel's measured width.
                         let rect = ui.max_rect();
@@ -2107,6 +2012,15 @@ impl eframe::App for Lapis {
                         ui.allocate_rect(rect, egui::Sense::hover());
                     });
                     self.track_panel_size(ui, PanelSlot::Slideshow, resp.response.rect.width());
+                    if !fit_notes_layout {
+                        self.handle_fit_notes_divider_double_click(
+                            ui,
+                            &resp.response,
+                            available,
+                            min_w,
+                            max_w,
+                        );
+                    }
                 }
             } else if self.show_notes && !in_slideshow {
                 if use_bottom_notes {
@@ -2143,13 +2057,13 @@ impl eframe::App for Lapis {
                     };
                     let max_w = (available.width() - reserved_pdf_w).max(min_w);
                     if fit_notes_layout {
-                        let size = self.fit_notes_target_width(available, min_w, max_w);
-                        self.panel_sizes.set(PanelSlot::Right, size);
-                        self.panel_apply[PanelSlot::Right as usize] = true;
-                        self.panel_sizes_dirty = true;
-                        self.zoom_mode = ZoomMode::FitPage;
-                        self.zoom_anchor = None;
-                        ui.ctx().request_repaint();
+                        self.apply_fitted_notes_layout(
+                            ui,
+                            PanelSlot::Right,
+                            available,
+                            min_w,
+                            max_w,
+                        );
                     }
                     let notes_panel = egui::Panel::right("notes_panel")
                         .resizable(true)
@@ -2283,7 +2197,7 @@ impl eframe::App for Lapis {
                                         if ui
                                             .small_button("󰁨 =Main")
                                             .on_hover_text(
-                                                "Jump secondary view to current main slide",
+                                                "Jump secondary view to current main page",
                                             )
                                             .clicked()
                                         {
@@ -3199,14 +3113,15 @@ impl eframe::App for Lapis {
                     ui.ctx().request_repaint();
                 }
 
-                // Floating Exit button in pure Slideshow mode when mouse is near top
-                if self.view_mode == ViewMode::Slideshow {
+                // Keep Exit reachable by moving the pointer to the top edge of the presentation.
+                if in_slideshow {
+                    self.render_slideshow_laser_button(ui);
                     let show_hud = ui
                         .input(|i| i.pointer.hover_pos())
                         .map(|p| p.y < 60.0)
                         .unwrap_or(false);
                     if show_hud {
-                        let theme = &self.theme;
+                        let theme = self.theme.clone();
 
                         let to_color = |rgb: [u8; 3]| {
                             egui::Color32::from_rgb(rgb[0], rgb[1], rgb[2])
@@ -3236,7 +3151,7 @@ impl eframe::App for Lapis {
 
                                             ui.label(
                                                 egui::RichText::new(format!(
-                                                    "Slide {} / {}",
+                                                    "Page {} / {}",
                                                     self.current_page,
                                                     self.total_pages
                                                 ))
@@ -3284,7 +3199,7 @@ impl eframe::App for Lapis {
                                                     .on_hover_text("Press Esc to exit")
                                                     .clicked()
                                                 {
-                                                    self.view_mode = self.prev_view_mode;
+                                                    self.set_view_mode(self.prev_view_mode);
                                                 }
                                             });
                                         });
@@ -4027,7 +3942,7 @@ impl eframe::App for Lapis {
                 let text_color = rgb(self.theme.fg_primary).gamma_multiply(smooth_alpha);
                 let shadow_color = egui::Color32::from_black_alpha(88).gamma_multiply(smooth_alpha);
 
-                // Slide-up in entrata e leggero slide-down in uscita
+                // Raise the toast as it fades in.
                 let y_offset = -24.0 - self.bottom_bars_h() + (1.0 - smooth_alpha) * 12.0;
 
                 egui::Area::new(ui.make_persistent_id("toast_notification"))
@@ -4107,8 +4022,159 @@ impl eframe::App for Lapis {
         if self.radial_menu_pos.is_some() && self.has_pdf() {
             self.render_radial_tools_menu(ui);
         }
-        self.paint_annotation_cursor(&ctx);
+        if let Some((layer, icon)) = topbar_cursor
+            && ctx
+                .input(|i| i.pointer.hover_pos())
+                .is_some_and(|pos| ctx.layer_id_at(pos) == Some(layer))
+        {
+            ctx.set_cursor_icon(icon);
+        } else {
+            self.paint_annotation_cursor(&ctx);
+        }
         self.checkpoint_after_frame(&ctx);
         self.service_session_state(&ctx);
+    }
+}
+
+#[cfg(test)]
+mod topbar_layout_tests {
+    use super::*;
+
+    #[test]
+    fn the_topbar_chooses_the_smallest_layout_before_drawing_at_each_density() {
+        for density in [UiDensity::Standard, UiDensity::Compact, UiDensity::Ultra] {
+            assert_eq!(topbar_stage(300.0, density), 5);
+            assert!(topbar_stage(510.0, density) >= 3);
+            assert_eq!(topbar_stage(1400.0, density), 0);
+        }
+    }
+
+    #[test]
+    fn rapid_resize_keeps_topbar_groups_apart_on_the_first_frame() {
+        use crate::test_support::isolated_dir;
+
+        let dir = isolated_dir!(rapid_resize_keeps_topbar_groups_apart_on_the_first_frame);
+        let pdf = dir.join("A long PDF title to exercise the narrow topbar.pdf");
+        notes::create_blank_study_notebook(&pdf).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = Lapis::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            Some(pdf),
+        );
+        let mut frame = eframe::Frame::_new_kittest();
+        for density in [UiDensity::Standard, UiDensity::Compact, UiDensity::Ultra] {
+            app.app_state.settings.ui_density = density;
+            for width in [1400.0, 560.0, 300.0, 720.0, 420.0, 1050.0] {
+                let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0));
+                let mut out = ctx.run_ui(
+                    egui::RawInput {
+                        screen_rect: Some(rect),
+                        ..Default::default()
+                    },
+                    |ui| {
+                        eframe::App::ui(&mut app, ui, &mut frame);
+                    },
+                );
+                out.textures_delta.clear();
+                let (left, right): (f32, f32) = ctx
+                    .data(|d| d.get_temp(egui::Id::unique("topbar_test_edges")))
+                    .unwrap();
+                assert!(left <= right, "{density:?} at {width} pt: {left} > {right}");
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod sidebar_layout_tests {
+    use super::*;
+
+    #[test]
+    fn long_outline_titles_wrap_without_resizing_the_sidebar() {
+        use crate::test_support::isolated_dir;
+
+        let dir = isolated_dir!(long_outline_titles_wrap_without_resizing_the_sidebar);
+        let pdf = dir.join("outline.pdf");
+        notes::create_blank_study_notebook(&pdf).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = Lapis::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            Some(pdf),
+        );
+        app.show_toc = true;
+        app.sidebar_tab = SidebarTab::Thumbnails;
+        let parent_title = "A long outline heading that needs to wrap".to_owned();
+        let child_title = "A_long_unbroken_section_title_that_needs_to_wrap".to_owned();
+        let bookmark_title = "A long bookmark name that needs to wrap".to_owned();
+        app.user_bookmarks.push(BookmarkItem {
+            title: bookmark_title.clone(),
+            page: 1,
+        });
+        app.outline = vec![TocItem {
+            title: parent_title.clone(),
+            page: None,
+            children: vec![TocItem {
+                title: child_title.clone(),
+                page: Some(1),
+                children: vec![],
+            }],
+        }];
+
+        let mut frame = eframe::Frame::_new_kittest();
+        let mut draw = |app: &mut Lapis, events| {
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1100.0, 740.0));
+            let mut panel_id = egui::Id::NULL;
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    panel_id = ui.scope_id().with_salt(egui::IdSalt::new("toc_panel"));
+                    eframe::App::ui(app, ui, &mut frame);
+                },
+            );
+            output.textures_delta.clear();
+            let panel = egui::PanelState::load(&ctx, panel_id).unwrap().outer_rect;
+            (panel, output.shapes)
+        };
+        let (before, _) = draw(&mut app, vec![]);
+        app.sidebar_tab = SidebarTab::Outline;
+        let (after, shapes) = draw(&mut app, vec![]);
+        assert_eq!(before.width(), after.width());
+        for title in [&parent_title, &child_title, &bookmark_title] {
+            let text = shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text().starts_with(title) => Some(text),
+                    _ => None,
+                })
+                .expect(title);
+            assert!(text.galley.rows.len() > 1, "{title} should wrap");
+            assert!(
+                text.pos.x + text.galley.size().x <= after.right() + 1.0,
+                "{title} should fit"
+            );
+        }
+
+        let from = egui::pos2(after.right(), after.center().y);
+        let to = from - egui::vec2(40.0, 0.0);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            pressed,
+            button: egui::PointerButton::Primary,
+            modifiers: egui::Modifiers::NONE,
+        };
+        draw(&mut app, vec![egui::Event::PointerMoved(from)]);
+        draw(&mut app, vec![button(from, true)]);
+        draw(&mut app, vec![egui::Event::PointerMoved(to)]);
+        let (resized, _) = draw(&mut app, vec![button(to, false)]);
+        assert!(
+            resized.width() <= after.width() - 30.0,
+            "{resized:?} should be narrower than {after:?}"
+        );
+        app.sidebar_tab = SidebarTab::Thumbnails;
+        assert_eq!(draw(&mut app, vec![]).0.width(), resized.width());
     }
 }

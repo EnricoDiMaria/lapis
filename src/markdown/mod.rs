@@ -3,7 +3,7 @@
 mod math;
 mod syntax;
 
-use math::format_latex_expr;
+pub(crate) use math::format_latex_expr;
 pub(crate) use syntax::{code_and_math_ranges, in_ranges};
 
 /// Fence language names unknown to the bundled syntax set, mapped to the closest syntax it has

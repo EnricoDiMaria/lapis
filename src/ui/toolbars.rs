@@ -12,6 +12,68 @@ pub(in crate::workspace) enum TopbarSlot {
 }
 
 impl Lapis {
+    pub(in crate::workspace) fn toggle_slideshow_laser(&mut self) {
+        let previous = *self
+            .slideshow_tool_before_laser
+            .get_or_insert(self.annotation_tool);
+        self.annotation_tool = if self.annotation_tool != AnnotationTool::Laser {
+            AnnotationTool::Laser
+        } else if previous == AnnotationTool::Laser {
+            AnnotationTool::Cursor
+        } else {
+            previous
+        };
+        self.laser_trail.clear();
+    }
+
+    pub(in crate::workspace) fn render_slideshow_laser_button(&mut self, ui: &egui::Ui) {
+        let ctx = ui.ctx();
+        let window = ctx.content_rect();
+        let reveal = ctx
+            .input(|input| input.pointer.hover_pos())
+            .is_some_and(|pos| {
+                (pos.x - window.center().x).abs() <= 92.0 && pos.y >= window.bottom() - 66.0
+            });
+        if !reveal {
+            return;
+        }
+        egui::Area::new(ui.make_persistent_id("slideshow_laser_button"))
+            .anchor(egui::Align2::CENTER_BOTTOM, egui::vec2(0.0, -20.0))
+            .order(egui::Order::Foreground)
+            .show(ctx, |ui| {
+                egui::Frame::NONE
+                    .fill(rgb(self.theme.bg_elevated))
+                    .stroke(egui::Stroke::new(1.0, rgb(self.theme.border)))
+                    .corner_radius(12)
+                    .inner_margin(egui::Margin::same(4))
+                    .show(ui, |ui| {
+                        let laser_on = self.annotation_tool == AnnotationTool::Laser;
+                        let label = if laser_on {
+                            "Turn off laser pointer"
+                        } else {
+                            "Turn on laser pointer"
+                        };
+                        let response = centered_icon_button(
+                            ui,
+                            "󰐾",
+                            egui::Vec2::splat(self.sz(28.0)),
+                            self.sz(16.0),
+                            laser_on,
+                        );
+                        response.widget_info(|| {
+                            egui::WidgetInfo::labeled(egui::Role::Button, true, label)
+                        });
+                        if response
+                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                            .on_hover_text(label)
+                            .clicked()
+                        {
+                            self.toggle_slideshow_laser();
+                        }
+                    });
+            });
+    }
+
     /// Decides where the topbar goes. With auto-hide on it floats over the page (never pushing
     /// it down) while the pointer is at the top edge, or over the bar, a menu of the bar is
     /// open or one of its fields is edited; it hides 0.4 s later. A pinned bar stays docked.
@@ -184,6 +246,78 @@ impl Lapis {
         }
     }
 
+    pub(in crate::workspace) fn topbar_zoom_menu(&mut self, ui: &mut egui::Ui) {
+        let zoom_label = match self.zoom_mode {
+            ZoomMode::FitWidth => "󰤼 Fit Width".to_string(),
+            ZoomMode::FitHeight => "󰤻 Fit Height".to_string(),
+            ZoomMode::FitPage => "󰊓 Fit Page".to_string(),
+            ZoomMode::Custom => format!("󰍉 {:.0}%", self.zoom_scale * 100.0),
+        };
+
+        let zoom_menu = Self::glass_menu_button(ui, self.menu_glass(), zoom_label, |ui| {
+            ui.set_min_width(140.0);
+            if ui.button("Zoom In [Ctrl++]").clicked() {
+                self.enter_custom_zoom();
+                self.zoom_scale = (self.zoom_scale + 0.1).min(3.0);
+            }
+            if ui.button("Zoom Out [Ctrl+-]").clicked() {
+                self.enter_custom_zoom();
+                self.zoom_scale = (self.zoom_scale - 0.1).max(0.3);
+            }
+            ui.separator();
+            if ui
+                .selectable_label(
+                    self.zoom_mode == ZoomMode::FitWidth,
+                    self.app_state.shortcuts.fit_width.hint("󰤼  Fit Width"),
+                )
+                .clicked()
+            {
+                self.zoom_mode = ZoomMode::FitWidth;
+                ui.close();
+            }
+            if ui
+                .selectable_label(self.zoom_mode == ZoomMode::FitHeight, "󰤻  Fit Height")
+                .clicked()
+            {
+                self.zoom_mode = ZoomMode::FitHeight;
+                ui.close();
+            }
+            if ui
+                .selectable_label(
+                    self.zoom_mode == ZoomMode::FitPage,
+                    self.app_state.shortcuts.fit_pdf_page.hint("󰊓  Fit Page"),
+                )
+                .clicked()
+            {
+                self.zoom_mode = ZoomMode::FitPage;
+                ui.close();
+            }
+            ui.separator();
+            if ui
+                .selectable_label(
+                    self.zoom_mode == ZoomMode::Custom && (self.zoom_scale - 1.0).abs() < 0.01,
+                    "󰑐  100% [Ctrl+0]",
+                )
+                .clicked()
+            {
+                self.zoom_scale = 1.0;
+                self.zoom_mode = ZoomMode::Custom;
+                ui.close();
+            }
+        });
+
+        let resp = zoom_menu.response.on_hover_text(format!(
+            "Zoom Mode [Ctrl+Scroll] | Right Click: {} | {}",
+            self.app_state.shortcuts.fit_pdf_page.hint("Fit Page"),
+            self.app_state.shortcuts.fit_width.hint("Fit Width")
+        ));
+
+        if resp.hovered() && ui.input(|i| i.pointer.button_clicked(egui::PointerButton::Secondary))
+        {
+            self.zoom_mode = ZoomMode::FitPage;
+        }
+    }
+
     pub(in crate::workspace) fn topbar_view_mode_menu(&mut self, ui: &mut egui::Ui) {
         // View Mode Dropdown
         let view_label = match self.view_mode {
@@ -242,7 +376,7 @@ impl Lapis {
                 if self.view_mode == ViewMode::TwoPage {
                     self.book_cover_mode = !self.book_cover_mode;
                 } else {
-                    self.view_mode = ViewMode::TwoPage;
+                    self.set_view_mode(ViewMode::TwoPage);
                 }
                 ui.close();
             }
@@ -255,12 +389,7 @@ impl Lapis {
                 )
                 .clicked()
             {
-                if self.view_mode != ViewMode::Slideshow
-                    && self.view_mode != ViewMode::SlideshowWithNotes
-                {
-                    self.prev_view_mode = self.view_mode;
-                }
-                self.view_mode = ViewMode::Slideshow;
+                self.set_view_mode(ViewMode::Slideshow);
                 ui.close();
             }
             if ui
@@ -273,12 +402,7 @@ impl Lapis {
                 )
                 .clicked()
             {
-                if self.view_mode != ViewMode::Slideshow
-                    && self.view_mode != ViewMode::SlideshowWithNotes
-                {
-                    self.prev_view_mode = self.view_mode;
-                }
-                self.view_mode = ViewMode::SlideshowWithNotes;
+                self.set_view_mode(ViewMode::SlideshowWithNotes);
                 ui.close();
             }
         })

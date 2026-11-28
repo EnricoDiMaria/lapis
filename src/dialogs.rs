@@ -26,6 +26,7 @@ pub enum AsrRetry {
 pub enum DialogKind {
     OpenPdf,
     NewNotebook,
+    ExportPdf { source: PathBuf },
     ExportOriginalPdf,
     ExportAnki,
     PickAsrModelDir { retry: AsrRetry },
@@ -33,7 +34,7 @@ pub enum DialogKind {
     AddDictionary,
     ExportTheme,
     ImportTheme,
-    ExportNotes,
+    ExportNotes { source: PathBuf },
     ImportNotes,
 }
 

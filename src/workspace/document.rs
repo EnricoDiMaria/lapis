@@ -180,7 +180,7 @@ impl Lapis {
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.revealed_tapes.clear();
-        self.laser_trail.clear();
+        self.clear_slideshow_laser();
         self.blank_pages = doc_data.blank_pages;
         self.sketches = doc_data.sketches;
         self.sketch.reset();
@@ -321,7 +321,7 @@ impl Lapis {
         self.undo_stack.clear();
         self.redo_stack.clear();
         self.revealed_tapes.clear();
-        self.laser_trail.clear();
+        self.clear_slideshow_laser();
     }
 
     pub(super) fn add_or_update_bookmark(&mut self, page: u32, title: String) {
@@ -703,6 +703,7 @@ impl Lapis {
         self.selected_textbox = None;
         self.selected_image = None;
         self.image_drag = None;
+        self.image_crop = None;
         self.active_stroke = None;
         self.active_snip_rect = None;
         self.pending_delete_page = None;

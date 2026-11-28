@@ -11,4 +11,4 @@ mod widgets;
 pub(super) use command_palette::COMMAND_PALETTE_LABEL;
 pub(super) use settings::SettingsTab;
 pub(super) use toolbars::TopbarSlot;
-pub(super) use widgets::{MENU_GLASS_ALPHA, truncate_filename};
+pub(super) use widgets::{MENU_GLASS_ALPHA, centered_icon_button, truncate_filename};

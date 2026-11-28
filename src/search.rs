@@ -29,7 +29,7 @@ impl Source {
     pub fn label(self) -> &'static str {
         match self {
             Source::Note => "Note",
-            Source::Pdf => "Slide",
+            Source::Pdf => "Page",
             Source::Audio => "Audio",
             Source::Memo => "Memo",
         }

@@ -15,7 +15,7 @@ use crate::audio::*;
 use crate::clipboard::*;
 use crate::dialogs::{AsrRetry, DialogKind, DialogSpec, Dialogs};
 use crate::persistence::{self, AfterPdfSave};
-use crate::screenshots::{ShotJobs, ShotTarget};
+use crate::screenshots::{ShotJobs, ShotRead, ShotTarget};
 use crate::shortcuts::{self, *};
 use crate::spellcheck::{self, *};
 use crate::state::{self, *};
@@ -54,7 +54,10 @@ use document::{
 use navigation::{SinglePageWheel, clamp_scroll_offset, wheel_page_target, zoom_scroll_offset};
 use pdf_text::{PdfSearchIndex, TextCaret, TextSelection};
 use save::{PdfSaveFailure, PdfSaveJob};
-use ui::{COMMAND_PALETTE_LABEL, MENU_GLASS_ALPHA, SettingsTab, TopbarSlot, truncate_filename};
+use ui::{
+    COMMAND_PALETTE_LABEL, MENU_GLASS_ALPHA, SettingsTab, TopbarSlot, centered_icon_button,
+    truncate_filename,
+};
 
 fn setup_nerd_fonts(ctx: &egui::Context) {
     let mut fonts = egui::FontDefinitions::default();
@@ -284,7 +287,6 @@ pub(crate) struct Lapis {
     is_exporting: bool,
     toast_message: Option<(String, std::time::Instant)>,
     clipboard: SystemClipboard,
-    paste_handled_on_press: bool,
     radial_clipboard_image_available: bool,
     theme: SuiteTheme,
     dialogs: Dialogs,
@@ -373,6 +375,7 @@ pub(crate) struct Lapis {
     revealed_tapes: std::collections::HashSet<(u32, usize)>,
     /// Temporary laser pointer points: `(normalized_pos, timestamp)`.
     laser_trail: Vec<((f32, f32), std::time::Instant)>,
+    slideshow_tool_before_laser: Option<AnnotationTool>,
     /// Active rectangle `[start_norm, cur_norm]` while dragging with the Snip tool
     active_snip_rect: Option<(u32, (f32, f32), (f32, f32))>,
     show_tools_rail: bool,
@@ -401,6 +404,7 @@ pub(crate) struct Lapis {
     last_slide_rects: Vec<(u32, egui::Rect)>,
     selected_image: Option<(u32, usize)>,
     image_drag: Option<ImageDrag>,
+    image_crop: Option<annotation_tools::ImageCrop>,
     home_thumb_tx: Sender<(PathBuf, egui::ColorImage)>,
     home_thumb_rx: Receiver<(PathBuf, egui::ColorImage)>,
     home_thumb_cache: HashMap<PathBuf, (egui::TextureHandle, (usize, usize))>,
@@ -505,7 +509,6 @@ impl Lapis {
             is_exporting: false,
             toast_message: None,
             clipboard: SystemClipboard::new(),
-            paste_handled_on_press: false,
             radial_clipboard_image_available: false,
             theme,
             dialogs: Dialogs::default(),
@@ -583,6 +586,7 @@ impl Lapis {
             redo_stack: HashMap::new(),
             revealed_tapes: HashSet::new(),
             laser_trail: Vec::new(),
+            slideshow_tool_before_laser: None,
             active_snip_rect: None,
             show_tools_rail: false,
             radial_menu_pos: None,
@@ -609,6 +613,7 @@ impl Lapis {
             last_slide_rects: Vec::new(),
             selected_image: None,
             image_drag: None,
+            image_crop: None,
             home_thumb_tx,
             home_thumb_rx,
             home_thumb_cache: HashMap::new(),
@@ -724,19 +729,42 @@ impl Lapis {
             return;
         }
         let target = self.fit_notes_target_width(available, min_w, max_w);
-        if Self::notes_layout_needs_fit(self.zoom_mode, rect.width(), target) {
+        let zoom = if self.view_mode == ViewMode::SlideshowWithNotes {
+            ZoomMode::FitPage
+        } else {
+            self.zoom_mode
+        };
+        if Self::notes_layout_needs_fit(zoom, rect.width(), target) {
             self.request_fit_notes_layout(ctx);
         }
     }
 
     fn can_fit_notes_layout(&self) -> bool {
         self.has_pdf()
-            && self.show_notes
-            && !self.split_view_enabled
-            && !matches!(
-                self.view_mode,
-                ViewMode::Slideshow | ViewMode::SlideshowWithNotes
-            )
+            && match self.view_mode {
+                ViewMode::SlideshowWithNotes => true,
+                ViewMode::Slideshow => false,
+                _ => self.show_notes && !self.split_view_enabled,
+            }
+    }
+
+    fn apply_fitted_notes_layout(
+        &mut self,
+        ui: &egui::Ui,
+        slot: PanelSlot,
+        available: egui::Rect,
+        min_w: f32,
+        max_w: f32,
+    ) {
+        let size = self.fit_notes_target_width(available, min_w, max_w);
+        self.panel_sizes.set(slot, size);
+        self.panel_apply[slot as usize] = true;
+        self.panel_sizes_dirty = true;
+        if slot == PanelSlot::Right {
+            self.zoom_mode = ZoomMode::FitPage;
+            self.zoom_anchor = None;
+        }
+        ui.ctx().request_repaint();
     }
 
     fn request_fit_notes_layout(&mut self, ctx: &egui::Context) {
@@ -839,10 +867,37 @@ impl Lapis {
     }
 
     fn start_export(&mut self, ctx: &egui::Context) {
-        if self.is_exporting {
+        if self.is_exporting || !self.has_pdf() {
             return;
         }
+        let default_name = format!(
+            "{}{}.pdf",
+            self.pdf_path
+                .file_stem()
+                .unwrap_or_default()
+                .to_string_lossy(),
+            self.app_state.export_settings.content.file_suffix()
+        );
+        let mut spec = DialogSpec::save_file()
+            .title("Export PDF")
+            .filter("PDF", &["pdf"])
+            .file_name(default_name);
+        if let Some(parent) = self.pdf_path.parent() {
+            spec = spec.directory(parent);
+        }
+        self.dialogs.open(
+            ctx,
+            DialogKind::ExportPdf {
+                source: self.pdf_path.clone(),
+            },
+            spec,
+        );
+    }
 
+    fn finish_export(&mut self, out_path: PathBuf, ctx: &egui::Context) {
+        if !self.can_export_to(&out_path) || self.is_exporting {
+            return;
+        }
         let source_stamp = match notes::pdf_stamp(&self.pdf_path) {
             Ok(stamp) => stamp,
             Err(err) => {
@@ -854,15 +909,6 @@ impl Lapis {
         self.sync_and_save();
         self.is_exporting = true;
         self.toast_message = Some((" Exporting...".to_string(), std::time::Instant::now()));
-
-        let out_path = self.pdf_path.with_file_name(format!(
-            "{}{}.pdf",
-            self.pdf_path
-                .file_stem()
-                .unwrap_or_default()
-                .to_string_lossy(),
-            self.app_state.export_settings.content.file_suffix()
-        ));
 
         let source_path = self.pdf_path.clone();
         let observed_digest = notes::observed_pdf_digest(&source_path);
@@ -929,7 +975,7 @@ impl Lapis {
                 let count = imported.len();
                 if count == 0 {
                     self.toast_message = Some((
-                        "󰅚 No slide headers found".to_string(),
+                        "󰅚 No page headers found".to_string(),
                         std::time::Instant::now(),
                     ));
                     return;
@@ -982,13 +1028,31 @@ impl Lapis {
         if let Some(parent) = self.pdf_path.parent() {
             spec = spec.directory(parent);
         }
-        self.dialogs.open(ctx, DialogKind::ExportNotes, spec);
+        self.dialogs.open(
+            ctx,
+            DialogKind::ExportNotes {
+                source: self.pdf_path.clone(),
+            },
+            spec,
+        );
+    }
+
+    fn can_export_to(&mut self, path: &Path) -> bool {
+        if !self.has_pdf() {
+            return false;
+        }
+        if doc_lock::canonical(path) == doc_lock::canonical(&self.pdf_path) {
+            self.audio_toast("Choose a different file for the export");
+            return false;
+        }
+        true
     }
 
     fn finish_export_notes(&mut self, out_path: PathBuf) {
-        if !self.has_pdf() {
+        if !self.can_export_to(&out_path) {
             return;
         }
+        self.sync_and_save();
         match notes::export_raw_notes_md(&out_path, &self.pdf_name, &self.notes) {
             Ok(_) => {
                 let fname = out_path.file_name().unwrap_or_default().to_string_lossy();
@@ -1141,7 +1205,16 @@ impl Lapis {
                     DialogKind::AddDictionary => unreachable!(),
                     DialogKind::ExportTheme => self.finish_export_theme(path),
                     DialogKind::ImportTheme => self.finish_import_theme(path, ctx),
-                    DialogKind::ExportNotes => self.finish_export_notes(path),
+                    DialogKind::ExportPdf { source } => {
+                        if source == self.pdf_path {
+                            self.finish_export(path, ctx);
+                        }
+                    }
+                    DialogKind::ExportNotes { source } => {
+                        if source == self.pdf_path {
+                            self.finish_export_notes(path);
+                        }
+                    }
                     DialogKind::ImportNotes => self.finish_import_notes(path),
                 }
             }
@@ -1421,14 +1494,17 @@ impl Lapis {
     }
 
     /// Call each frame after text-drag and focus updates.
-    fn process_screenshots(&mut self, ctx: &egui::Context, any_focused: bool, in_slideshow: bool) {
-        // 1. Completed job result.
-        if let Some((target, shot)) = self.shots.poll() {
-            self.finish_screenshot(target, shot);
+    fn process_screenshots(&mut self, ctx: &egui::Context, in_slideshow: bool) {
+        // Collect platform and keyboard events before delivering any completed text paste.
+        let pastes = screenshots::take_pastes(ctx);
+        while let Some((target, result)) = self.shots.poll() {
+            self.finish_screenshot(ctx, target, result);
         }
-        if !self.has_pdf() || in_slideshow {
-            return;
-        }
+        let can_paste_into_pdf = self.has_pdf()
+            && !in_slideshow
+            && !self.show_settings
+            && !self.show_command_palette
+            && !self.show_flashcards_modal;
         let pointer = ctx.input(|i| i.pointer.hover_pos().or(i.pointer.latest_pos()));
 
         // 2. Ctrl+V on the PDF.
@@ -1437,35 +1513,95 @@ impl Lapis {
         });
 
         // Clear note focus when the PDF canvas is clicked.
-        if over_canvas
+        if can_paste_into_pdf
+            && over_canvas
             && ctx.input(|i| i.pointer.primary_pressed())
             && let Some(focused_id) = ctx.memory(|m| m.focused())
         {
             ctx.memory_mut(|m| m.surrender_focus(focused_id));
         }
 
-        let ctrl_recent = screenshots::ctrl_recently_held(ctx);
-        let ctrl_v = ctx.input(|i| {
-            let ctrl = i.modifiers.ctrl || i.modifiers.command || ctrl_recent;
-            let paste_ev = i.events.iter().any(|e| matches!(e, egui::Event::Paste(_)));
-            let v_press = ctrl && i.key_pressed(egui::Key::V);
-            let v_release = i.events.iter().any(|e| {
-                matches!(
-                    e,
-                    egui::Event::Key { key: egui::Key::V, pressed: false, modifiers, .. }
-                        if modifiers.ctrl || modifiers.command || ctrl
-                )
-            });
-            paste_ev || v_press || v_release
-        });
-
         let over_pending_primary = self.view_mode == ViewMode::SinglePage
             && pointer.is_some_and(|p| self.canvas_rect.contains(p))
             && self.viewer.page_or_thumbnail(self.current_page).is_none();
-        if ctrl_v && !any_focused && over_canvas && !over_pending_primary {
-            let (page, center) = self.page_at_pos(pointer);
-            self.shots
-                .request_clipboard(ctx, ShotTarget::Pdf { page, center });
+        for paste in pastes {
+            let focused = ctx.memory(|m| m.focused());
+            let target = if can_paste_into_pdf
+                && self.show_notes
+                && self.note_mode == NoteMode::Edit
+                && focused == Some(self.note_editor_id())
+            {
+                let range = egui::TextEdit::load_state(ctx, self.note_editor_id())
+                    .and_then(|state| state.cursor.char_range())
+                    .map(|range| range.as_sorted_char_range());
+                let (cursor, selected) = range.map_or_else(
+                    || (self.current_note.chars().count(), String::new()),
+                    |range| {
+                        let start: usize = range.start.into();
+                        let end: usize = range.end.into();
+                        (
+                            start,
+                            self.current_note
+                                .chars()
+                                .skip(start)
+                                .take(end - start)
+                                .collect(),
+                        )
+                    },
+                );
+                ShotTarget::NoteClipboard {
+                    page: self.note_page,
+                    cursor,
+                    selected,
+                    text: paste
+                        .text
+                        .clone()
+                        .filter(|text| !screenshots::is_image_placeholder(text)),
+                }
+            } else if let Some(id) = focused {
+                if let Some(text) = paste.text {
+                    self.finish_screenshot(
+                        ctx,
+                        ShotTarget::Editor { id },
+                        ShotRead {
+                            text: Some(text),
+                            image: None,
+                        },
+                    );
+                } else if paste.image.is_none() {
+                    self.shots.request_clipboard(ctx, ShotTarget::Editor { id });
+                }
+                continue;
+            } else if can_paste_into_pdf && over_canvas {
+                let (page, center) = if over_pending_primary {
+                    (self.current_page, (0.5, 0.5))
+                } else {
+                    self.page_at_pos(pointer)
+                };
+                ShotTarget::Pdf { page, center }
+            } else {
+                continue;
+            };
+
+            if let Some(image) = paste.image {
+                self.finish_screenshot(
+                    ctx,
+                    target,
+                    ShotRead {
+                        image: Some(screenshots::Shot::from_color_image(&image)),
+                        text: None,
+                    },
+                );
+            } else if !self.shots.request_clipboard(ctx, target)
+                && let Some(text) = paste
+                    .text
+                    .filter(|text| !screenshots::is_image_placeholder(text))
+            {
+                ctx.input_mut(|i| i.events.push(egui::Event::Paste(text)));
+            }
+        }
+        if !can_paste_into_pdf {
+            return;
         }
 
         // 3. Dropped image files go to the PDF page or current note.
@@ -1499,14 +1635,95 @@ impl Lapis {
         }
     }
 
-    fn finish_screenshot(&mut self, target: ShotTarget, shot: Option<screenshots::Shot>) {
-        // Ignore clipboard values that are not images.
-        let Some(shot) = shot.filter(|s| !s.is_empty()) else {
-            return;
+    fn finish_screenshot(&mut self, ctx: &egui::Context, target: ShotTarget, result: ShotRead) {
+        let shot = result.image.filter(|image| !image.is_empty());
+        match (target, shot) {
+            (ShotTarget::Pdf { page, center }, Some(shot)) => {
+                self.add_screenshot_annotation(page, center, shot)
+            }
+            (ShotTarget::Note { page, cursor }, Some(shot)) => {
+                self.insert_screenshot_in_note(ctx, page, cursor, None, shot);
+            }
+            (
+                ShotTarget::NoteClipboard {
+                    page,
+                    cursor,
+                    selected,
+                    ..
+                },
+                Some(shot),
+            ) => {
+                self.insert_screenshot_in_note(ctx, page, cursor, Some(&selected), shot);
+            }
+            (
+                ShotTarget::NoteClipboard {
+                    page,
+                    cursor,
+                    selected,
+                    text,
+                },
+                None,
+            ) => {
+                if let Some(text) = text.or(result.text) {
+                    self.insert_clipboard_text_in_note(ctx, page, cursor, Some(&selected), &text);
+                }
+            }
+            (ShotTarget::Editor { id }, None) => {
+                if let Some(text) = result.text
+                    && ctx.memory(|memory| memory.has_focus(id))
+                {
+                    ctx.input_mut(|input| input.events.push(egui::Event::Paste(text)));
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn insert_clipboard_text_in_note(
+        &mut self,
+        ctx: &egui::Context,
+        page: u32,
+        cursor: usize,
+        selected: Option<&str>,
+        text: &str,
+    ) {
+        let editor = self.note_editor_id();
+        let note = if page == self.note_page {
+            &mut self.current_note
+        } else {
+            self.notes.entry(page).or_default()
         };
-        match target {
-            ShotTarget::Pdf { page, center } => self.add_screenshot_annotation(page, center, shot),
-            ShotTarget::Note { page, cursor } => self.insert_screenshot_in_note(page, cursor, shot),
+        let end = selected
+            .filter(|selected| {
+                note.chars()
+                    .skip(cursor)
+                    .take(selected.chars().count())
+                    .eq(selected.chars())
+            })
+            .map_or(cursor, |selected| cursor + selected.chars().count());
+        let editor_state = (page == self.note_page && selected.is_some())
+            .then(|| egui::TextEdit::load_state(ctx, editor))
+            .flatten();
+        if let Some(mut state) = editor_state {
+            if let Some(range) = state.cursor.char_range() {
+                let mut undoer = state.undoer();
+                undoer.add_undo(&(range, note.clone()));
+                state.set_undoer(undoer);
+                let selection = range.as_sorted_char_range();
+                if usize::from(selection.start) == cursor && usize::from(selection.end) == end {
+                    state
+                        .cursor
+                        .set_char_range(Some(egui::text::CCursorRange::one(
+                            egui::text::CCursor::new(cursor + text.chars().count()),
+                        )));
+                }
+                state.store(ctx, editor);
+            }
+        }
+        replace_char_range(note, cursor, end, text);
+        if page != self.note_page {
+            self.mark_study_changed();
+            self.sync_and_save();
         }
     }
 
@@ -1527,8 +1744,10 @@ impl Lapis {
         let png = match screenshots::save_png(&shot, &dir) {
             Ok(p) => p,
             Err(e) => {
-                self.toast_message =
-                    Some((format!("Screenshot failed: {e}"), std::time::Instant::now()));
+                self.toast_message = Some((
+                    format!("Could not add image: {e}"),
+                    std::time::Instant::now(),
+                ));
                 return;
             }
         };
@@ -1567,14 +1786,22 @@ impl Lapis {
             native_source: None,
         });
         self.selected_image = Some((page, list.len() - 1));
+        self.image_crop = None;
         self.save_study_edit();
         self.toast_message = Some((
-            format!("Screenshot added to page {page}"),
+            format!("Image added to page {page}"),
             std::time::Instant::now(),
         ));
     }
 
-    fn insert_screenshot_in_note(&mut self, page: u32, cursor: usize, shot: screenshots::Shot) {
+    fn insert_screenshot_in_note(
+        &mut self,
+        ctx: &egui::Context,
+        page: u32,
+        cursor: usize,
+        selected: Option<&str>,
+        shot: screenshots::Shot,
+    ) {
         if !self.has_pdf() {
             return;
         }
@@ -1582,22 +1809,10 @@ impl Lapis {
         let msg = match screenshots::save_png(&shot.downscaled(1600), &dir) {
             Ok(png) => {
                 let md = format!("\n{}\n", screenshots::markdown_image(&png));
-                if page == self.note_page {
-                    let at = self
-                        .current_note
-                        .char_indices()
-                        .nth(cursor)
-                        .map(|(i, _)| i)
-                        .unwrap_or(self.current_note.len());
-                    self.current_note.insert_str(at, &md);
-                } else {
-                    self.notes.entry(page).or_default().push_str(&md);
-                    self.mark_study_changed();
-                    self.sync_and_save();
-                }
-                "Screenshot added to the note".to_string()
+                self.insert_clipboard_text_in_note(ctx, page, cursor, selected, &md);
+                "Image added to the note".to_string()
             }
-            Err(e) => format!("Screenshot failed: {e}"),
+            Err(e) => format!("Could not add image: {e}"),
         };
         self.toast_message = Some((msg, std::time::Instant::now()));
     }

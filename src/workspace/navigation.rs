@@ -153,6 +153,23 @@ impl Lapis {
 
     /// Switches view mode. Single <-> Continuous keeps the vertical reading position.
     pub(super) fn set_view_mode(&mut self, mode: ViewMode) {
+        if mode != self.view_mode {
+            self.image_crop = None;
+        }
+        let was_presenting = matches!(
+            self.view_mode,
+            ViewMode::Slideshow | ViewMode::SlideshowWithNotes
+        );
+        let presenting = matches!(mode, ViewMode::Slideshow | ViewMode::SlideshowWithNotes);
+        if presenting && !was_presenting {
+            self.prev_view_mode = self.view_mode;
+        }
+        if self.view_mode == ViewMode::SlideshowWithNotes && !presenting {
+            self.show_notes = true;
+        }
+        if was_presenting && !presenting {
+            self.clear_slideshow_laser();
+        }
         let off = self.pdf_scroll_offset;
         self.mode_switch_offset = None;
         self.single_page_wheel = SinglePageWheel::default();
@@ -174,6 +191,13 @@ impl Lapis {
         self.view_mode = mode;
     }
 
+    pub(super) fn clear_slideshow_laser(&mut self) {
+        if let Some(tool) = self.slideshow_tool_before_laser.take() {
+            self.annotation_tool = tool;
+        }
+        self.laser_trail.clear();
+    }
+
     pub(super) fn enter_custom_zoom(&mut self) {
         if self.zoom_mode != ZoomMode::Custom {
             self.zoom_scale = self.last_effective_zoom.clamp(0.3, 3.0);
@@ -192,6 +216,8 @@ impl Lapis {
         self.record_lecture_page(page);
 
         self.current_page = page;
+        self.image_crop = None;
+        self.laser_trail.clear();
         // Reading position belongs to state.json, not to the PDF's annotation payload.
         // Queue it on navigation, including when no notes were edited.
         self.save_session_state();

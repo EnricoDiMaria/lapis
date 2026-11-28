@@ -246,13 +246,10 @@ impl Lapis {
         icon_size: f32,
         shape_popup: Option<egui::RectAlign>,
     ) {
-        let button = theme::selected_button(
-            egui::RichText::new(icon).size(icon_size),
-            self.annotation_tool == tool,
-            ui.visuals(),
-        );
         let tip = annotation_shortcut_hint(&self.app_state.shortcuts, tool, label);
-        let response = ui.add_sized(size, button).on_hover_text(tip);
+        let response =
+            centered_icon_button(ui, icon, size, icon_size, self.annotation_tool == tool)
+                .on_hover_text(tip);
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         if response.clicked() {
             self.annotation_tool = tool;

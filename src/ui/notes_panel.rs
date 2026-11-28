@@ -152,19 +152,16 @@ impl Lapis {
 
                 // Page navigation stays compact and left aligned.
                 let lock_icon = if self.lock_note_page { "󰌾" } else { "󰌿" };
-                if ui
-                    .add_sized(
-                        [18.0, nav_h],
-                        crate::theme::selected_button(
-                            egui::RichText::new(lock_icon).size(11.0),
-                            self.lock_note_page,
-                            ui.visuals(),
-                        )
-                        .corner_radius(button_radius),
-                    )
-                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                    .on_hover_text("Lock or unlock the note page while scrolling the PDF")
-                    .clicked()
+                if centered_icon_button(
+                    ui,
+                    lock_icon,
+                    egui::vec2(18.0, nav_h),
+                    11.0,
+                    self.lock_note_page,
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Lock or unlock the note page while scrolling the PDF")
+                .clicked()
                 {
                     self.lock_note_page = !self.lock_note_page;
                     if !self.lock_note_page && self.note_page != self.current_page {
@@ -432,38 +429,10 @@ impl Lapis {
 
                             let mut copied_or_cut_text: Option<String> = None;
                             if ui.ctx().memory(|m| m.has_focus(text_edit_id)) {
-                                let mut has_paste_event = false;
-                                let mut fallback_v_release = false;
-                                let mut has_copy_or_cut = false;
-
-                                let ctrl_recent = screenshots::ctrl_recently_held(ui.ctx());
-                                ui.input(|i| {
-                                    let ctrl =
-                                        i.modifiers.ctrl || i.modifiers.command || ctrl_recent;
-                                    for ev in &i.events {
-                                        match ev {
-                                            egui::Event::Paste(_) => {
-                                                has_paste_event = true;
-                                                self.paste_handled_on_press = true;
-                                            }
-                                            egui::Event::Copy | egui::Event::Cut => {
-                                                has_copy_or_cut = true;
-                                            }
-                                            egui::Event::Key {
-                                                key: egui::Key::V,
-                                                pressed: false,
-                                                modifiers,
-                                                ..
-                                            } if (modifiers.ctrl || modifiers.command || ctrl) => {
-                                                if self.paste_handled_on_press {
-                                                    self.paste_handled_on_press = false;
-                                                } else {
-                                                    fallback_v_release = true;
-                                                }
-                                            }
-                                            _ => {}
-                                        }
-                                    }
+                                let has_copy_or_cut = ui.input(|i| {
+                                    i.events.iter().any(|event| {
+                                        matches!(event, egui::Event::Copy | egui::Event::Cut)
+                                    })
                                 });
 
                                 let selected_slice: Option<String> = if has_copy_or_cut {
@@ -489,52 +458,6 @@ impl Lapis {
                                 } else {
                                     None
                                 };
-
-                                if has_paste_event || fallback_v_release {
-                                    // 1. Read text immediately through arboard when available.
-                                    let sys_text = self.clipboard.get_text();
-                                    let is_klipper_img = sys_text
-                                        .as_deref()
-                                        .is_some_and(screenshots::is_image_placeholder);
-
-                                    if let Some(sys_text) = sys_text.filter(|_| !is_klipper_img) {
-                                        // Plain text: use the original fast path.
-                                        ui.input_mut(|i| {
-                                            if has_paste_event {
-                                                for ev in &mut i.events {
-                                                    if let egui::Event::Paste(t) = ev {
-                                                        *t = sys_text.clone();
-                                                    }
-                                                }
-                                            } else {
-                                                i.events.push(egui::Event::Paste(sys_text));
-                                            }
-                                        });
-                                    } else {
-                                        // If no text is available, try to paste an image in the background.
-                                        ui.input_mut(|i| {
-                                            i.events.retain(|e| !matches!(e, egui::Event::Paste(_)))
-                                        });
-                                        let cursor = egui::text_edit::TextEditState::load(
-                                            ui.ctx(),
-                                            text_edit_id,
-                                        )
-                                        .and_then(|s| s.cursor.char_range())
-                                        .map(|r| r.primary.index)
-                                        .unwrap_or_else(|| {
-                                            eframe::egui::text::CharIndex(
-                                                self.current_note.chars().count(),
-                                            )
-                                        });
-                                        self.shots.request_clipboard(
-                                            ui.ctx(),
-                                            ShotTarget::Note {
-                                                page: self.note_page,
-                                                cursor: cursor.into(),
-                                            },
-                                        );
-                                    }
-                                }
 
                                 if has_copy_or_cut {
                                     copied_or_cut_text = selected_slice;
@@ -1379,65 +1302,71 @@ impl Lapis {
         ui: &mut egui::Ui,
         active_slide_note: String,
     ) {
+        let pinned_note = self.lock_note_page && !self.current_note.trim().is_empty();
+        let held_note = if !pinned_note
+            && active_slide_note.is_empty()
+            && self.app_state.settings.slideshow_empty_mode == SlideshowEmptyMode::AutoHold
+        {
+            self.find_previous_note(self.current_page)
+        } else {
+            None
+        };
+        let displayed_page = if pinned_note {
+            self.note_page
+        } else {
+            held_note
+                .as_ref()
+                .map_or(self.current_page, |(page, _)| *page)
+        };
         ui.take_available_width();
-        ui.add_space(self.sz(6.0));
-        // A frameless header keeps the note pane aligned with the rest of the topbar.
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            ui.label(
-                egui::RichText::new("󰈙  Notes")
-                    .size(13.0)
-                    .strong()
-                    .color(rgb(self.theme.fg_primary)),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let icon = if self.lock_note_page { "󰌾" } else { "󰌿" };
-                if ui
-                    .add_sized(
-                        [self.sz(26.0), self.sz(26.0)],
-                        crate::theme::selected_button(
-                            egui::RichText::new(icon).size(13.0),
-                            self.lock_note_page,
-                            ui.visuals(),
-                        )
-                        .corner_radius(egui::CornerRadius::same(6)),
-                    )
-                    .on_hover_text("Pin or unpin the current note while browsing slides")
-                    .clicked()
-                {
-                    self.lock_note_page = !self.lock_note_page;
-                }
+        ui.add_space(self.sz(4.0));
+        let header_size = egui::vec2(ui.available_width(), self.sz(26.0));
+        ui.allocate_ui_with_layout(
+            header_size,
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = self.sz(6.0);
                 ui.label(
-                    egui::RichText::new(format!("{} / {}", self.note_page, self.total_pages))
-                        .size(11.5)
-                        .color(rgb(self.theme.fg_muted)),
+                    egui::RichText::new("Notes")
+                        .strong()
+                        .color(rgb(self.theme.fg_primary)),
                 );
-            });
-        });
-        ui.add_space(8.0);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let size = egui::Vec2::splat(self.sz(26.0));
+                    let font_size = self.sz(14.0);
+                    let pinned = self.lock_note_page;
+                    let icon = if pinned { "󰌾" } else { "󰌿" };
+                    let tip = if pinned {
+                        "Unpin note"
+                    } else {
+                        "Pin current note"
+                    };
+                    let pin = centered_icon_button(ui, icon, size, font_size, pinned);
+                    pin.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, tip));
+                    if pin.on_hover_text(tip).clicked() {
+                        self.lock_note_page = !pinned;
+                    }
+                    ui.add(
+                        egui::Label::new(
+                            egui::RichText::new(format!("{displayed_page} / {}", self.total_pages))
+                                .weak(),
+                        )
+                        .truncate(),
+                    )
+                    .on_hover_text(format!("Notes for page {displayed_page}"));
+                });
+            },
+        );
+        ui.separator();
+        ui.add_space(self.sz(4.0));
 
-        // Case 1: pinned note.
         if self.lock_note_page && !self.current_note.trim().is_empty() {
-            let note_clone = self.current_note.clone();
-            let pinned_p = self.note_page;
-            let accent_col = rgb(self.theme.accent);
-            self.render_markdown_preview_with_arrow(
-                ui,
-                "slideshow_notes_scroll",
-                &note_clone,
-                |ui| {
-                    ui.label(
-                        egui::RichText::new(format!("󰌾 Pinned Note from Slide {}", pinned_p))
-                            .size(12.0)
-                            .color(accent_col),
-                    );
-                    ui.add_space(6.0);
-                },
-            );
+            let note = self.current_note.clone();
+            self.render_markdown_preview_with_arrow(ui, "slideshow_notes_scroll", &note, |_| {});
             return;
         }
 
-        // Case 2: the current slide has a Markdown note.
+        // Case 2: the current page has a Markdown note.
         if !active_slide_note.is_empty() {
             self.render_markdown_preview_with_arrow(
                 ui,
@@ -1448,33 +1377,23 @@ impl Lapis {
             return;
         }
 
-        // Case 3: handle an empty slide using `SlideshowEmptyMode`.
+        // Case 3: handle an empty page using `SlideshowEmptyMode`.
         match self.app_state.settings.slideshow_empty_mode {
             SlideshowEmptyMode::AutoHold => {
-                if let Some((prev_p, prev_note)) = self.find_previous_note(self.current_page) {
-                    let bg_elev = rgb(self.theme.bg_elevated);
-                    let accent_col = rgb(self.theme.accent);
-                    self.render_markdown_preview_with_arrow(ui, "slideshow_notes_scroll", &prev_note, |ui| {
-                                        egui::Frame::NONE
-                                            .fill(bg_elev)
-                                            .corner_radius(egui::CornerRadius::same(6))
-                                            .inner_margin(egui::Margin::symmetric(10, 6))
-                                            .show(ui, |ui| {
-                                                ui.label(
-                                                    egui::RichText::new(format!("󰌾 Auto-holding notes from Slide {} (current slide has no notes)", prev_p))
-                                                        .size(11.5)
-                                                        .color(accent_col),
-                                                );
-                                            });
-                                        ui.add_space(8.0);
-                                    });
+                if let Some((_, prev_note)) = held_note {
+                    self.render_markdown_preview_with_arrow(
+                        ui,
+                        "slideshow_notes_scroll",
+                        &prev_note,
+                        |_| {},
+                    );
                 } else {
                     ui.weak("No previous notes to hold yet.");
                 }
             }
 
             SlideshowEmptyMode::ContextDashboard => {
-                // 3B. Show audio transcript for this slide + Up Next preview
+                // 3B. Show audio transcript for this page + Up Next preview
                 let slide_segs: Vec<_> = self
                     .audio_index
                     .segments
@@ -1509,7 +1428,7 @@ impl Lapis {
                 if let Some((next_p, next_note)) = self.find_next_note(self.current_page) {
                     ui.add_space(6.0);
                     ui.label(
-                        egui::RichText::new(format!("󰒭 Up Next: Notes on Slide {}", next_p))
+                        egui::RichText::new(format!("󰒭 Up Next: Notes on Page {}", next_p))
                             .strong()
                             .size(13.0)
                             .color(rgb(self.theme.fg_muted)),
@@ -1524,14 +1443,14 @@ impl Lapis {
                         &rendered,
                     );
                 } else if slide_segs.is_empty() {
-                    ui.weak("No notes or audio transcript for this slide.");
+                    ui.weak("No notes or audio transcript for this page.");
                 }
             }
 
             SlideshowEmptyMode::SkipEmpty
             | SlideshowEmptyMode::StaticEmpty
             | SlideshowEmptyMode::ExpandFull => {
-                ui.weak("No notes for this slide.");
+                ui.weak("No notes for this page.");
             }
         }
         ui.allocate_space(ui.available_size());

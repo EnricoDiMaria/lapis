@@ -2119,6 +2119,7 @@ name = "lapis"
 version = "1.5.0"
 dependencies = [
  "arboard",
+ "chrono",
  "cpal",
  "dunce",
  "eframe",
@@ -2133,6 +2134,7 @@ dependencies = [
  "memchr",
  "mupdf",
  "parakeet-rs",
+ "pulldown-cmark",
  "rfd",
  "rodio",
  "serde",

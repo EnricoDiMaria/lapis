@@ -2810,6 +2810,109 @@ fn annotation_to_pdf_objects(ann:&PageAnnotation, page_rect:[f32;4], rotation:i3
     out
 }
 
+/// Registers the on-page textboxes as native PDF annotations. On an untouched page layout,
+/// keep matching source annotations so their appearance and properties survive export.
+pub(crate) fn export_textboxes(
+    doc: &mut lopdf::Document,
+    page: lopdf::ObjectId,
+    annotations: &[&PageAnnotation],
+    target_rect: Option<[f32; 4]>,
+) -> lopdf::Result<()> {
+    use lopdf::{Object, dictionary};
+    let previous = doc
+        .get_dictionary(page)?
+        .get(b"Annots")
+        .ok()
+        .and_then(|value| resolve_obj(doc, value.clone()).as_array().ok().cloned())
+        .unwrap_or_default();
+    let Some((rect, rotation)) = target_rect
+        .map(|rect| (rect, 0))
+        .or_else(|| page_pdf_geometry(doc, page))
+    else {
+        return Ok(());
+    };
+    let (_, display_height) = displayed_page_size(rect, rotation);
+    let mut matched = HashSet::new();
+    let mut retained = Vec::new();
+    let mut removed = HashSet::new();
+    for reference in &previous {
+        let object = resolve_obj(doc, reference.clone());
+        let Ok(annotation) = object.as_dict() else {
+            retained.push(reference.clone());
+            continue;
+        };
+        if !annotation
+            .get(b"Subtype")
+            .and_then(Object::as_name)
+            .is_ok_and(|kind| kind == b"FreeText" || kind == b"Text")
+        {
+            retained.push(reference.clone());
+            continue;
+        }
+        let projection = project_pdf_annotation(doc, annotation, rect, rotation, display_height);
+        let signature = annotation.get(b"LapisSig").and_then(Object::as_str).ok();
+        let same = annotations.iter().enumerate().find(|(i, local)| {
+            !matched.contains(i)
+                && match signature {
+                    Some(signature) => annotation_signature(local).as_bytes() == signature,
+                    None => projection
+                        .iter()
+                        .any(|native| same_page_annotation(local, native)),
+                }
+        });
+        if target_rect.is_none()
+            && let Some((i, _)) = same
+        {
+            matched.insert(i);
+            retained.push(reference.clone());
+        } else if let Ok(id) = reference.as_reference() {
+            removed.insert(id);
+        }
+    }
+    if !removed.is_empty() {
+        retained.retain(|reference| {
+            let object = resolve_obj(doc, reference.clone());
+            let Ok(annotation) = object.as_dict() else {
+                return true;
+            };
+            !(annotation
+                .get(b"Subtype")
+                .and_then(Object::as_name)
+                .is_ok_and(|kind| kind == b"Popup")
+                && annotation
+                    .get(b"Parent")
+                    .and_then(Object::as_reference)
+                    .is_ok_and(|id| removed.contains(&id)))
+        });
+    }
+    for (i, ann) in annotations.iter().enumerate() {
+        if matched.contains(&i) || textbox_plain_text(&ann.text).trim().is_empty() {
+            continue;
+        }
+        for mut exported in annotation_to_pdf_objects(ann, rect, rotation) {
+            let dict = exported.object.as_dict_mut()?;
+            dict.set("P", page);
+            for marker in [b"LapisExported".as_slice(), b"LapisSig", b"LapisKind"] {
+                dict.remove(marker);
+            }
+            if let Some(appearance) = exported.appearance {
+                dict.set("AP", dictionary! { "N" => doc.add_object(appearance) });
+            }
+            retained.push(Object::Reference(doc.add_object(exported.object)));
+        }
+    }
+    let dict = doc.get_dictionary_mut(page)?;
+    if retained == previous {
+        return Ok(());
+    }
+    if retained.is_empty() {
+        dict.remove(b"Annots");
+    } else {
+        dict.set("Annots", retained);
+    }
+    Ok(())
+}
+
 fn export_pdf_annotations(
     incremental: &mut lopdf::IncrementalDocument,
     annotations: &HashMap<u32, Vec<PageAnnotation>>,
@@ -2997,27 +3100,28 @@ fn parse_slide_header(line: &str) -> Option<(u32, Option<&str>)> {
     None
 }
 
-fn parse_lapis_header(line: &str) -> Option<u32> {
+fn parse_lapis_header(line: &str, marked_pages: bool) -> Option<u32> {
     let rest = line
         .trim()
         .strip_prefix('#')?
         .trim_start_matches('#')
         .trim_start();
-    rest.strip_prefix("Slide ")?
-        .trim()
-        .parse()
-        .ok()
-        .filter(|&n| n > 0)
+    let number = if marked_pages {
+        rest.strip_prefix("Page ")?
+            .strip_suffix(" <!-- lapis-page -->")?
+    } else {
+        rest.strip_prefix("Slide ")?
+    };
+    number.trim().parse().ok().filter(|&n| n > 0)
 }
 
 /// Imports notes from a `.txt` or `.md` file, mapping each section to its slide number.
 /// `max_pages` bounds the page numbers so out-of-range slides are ignored safely.
 pub fn import_notes_from_file(path: &Path, max_pages: u32) -> io::Result<HashMap<u32, String>> {
     let text = fs::read_to_string(path)?;
-    let strict = text
-        .lines()
-        .next()
-        .is_some_and(|l| l.starts_with("<!-- Notes exported from Lapis"));
+    let first_line = text.lines().next().unwrap_or_default();
+    let strict = first_line.starts_with("<!-- Notes exported from Lapis");
+    let marked_pages = first_line.starts_with("<!-- Notes exported from Lapis (page markers):");
 
     let mut imported: HashMap<u32, String> = HashMap::new();
     let mut current_page: Option<u32> = None;
@@ -3025,8 +3129,8 @@ pub fn import_notes_from_file(path: &Path, max_pages: u32) -> io::Result<HashMap
 
     let flush_note = |page: Option<u32>, buf: &mut String, map: &mut HashMap<u32, String>| {
         if let Some(p) = page {
-            let trimmed = buf.trim();
-            if !trimmed.is_empty() && (max_pages == 0 || p <= max_pages) {
+            let trimmed = buf.trim_matches(['\n', '\r']);
+            if !trimmed.trim().is_empty() && (max_pages == 0 || p <= max_pages) {
                 map.entry(p)
                     .and_modify(|existing| {
                         existing.push_str("\n\n");
@@ -3040,7 +3144,7 @@ pub fn import_notes_from_file(path: &Path, max_pages: u32) -> io::Result<HashMap
 
     for line in text.lines() {
         let hdr = if strict {
-            parse_lapis_header(line).map(|n| (n, None))
+            parse_lapis_header(line, marked_pages).map(|n| (n, None))
         } else {
             parse_slide_header(line)
         };
@@ -3077,14 +3181,18 @@ pub fn export_raw_notes_md(
         .collect();
     sorted_notes.sort_unstable_by_key(|&(page, _)| page);
 
-    writeln!(writer, "<!-- Notes exported from Lapis: {} -->\n", pdf_name)?;
+    writeln!(
+        writer,
+        "<!-- Notes exported from Lapis (page markers): {} -->\n",
+        pdf_name
+    )?;
 
     for (i, (page, content)) in sorted_notes.iter().enumerate() {
         if i > 0 {
             writeln!(writer)?;
         }
-        writeln!(writer, "# Slide {}\n", page)?;
-        writeln!(writer, "{}", content.trim())?;
+        writeln!(writer, "# Page {page} <!-- lapis-page -->\n")?;
+        writeln!(writer, "{}", content.trim_matches(['\n', '\r']))?;
     }
 
     writer.flush()
@@ -4958,6 +5066,29 @@ pub(crate) mod tests {
     fn header_multibyte_does_not_panic() {
         assert_eq!(parse_slide_header("### 󰗊 Lecture Transcript"), None);
         assert_eq!(parse_slide_header("è un esempio"), None);
+    }
+
+    #[test]
+    fn notes_export_round_trips_page_labels_and_preserves_headings() {
+        let root = isolated_dir!(notes_export_round_trips_page_labels_and_preserves_headings);
+        let path = root.join("notes.md");
+        let notes = HashMap::from([(
+            1,
+            "    indented code\n\n# Page 2\n\nNote heading".to_string(),
+        )]);
+        export_raw_notes_md(&path, "source.pdf", &notes).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("# Page 1"));
+        assert_eq!(import_notes_from_file(&path, 2).unwrap(), notes);
+
+        fs::write(
+            &path,
+            "<!-- Notes exported from Lapis: old.pdf -->\n\n# Slide 1\n\n# Page 2\n\nLegacy text",
+        )
+        .unwrap();
+        assert_eq!(
+            import_notes_from_file(&path, 2).unwrap()[&1],
+            "# Page 2\n\nLegacy text"
+        );
     }
 
     #[test]

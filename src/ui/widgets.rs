@@ -75,6 +75,34 @@ impl MenuGlass {
     }
 }
 
+/// Places the visible glyph, including its font bearings, in the center of a fixed button.
+pub(in crate::workspace) fn centered_icon_button(
+    ui: &mut egui::Ui,
+    icon: &str,
+    size: egui::Vec2,
+    font_size: f32,
+    selected: bool,
+) -> egui::Response {
+    let response = ui.add_sized(size, egui::Button::new("").selected(selected));
+    let color = if selected {
+        ui.visuals().selection.stroke.color
+    } else {
+        ui.style().interact(&response).fg_stroke.color
+    };
+    let glyph = ui.painter().layout_no_wrap(
+        icon.to_owned(),
+        egui::FontId::proportional(font_size),
+        color,
+    );
+    if glyph.mesh_bounds.is_positive() {
+        let origin = response.rect.center() - glyph.mesh_bounds.center().to_vec2();
+        ui.painter()
+            .with_clip_rect(response.rect)
+            .galley(origin, glyph, color);
+    }
+    response
+}
+
 impl Lapis {
     /// Scales a fixed panel size (button height, margin) by the interface density.
     pub(in crate::workspace) fn sz(&self, base: f32) -> f32 {

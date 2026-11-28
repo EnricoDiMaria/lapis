@@ -1,5 +1,79 @@
 use super::*;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum CropEdge {
+    Left,
+    Right,
+    Top,
+    Bottom,
+}
+
+impl CropEdge {
+    fn handle(self, image: egui::Rect) -> (egui::Rect, egui::CursorIcon) {
+        use egui::{CursorIcon, Rect, pos2, vec2};
+        let center = image.center();
+        let (position, size, cursor) = match self {
+            Self::Left => (
+                pos2(image.left(), center.y),
+                vec2(12.0, image.height()),
+                CursorIcon::ResizeHorizontal,
+            ),
+            Self::Right => (
+                pos2(image.right(), center.y),
+                vec2(12.0, image.height()),
+                CursorIcon::ResizeHorizontal,
+            ),
+            Self::Top => (
+                pos2(center.x, image.top()),
+                vec2(image.width(), 12.0),
+                CursorIcon::ResizeVertical,
+            ),
+            Self::Bottom => (
+                pos2(center.x, image.bottom()),
+                vec2(image.width(), 12.0),
+                CursorIcon::ResizeVertical,
+            ),
+        };
+        (Rect::from_center_size(position, size), cursor)
+    }
+
+    fn trim(self, image: egui::Rect, delta: egui::Vec2) -> egui::Rect {
+        let mut kept = image;
+        let room_x = (image.width() - 8.0).max(0.0);
+        let room_y = (image.height() - 8.0).max(0.0);
+        match self {
+            Self::Left => kept.min.x += delta.x.clamp(0.0, room_x),
+            Self::Right => kept.max.x += delta.x.clamp(-room_x, 0.0),
+            Self::Top => kept.min.y += delta.y.clamp(0.0, room_y),
+            Self::Bottom => kept.max.y += delta.y.clamp(-room_y, 0.0),
+        }
+        kept
+    }
+}
+
+pub(super) struct ImageCrop {
+    target: (u32, usize),
+    drag: Option<(CropEdge, egui::Pos2)>,
+}
+
+fn paint_laser_spot(painter: &egui::Painter, pos: egui::Pos2, alpha: u8) {
+    painter.circle_filled(
+        pos,
+        8.0,
+        egui::Color32::from_rgba_unmultiplied(255, 25, 45, alpha / 4),
+    );
+    painter.circle_filled(
+        pos,
+        5.0,
+        egui::Color32::from_rgba_unmultiplied(255, 40, 50, alpha),
+    );
+    painter.circle_filled(
+        pos,
+        2.2,
+        egui::Color32::from_rgba_unmultiplied(255, 238, 238, alpha),
+    );
+}
+
 impl Lapis {
     pub(super) fn annotation_color(&self) -> [u8; 3] {
         self.pending_annotation_color.unwrap_or_else(|| {
@@ -1387,6 +1461,10 @@ impl Lapis {
         }
         ctx.set_cursor_icon(egui::CursorIcon::None);
         let painter = ctx.layer_painter(layer).with_clip_rect(ctx.content_rect());
+        if self.annotation_tool == AnnotationTool::Laser {
+            paint_laser_spot(&painter, pos, 255);
+            return;
+        }
         let color = if self.annotation_tool.color_slot().is_some() {
             rgb(self.annotation_color())
         } else {
@@ -1444,7 +1522,7 @@ impl Lapis {
             self.sketch.clear_focus();
         }
         // Screenshots are painted first so that text boxes (drawn right after) always end up on top.
-        self.image_annotations_ui(ui, page_num, slide_rect);
+        let image_has_cursor = self.image_annotations_ui(ui, page_num, slide_rect);
         self.render_page_textboxes(ui, page_num, slide_rect);
         self.slide_rects.push((page_num, slide_rect));
 
@@ -1476,13 +1554,12 @@ impl Lapis {
         }
 
         let pointer_pos = ui.input(|i| i.pointer.hover_pos().or_else(|| i.pointer.interact_pos()));
-        // Let the PDF set the cursor only when it is the topmost layer.
-        // Overlays must keep their own cursor.
+        // The PDF cursor yields to overlays and to image controls on the same layer.
 
         let pointer_on_pdf_layer = pointer_pos
             .map(|pos| ui.ctx().layer_id_at(pos) == Some(img_resp.layer_id))
             .unwrap_or(false);
-        if (img_resp.hovered() || img_resp.dragged()) && pointer_on_pdf_layer {
+        if !image_has_cursor && (img_resp.hovered() || img_resp.dragged()) && pointer_on_pdf_layer {
             let icon = match self.annotation_tool {
                 AnnotationTool::Cursor => egui::CursorIcon::Default,
                 _ => egui::CursorIcon::Crosshair,
@@ -1518,7 +1595,8 @@ impl Lapis {
                 let mut hovered_link: Option<PdfLinkZone> = None;
                 let mut over_text = false;
 
-                if let Some(pos) = pointer_pos
+                if !image_has_cursor
+                    && let Some(pos) = pointer_pos
                     && slide_rect.contains(pos)
                     && pointer_on_pdf_layer
                 {
@@ -1553,7 +1631,8 @@ impl Lapis {
                         }
                         return;
                     }
-                } else if pointer_on_pdf_layer && (over_text || self.selecting) {
+                } else if !image_has_cursor && pointer_on_pdf_layer && (over_text || self.selecting)
+                {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
                 }
 
@@ -1689,7 +1768,8 @@ impl Lapis {
             }
             AnnotationTool::TextBox => {}
             AnnotationTool::Laser => {
-                if (img_resp.dragged() || hold_key_down)
+                if pointer_in_slide
+                    && (img_resp.dragged() || hold_key_down)
                     && let Some(pos) = pointer_pos
                 {
                     self.laser_trail
@@ -1949,13 +2029,15 @@ impl Lapis {
                     ),
                 );
             }
-            if let Some(&((lx, ly), _)) = self.laser_trail.last() {
+            if !pointer_in_slide && let Some(&((lx, ly), timestamp)) = self.laser_trail.last() {
                 let head = egui::pos2(
                     slide_rect.left() + lx * slide_rect.width(),
                     slide_rect.top() + ly * slide_rect.height(),
                 );
-                painter.circle_filled(head, 5.5, egui::Color32::from_rgb(255, 40, 50));
-                painter.circle_filled(head, 2.5, egui::Color32::WHITE);
+                let alpha = ((1.0 - now.duration_since(timestamp).as_secs_f32() / 1.2)
+                    .clamp(0.0, 1.0)
+                    * 255.0) as u8;
+                paint_laser_spot(&painter, head, alpha);
             }
             ui.ctx()
                 .request_repaint_after(std::time::Duration::from_millis(16));
@@ -2000,6 +2082,7 @@ impl Lapis {
                 self.annotations.insert(page, prev_state);
             }
             self.selected_textbox = None;
+            self.image_crop = None;
             self.textbox_epoch = self.textbox_epoch.wrapping_add(1);
             self.sketch.clear_focus();
             self.save_study_edit();
@@ -2021,21 +2104,157 @@ impl Lapis {
             self.undo_stack.entry(page).or_default().push(current_state);
             self.annotations.insert(page, next_state);
             self.selected_textbox = None;
+            self.image_crop = None;
             self.textbox_epoch = self.textbox_epoch.wrapping_add(1);
             self.sketch.clear_focus();
             self.save_study_edit();
             self.toast_message = Some(("󰑎 Redo annotation".to_string(), std::time::Instant::now()));
         }
     }
-    /// Draw page images and handle selection, movement, fixed-aspect resizing, and deletion.
+    fn crop_image_edges(
+        &mut self,
+        ui: &mut egui::Ui,
+        target: (u32, usize),
+        image: egui::Rect,
+        cursor: &mut Option<egui::CursorIcon>,
+    ) -> Option<egui::Rect> {
+        if !image.is_positive() {
+            return None;
+        }
+        let accent = rgb(self.theme.accent);
+        let mut drag = self.image_crop.as_ref().and_then(|crop| crop.drag);
+        let mut kept = image;
+        let mut applied = None;
+        for edge in [
+            CropEdge::Left,
+            CropEdge::Right,
+            CropEdge::Top,
+            CropEdge::Bottom,
+        ] {
+            let (hit_rect, resize_cursor) = edge.handle(image);
+            let response = ui.interact(
+                hit_rect,
+                ui.make_persistent_id(("image_crop_edge", target, edge)),
+                egui::Sense::drag(),
+            );
+            if response.hovered() || response.dragged() {
+                *cursor = Some(resize_cursor);
+            }
+            if response.drag_started()
+                && let Some(start) = ui
+                    .input(|input| input.pointer.press_origin())
+                    .or(response.interact_pointer_pos())
+            {
+                drag = Some((edge, start));
+            }
+            if let Some((active_edge, start)) = drag
+                && active_edge == edge
+            {
+                *cursor = Some(resize_cursor);
+                if let Some(pos) = response.interact_pointer_pos() {
+                    kept = edge.trim(image, pos - start);
+                    if response.drag_stopped() && kept != image {
+                        applied = Some(egui::Rect::from_min_max(
+                            ((kept.min - image.min) / image.size()).to_pos2(),
+                            ((kept.max - image.min) / image.size()).to_pos2(),
+                        ));
+                    }
+                }
+                if response.drag_stopped() || !ui.input(|input| input.pointer.primary_down()) {
+                    drag = None;
+                }
+            }
+        }
+        if let Some(crop) = &mut self.image_crop {
+            crop.drag = drag;
+        }
+
+        let shade = egui::Color32::from_black_alpha(145);
+        for outside in [
+            egui::Rect::from_min_max(image.min, egui::pos2(kept.left(), image.bottom())),
+            egui::Rect::from_min_max(egui::pos2(kept.right(), image.top()), image.max),
+            egui::Rect::from_min_max(egui::pos2(kept.left(), image.top()), kept.right_top()),
+            egui::Rect::from_min_max(kept.left_bottom(), egui::pos2(kept.right(), image.bottom())),
+        ] {
+            if outside.is_positive() {
+                ui.painter().rect_filled(outside, 0, shade);
+            }
+        }
+        ui.painter().rect_stroke(
+            kept,
+            0,
+            egui::Stroke::new(1.5, accent),
+            egui::StrokeKind::Inside,
+        );
+        for center in [
+            kept.center_top(),
+            kept.center_bottom(),
+            kept.left_center(),
+            kept.right_center(),
+        ] {
+            let horizontal = center.y == kept.top() || center.y == kept.bottom();
+            let size = if horizontal {
+                egui::vec2(18.0_f32.min(kept.width()), 4.0)
+            } else {
+                egui::vec2(4.0, 18.0_f32.min(kept.height()))
+            };
+            ui.painter()
+                .rect_filled(egui::Rect::from_center_size(center, size), 2, accent);
+        }
+        applied
+    }
+
+    fn apply_image_crop(
+        &mut self,
+        (page, index): (u32, usize),
+        kept: egui::Rect,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let ann = &self.annotations[&page][index];
+        let dir = audio::AudioDocIndex::media_dir_for_pdf(&self.pdf_path).join("screenshots");
+        let image = image::open(dir.join(&ann.text))?.into_rgba8();
+        let (w, h) = image.dimensions();
+        let pixel = |fraction: f32, dimension: u32| (fraction * dimension as f32).round() as u32;
+        let left = pixel(kept.left(), w).min(w - 1);
+        let top = pixel(kept.top(), h).min(h - 1);
+        let right = pixel(kept.right(), w).clamp(left + 1, w);
+        let bottom = pixel(kept.bottom(), h).clamp(top + 1, h);
+        if (left, top, right, bottom) == (0, 0, w, h) {
+            return Ok(());
+        }
+        let cropped =
+            image::imageops::crop_imm(&image, left, top, right - left, bottom - top).to_image();
+        let shot = screenshots::Shot {
+            width: cropped.width(),
+            height: cropped.height(),
+            rgba: cropped.into_raw(),
+        };
+        let page_rect = egui::Rect::from_two_pos(ann.points[0].into(), ann.points[1].into());
+        let transform = |x, y| {
+            (
+                page_rect.left() + page_rect.width() * (x as f32 / w as f32),
+                page_rect.top() + page_rect.height() * (y as f32 / h as f32),
+            )
+        };
+        let points = vec![transform(left, top), transform(right, bottom)];
+        // Keep the previous file available to undo, and give the crop a fresh texture URI.
+        let path = screenshots::save_png(&shot, &dir)?;
+        self.push_undo_snapshot(page);
+        let ann = &mut self.annotations.get_mut(&page).unwrap()[index];
+        ann.points = points;
+        ann.text = path.file_name().unwrap().to_string_lossy().into_owned();
+        self.save_study_edit();
+        Ok(())
+    }
+
+    /// Draw page images and handle selection, movement, resizing, cropping, and deletion.
     /// Interactions are enabled only with the Cursor tool so other tools
     /// can draw over the image.
-    pub(super) fn image_annotations_ui(
+    fn image_annotations_ui(
         &mut self,
         ui: &mut egui::Ui,
         page_num: u32,
         slide_rect: egui::Rect,
-    ) {
+    ) -> bool {
         let img_idx: Vec<usize> = match self.annotations.get(&page_num) {
             Some(list) => list
                 .iter()
@@ -2045,10 +2264,10 @@ impl Lapis {
                 })
                 .map(|(i, _)| i)
                 .collect(),
-            None => return,
+            None => return false,
         };
         if img_idx.is_empty() {
-            return;
+            return false;
         }
         let cursor_tool = matches!(self.annotation_tool, AnnotationTool::Cursor);
         if !cursor_tool && matches!(self.selected_image, Some((p, _)) if p == page_num) {
@@ -2060,6 +2279,17 @@ impl Lapis {
         {
             self.selected_image = None;
         }
+        if self
+            .image_crop
+            .as_ref()
+            .is_some_and(|crop| Some(crop.target) != self.selected_image)
+        {
+            self.image_crop = None;
+        }
+        let cropping_page = self
+            .image_crop
+            .as_ref()
+            .is_some_and(|crop| crop.target.0 == page_num);
 
         let dir = audio::AudioDocIndex::media_dir_for_pdf(&self.pdf_path).join("screenshots");
         let (sw, sh) = (slide_rect.width().max(1.0), slide_rect.height().max(1.0));
@@ -2073,7 +2303,6 @@ impl Lapis {
             )
         };
 
-        let mut hovered_any = false;
         let mut new_drag: Option<ImageDrag> = None;
         let mut cursor_icon: Option<egui::CursorIcon> = None;
 
@@ -2095,8 +2324,12 @@ impl Lapis {
                 ui.make_persistent_id(("img_ann", page_num, i)),
                 egui::Sense::click_and_drag(),
             );
-            if resp.hovered() || resp.dragged() {
-                hovered_any = true;
+            if cropping_page && self.selected_image == Some((page_num, i)) {
+                if resp.hovered() {
+                    cursor_icon = Some(egui::CursorIcon::Default);
+                }
+                continue;
+            } else if resp.hovered() || resp.dragged() {
                 cursor_icon = Some(if resp.dragged() {
                     egui::CursorIcon::Grabbing
                 } else {
@@ -2104,6 +2337,9 @@ impl Lapis {
                 });
             }
             if resp.clicked() || resp.drag_started() {
+                if self.selected_image != Some((page_num, i)) {
+                    self.image_crop = None;
+                }
                 self.selected_image = Some((page_num, i));
             }
             if resp.drag_started() {
@@ -2137,6 +2373,11 @@ impl Lapis {
             let (x0, x1) = (p0.0.min(p1.0), p0.0.max(p1.0));
             let (y0, y1) = (p0.1.min(p1.1), p0.1.max(p1.1));
             let rect = egui::Rect::from_two_pos(to_screen((x0, y0)), to_screen((x1, y1)));
+            let target = (sp, si);
+            let cropping = self
+                .image_crop
+                .as_ref()
+                .is_some_and(|crop| crop.target == target);
             ui.painter().rect_stroke(
                 rect,
                 egui::CornerRadius::ZERO,
@@ -2144,53 +2385,122 @@ impl Lapis {
                 egui::StrokeKind::Outside,
             );
 
-            // Corners are TL, TR, BR, BL; the opposite corner is (k + 2) % 4.
-            let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
-            for (k, &c) in corners.iter().enumerate() {
-                let pos = to_screen(c);
-                let hrect = egui::Rect::from_center_size(pos, egui::vec2(12.0, 12.0));
-                let resp = ui.interact(
-                    hrect,
-                    ui.make_persistent_id(("img_ann_handle", page_num, si, k)),
-                    egui::Sense::drag(),
-                );
-                ui.painter().rect_filled(
-                    hrect,
-                    egui::CornerRadius::same(2),
-                    rgb(self.theme.accent),
-                );
-                ui.painter().rect_stroke(
-                    hrect,
-                    egui::CornerRadius::same(2),
-                    egui::Stroke::new(1.0_f32, egui::Color32::WHITE),
-                    egui::StrokeKind::Inside,
-                );
-                if resp.hovered() || resp.dragged() {
-                    hovered_any = true;
-                    cursor_icon = Some(if k % 2 == 0 {
-                        egui::CursorIcon::ResizeNwSe
-                    } else {
-                        egui::CursorIcon::ResizeNeSw
-                    });
+            if cropping {
+                if let Some(kept) = self.crop_image_edges(ui, target, rect, &mut cursor_icon)
+                    && let Err(error) = self.apply_image_crop(target, kept)
+                {
+                    self.audio_toast(format!("Could not crop image: {error}"));
                 }
-                if resp.drag_started() {
-                    new_drag = Some(ImageDrag {
-                        page: page_num,
-                        idx: si,
-                        mode: ImageDragMode::Resize {
-                            anchor: corners[(k + 2) % 4],
-                        },
-                    });
+            } else {
+                // Corners are TL, TR, BR, BL; the opposite corner is (k + 2) % 4.
+                let corners = [(x0, y0), (x1, y0), (x1, y1), (x0, y1)];
+                for (k, &c) in corners.iter().enumerate() {
+                    let pos = to_screen(c);
+                    let hrect = egui::Rect::from_center_size(pos, egui::vec2(12.0, 12.0));
+                    let resp = ui.interact(
+                        hrect,
+                        ui.make_persistent_id(("img_ann_handle", page_num, si, k)),
+                        egui::Sense::drag(),
+                    );
+                    ui.painter().rect_filled(
+                        hrect,
+                        egui::CornerRadius::same(2),
+                        rgb(self.theme.accent),
+                    );
+                    ui.painter().rect_stroke(
+                        hrect,
+                        egui::CornerRadius::same(2),
+                        egui::Stroke::new(1.0_f32, egui::Color32::WHITE),
+                        egui::StrokeKind::Inside,
+                    );
+                    if resp.hovered() || resp.dragged() {
+                        cursor_icon = Some(if k % 2 == 0 {
+                            egui::CursorIcon::ResizeNwSe
+                        } else {
+                            egui::CursorIcon::ResizeNeSw
+                        });
+                    }
+                    if resp.drag_started() {
+                        new_drag = Some(ImageDrag {
+                            page: page_num,
+                            idx: si,
+                            mode: ImageDragMode::Resize {
+                                anchor: corners[(k + 2) % 4],
+                            },
+                        });
+                    }
                 }
             }
 
-            // Compact floating delete button in the top-right corner.
+            // Image actions sit side by side in the top-right corner.
+            let muted_icon = rgb(self.theme.fg_muted);
+            let action_icon_color = |hovered| {
+                if hovered {
+                    egui::Color32::WHITE
+                } else {
+                    muted_icon
+                }
+            };
             let pad = 6.0;
             let radius = 10.0; // 20 px diameter.
             let btn_center = egui::pos2(
-                (rect.right() - pad - radius).max(rect.left() + radius),
+                (rect.right() - pad - radius).max(slide_rect.left() + 3.0 * radius + 4.0),
                 (rect.top() + pad + radius).min(rect.bottom() - radius),
             );
+            let crop_center = btn_center - egui::vec2(radius * 2.0 + 4.0, 0.0);
+            let crop_resp = ui.interact(
+                egui::Rect::from_center_size(crop_center, egui::Vec2::splat(radius * 2.0)),
+                ui.make_persistent_id(("img_ann_crop_btn", page_num, si)),
+                egui::Sense::click(),
+            );
+            let crop_label = if cropping {
+                "Exit image crop [Esc]"
+            } else {
+                "Crop image"
+            };
+            crop_resp
+                .widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, crop_label));
+            let crop_resp = crop_resp.on_hover_text(crop_label);
+            if crop_resp.hovered() {
+                cursor_icon = Some(egui::CursorIcon::PointingHand);
+            }
+            if crop_resp.clicked() {
+                self.image_crop = (!cropping).then_some(ImageCrop { target, drag: None });
+                self.image_drag = None;
+                ui.ctx().request_repaint();
+            }
+            let crop_active = self.image_crop.is_some();
+            ui.painter().circle_filled(
+                crop_center,
+                radius,
+                rgb(if crop_active || crop_resp.hovered() {
+                    self.theme.bg_active
+                } else {
+                    self.theme.bg_hover
+                }),
+            );
+            ui.painter().circle_stroke(
+                crop_center,
+                radius,
+                egui::Stroke::new(
+                    1.0,
+                    rgb(if crop_active {
+                        self.theme.accent
+                    } else {
+                        self.theme.border
+                    }),
+                ),
+            );
+            let color = action_icon_color(crop_resp.hovered());
+            let icon =
+                ui.painter()
+                    .layout_no_wrap("󰆞".into(), egui::FontId::proportional(12.0), color);
+            ui.painter().galley(
+                crop_center - icon.mesh_bounds.center().to_vec2(),
+                icon,
+                color,
+            );
+
             let btn_rect =
                 egui::Rect::from_center_size(btn_center, egui::vec2(radius * 2.0, radius * 2.0));
             let del_resp = ui.interact(
@@ -2199,26 +2509,21 @@ impl Lapis {
                 egui::Sense::click(),
             );
 
-            let (bg_color, border_color, icon_color) = if del_resp.hovered() {
-                hovered_any = true;
+            let bg_color = if del_resp.hovered() {
                 cursor_icon = Some(egui::CursorIcon::PointingHand);
-                (
-                    rgb(self.theme.bg_active),
-                    rgb(self.theme.border),
-                    egui::Color32::WHITE,
-                )
+                rgb(self.theme.bg_active)
             } else {
-                (
-                    rgb(self.theme.bg_hover),
-                    rgb(self.theme.border),
-                    rgb(self.theme.fg_muted),
-                )
+                rgb(self.theme.bg_hover)
             };
+            let icon_color = action_icon_color(del_resp.hovered());
 
             // Circular background.
             ui.painter().circle_filled(btn_center, radius, bg_color);
-            ui.painter()
-                .circle_stroke(btn_center, radius, egui::Stroke::new(1.0, border_color));
+            ui.painter().circle_stroke(
+                btn_center,
+                radius,
+                egui::Stroke::new(1.0, rgb(self.theme.border)),
+            );
 
             // Compact delete icon.
             let c = btn_center;
@@ -2341,11 +2646,12 @@ impl Lapis {
         });
         if cursor_tool
             && clicked_elsewhere
-            && !hovered_any
+            && cursor_icon.is_none()
             && self.image_drag.is_none()
             && matches!(self.selected_image, Some((p, _)) if p == page_num)
         {
             self.selected_image = None;
+            self.image_crop = None;
         }
 
         // Delete the selected image with Delete, Backspace, or the close icon.
@@ -2368,9 +2674,11 @@ impl Lapis {
                     list.remove(si);
                 }
                 self.selected_image = None;
+                self.image_crop = None;
                 self.save_study_edit();
             }
         }
+        cursor_icon.is_some()
     }
 }
 
@@ -2378,6 +2686,187 @@ impl Lapis {
 mod tests {
     use super::*;
     use crate::test_support::isolated_dir;
+
+    #[test]
+    fn dragging_image_crop_edges_trims_the_pixels_and_can_be_undone() {
+        let root = isolated_dir!(dragging_image_crop_edges_trims_the_pixels_and_can_be_undone);
+        let pdf = root.join("crop.pdf");
+        notes::create_blank_study_notebook(&pdf).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = Lapis::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            Some(pdf.clone()),
+        );
+        app.annotation_tool = AnnotationTool::Cursor;
+        let pixels =
+            image::RgbaImage::from_fn(8, 6, |x, y| image::Rgba([x as u8, y as u8, 0, 255]));
+        app.add_screenshot_annotation(
+            1,
+            (0.5, 0.5),
+            screenshots::Shot {
+                width: 8,
+                height: 6,
+                rgba: pixels.clone().into_raw(),
+            },
+        );
+        let original = &mut app.annotations.get_mut(&1).unwrap()[0];
+        original.points = vec![(0.25, 0.25), (0.75, 0.75)];
+        let original = original.clone();
+        let dir = audio::AudioDocIndex::media_dir_for_pdf(&pdf).join("screenshots");
+        let page_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let draw = |app: &mut Lapis, pos, pressed| {
+            let mut events = vec![egui::Event::PointerMoved(pos)];
+            if let Some(pressed) = pressed {
+                events.push(egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                });
+            }
+            let mut output = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(page_rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let canvas = ui.interact(
+                        page_rect,
+                        ui.make_persistent_id("page"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    app.handle_slide_annotations(ui, 1, page_rect, &canvas);
+                },
+            );
+            output.textures_delta.clear();
+            output.platform_output.cursor_icon
+        };
+
+        let button = egui::pos2(560.0, 166.0);
+        draw(&mut app, button, None);
+        draw(&mut app, button, Some(true));
+        draw(&mut app, button, Some(false));
+        assert!(app.image_crop.is_some());
+
+        let left = egui::pos2(200.0, 300.0);
+        draw(&mut app, left, None);
+        assert_eq!(
+            draw(&mut app, left, None),
+            egui::CursorIcon::ResizeHorizontal
+        );
+        draw(&mut app, left, Some(true));
+        draw(&mut app, egui::pos2(300.0, 300.0), None);
+        assert_eq!(
+            app.annotations[&1][0].text, original.text,
+            "dragging only previews the cut"
+        );
+        draw(&mut app, egui::pos2(300.0, 300.0), Some(false));
+        let after_left = app.annotations[&1][0].clone();
+        assert_eq!(after_left.points, [(0.375, 0.25), (0.75, 0.75)]);
+        assert_ne!(after_left.text, original.text);
+        assert_eq!(
+            image::open(dir.join(&after_left.text))
+                .unwrap()
+                .into_rgba8(),
+            image::imageops::crop_imm(&pixels, 2, 0, 6, 6).to_image()
+        );
+
+        let bottom = egui::pos2(450.0, 450.0);
+        assert_eq!(
+            draw(&mut app, bottom, None),
+            egui::CursorIcon::ResizeVertical
+        );
+        draw(&mut app, bottom, Some(true));
+        draw(&mut app, egui::pos2(450.0, 350.0), None);
+        draw(&mut app, egui::pos2(450.0, 350.0), Some(false));
+        let after_bottom = app.annotations[&1][0].clone();
+        assert_eq!(
+            image::open(dir.join(&after_bottom.text))
+                .unwrap()
+                .into_rgba8(),
+            image::imageops::crop_imm(&pixels, 2, 0, 6, 4).to_image()
+        );
+        assert_eq!(
+            notes::load_doc_data(&pdf).annotations[&1][0].text,
+            after_bottom.text
+        );
+        app.undo_annotation(1);
+        assert_eq!(app.annotations[&1][0].text, after_left.text);
+        app.undo_annotation(1);
+        assert_eq!(app.annotations[&1][0].text, original.text);
+        assert_eq!(app.annotations[&1][0].points, original.points);
+        app.redo_annotation(1);
+        assert_eq!(app.annotations[&1][0].text, after_left.text);
+    }
+
+    #[test]
+    fn image_controls_keep_their_cursors_over_pdf_text() {
+        let root = isolated_dir!(image_controls_keep_their_cursors_over_pdf_text);
+        let pdf = root.join("image.pdf");
+        notes::create_blank_study_notebook(&pdf).unwrap();
+        let ctx = egui::Context::default();
+        let mut app = Lapis::new(
+            &eframe::CreationContext::_new_kittest(ctx.clone()),
+            Some(pdf),
+        );
+        app.annotation_tool = AnnotationTool::Cursor;
+        app.add_screenshot_annotation(
+            1,
+            (0.5, 0.5),
+            screenshots::Shot {
+                width: 2,
+                height: 2,
+                rgba: vec![255; 16],
+            },
+        );
+        app.annotations.get_mut(&1).unwrap()[0].points = vec![(0.25, 0.25), (0.75, 0.75)];
+        // A PDF text selection requests the text cursor from the canvas whenever it has priority.
+        app.selecting = true;
+        let page_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+        let draw = |app: &mut Lapis, pos| {
+            let mut out = ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(page_rect),
+                    events: vec![egui::Event::PointerMoved(pos)],
+                    ..Default::default()
+                },
+                |ui| {
+                    let canvas = ui.interact(
+                        page_rect,
+                        ui.make_persistent_id("page"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    app.handle_slide_annotations(ui, 1, page_rect, &canvas);
+                },
+            );
+            out.textures_delta.clear();
+            out.platform_output.cursor_icon
+        };
+        draw(&mut app, egui::pos2(400.0, 300.0));
+        assert_eq!(
+            draw(&mut app, egui::pos2(400.0, 300.0)),
+            egui::CursorIcon::Grab
+        );
+        assert_eq!(
+            draw(&mut app, egui::pos2(200.0, 150.0)),
+            egui::CursorIcon::ResizeNwSe
+        );
+        assert_eq!(
+            draw(&mut app, egui::pos2(584.0, 166.0)),
+            egui::CursorIcon::PointingHand
+        );
+        assert_eq!(
+            draw(&mut app, egui::pos2(100.0, 100.0)),
+            egui::CursorIcon::Text
+        );
+        app.annotation_tool = AnnotationTool::Draw;
+        draw(&mut app, egui::pos2(400.0, 300.0));
+        assert_eq!(
+            draw(&mut app, egui::pos2(400.0, 300.0)),
+            egui::CursorIcon::Crosshair
+        );
+    }
 
     #[test]
     fn editing_an_existing_textbox_creates_one_pdf_undo_step() {

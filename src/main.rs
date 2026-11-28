@@ -67,6 +67,8 @@ fn main() -> eframe::Result<()> {
     }
     let opts = eframe::NativeOptions {
         viewport,
+        // Handle paste on key-down so reading a browser's clipboard stays off the event loop.
+        clipboard_shortcuts: false,
         ..Default::default()
     };
 

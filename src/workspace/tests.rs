@@ -217,10 +217,10 @@ mod release_correctness_tests {
         let target = ShotTarget::Note { page: 1, cursor: 0 };
         let switched = app.shots.pending_for_test(target.clone());
         assert!(app.open_pdf(second.clone(), &ctx));
-        assert!(switched.send(None).is_err());
+        assert!(switched.send(ShotRead::default()).is_err());
         let reopened = app.shots.pending_for_test(target.clone());
         assert!(app.open_pdf(second, &ctx));
-        assert!(reopened.send(None).is_err());
+        assert!(reopened.send(ShotRead::default()).is_err());
 
         app.insert_blank_page_after(1, notes::BlankPageStyle::Blank, &ctx);
         assert_eq!(app.total_pages, 2);
@@ -231,10 +231,10 @@ mod release_correctness_tests {
         assert_eq!(app.current_page, 1);
         assert!(app.undo_stack.is_empty());
         assert!(app.selected_textbox.is_none());
-        assert!(moved.send(None).is_err());
+        assert!(moved.send(ShotRead::default()).is_err());
         let closed = app.shots.pending_for_test(target);
         assert!(app.complete_pdf_save(AfterPdfSave::Home, &ctx));
-        assert!(closed.send(None).is_err());
+        assert!(closed.send(ShotRead::default()).is_err());
     }
 
     #[test]
@@ -840,4 +840,228 @@ fn undo_in_a_focused_markdown_editor_leaves_pdf_history_alone() {
     assert!(app.current_note.is_empty());
     assert!(app.can_undo_annotation(1));
     assert_eq!(app.annotations[&1].len(), 1);
+}
+
+#[test]
+fn slideshow_divider_fit_updates_only_the_presentation_panel_and_keeps_reading_zoom() {
+    use crate::test_support::isolated_dir;
+
+    let root = isolated_dir!(
+        slideshow_divider_fit_updates_only_the_presentation_panel_and_keeps_reading_zoom
+    );
+    let pdf = root.join("presentation.pdf");
+    notes::create_blank_study_notebook(&pdf).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = Lapis::new(
+        &eframe::CreationContext::_new_kittest(ctx.clone()),
+        Some(pdf),
+    );
+    app.view_mode = ViewMode::SlideshowWithNotes;
+    app.zoom_mode = ZoomMode::Custom;
+    app.zoom_scale = 1.5;
+    app.panel_sizes.right = Some(280.0);
+    app.page_dims = (960, 540);
+    app.current_note = "Speaker notes".into();
+    let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1400.0, 600.0));
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut draw = |app: &mut Lapis, time, events| {
+        let mut panel_rect = egui::Rect::NOTHING;
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(rect),
+                time: Some(time),
+                events,
+                ..Default::default()
+            },
+            |ui| {
+                let panel_id = ui
+                    .scope_id()
+                    .with_salt(egui::IdSalt::new("slideshow_notes_panel"));
+                eframe::App::ui(app, ui, &mut frame);
+                panel_rect = egui::PanelState::load(&ctx, panel_id).unwrap().outer_rect;
+            },
+        );
+        out.textures_delta.clear();
+        panel_rect
+    };
+    let start = draw(&mut app, 0.0, vec![]);
+    let pos = egui::pos2(start.left(), start.center().y);
+    for (i, pressed) in [true, false, true, false].into_iter().enumerate() {
+        draw(
+            &mut app,
+            0.05 * (i + 1) as f64,
+            vec![
+                egui::Event::PointerMoved(pos),
+                egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+        );
+    }
+    let fitted = draw(&mut app, 0.25, vec![]);
+    assert!(fitted.width() > start.width());
+    assert!(app.panel_sizes.slideshow.unwrap() > 300.0);
+    assert_eq!(app.panel_sizes.right, Some(280.0));
+    assert_eq!(app.zoom_mode, ZoomMode::Custom);
+    assert_eq!(app.zoom_scale, 1.5);
+}
+
+#[test]
+fn browser_image_pastes_once_per_gesture_in_notes_and_on_the_pdf() {
+    use crate::test_support::isolated_dir;
+
+    let dir = isolated_dir!(browser_image_pastes_once_per_gesture_in_notes_and_on_the_pdf);
+    let pdf = dir.join("browser-paste.pdf");
+    notes::create_blank_study_notebook(&pdf).unwrap();
+    let ctx = egui::Context::default();
+    let mut app = Lapis::new(
+        &eframe::CreationContext::_new_kittest(ctx.clone()),
+        Some(pdf),
+    );
+    app.show_notes = true;
+    app.view_mode = ViewMode::Continuous;
+    app.current_note = "a selected word".into();
+    let mut state = egui::text_edit::TextEditState::default();
+    state
+        .cursor
+        .set_char_range(Some(egui::text::CCursorRange::two(
+            egui::text::CCursor::new(2),
+            egui::text::CCursor::new(10),
+        )));
+    state.store(&ctx, app.note_editor_id());
+    app.canvas_rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 500.0));
+    let image = Arc::new(egui::ColorImage::filled([10, 10], egui::Color32::RED));
+    let release = egui::Event::Key {
+        key: egui::Key::V,
+        physical_key: None,
+        pressed: false,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    let paste = [
+        egui::Event::Paste("https://example.com/image.webp".into()),
+        egui::Event::PasteImage(image),
+    ];
+    let draw = |app: &mut Lapis, note: bool, events: Vec<egui::Event>| {
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |_| {
+                let id = app.note_editor_id();
+                ctx.memory_mut(|m| {
+                    if note {
+                        m.request_focus(id);
+                    } else {
+                        m.surrender_focus(id);
+                    }
+                });
+                app.process_screenshots(&ctx, false);
+            },
+        );
+        output.textures_delta.clear();
+    };
+    for _ in 0..2 {
+        draw(&mut app, true, paste.to_vec());
+        draw(&mut app, true, vec![release.clone()]);
+    }
+    assert_eq!(app.current_note.matches("![image]").count(), 2);
+    assert!(!app.current_note.contains("selected"));
+    assert!(!app.current_note.contains("https://example.com"));
+
+    let mut canvas_paste = vec![egui::Event::PointerMoved(egui::pos2(200.0, 200.0))];
+    canvas_paste.extend_from_slice(&paste);
+    draw(&mut app, false, canvas_paste);
+    draw(&mut app, false, vec![release]);
+    assert_eq!(app.annotations[&1].len(), 1);
+
+    // Some browsers publish a description as plain text alongside image MIME types.
+    let web_image = || {
+        Some(screenshots::Shot {
+            width: 2,
+            height: 2,
+            rgba: vec![255; 16],
+        })
+    };
+    let description = egui::Event::Paste("Web image description\nhttps://example.com/".into());
+    app.shots.clipboard_for_test.push_back(web_image());
+    draw(&mut app, false, vec![description.clone()]);
+    draw(&mut app, false, vec![]);
+    assert_eq!(app.annotations[&1].len(), 2);
+
+    app.shots.clipboard_for_test.push_back(web_image());
+    draw(&mut app, true, vec![description]);
+    draw(&mut app, true, vec![]);
+    assert_eq!(app.current_note.matches("![image]").count(), 3);
+    assert!(!app.current_note.contains("Web image description"));
+
+    app.shots.clipboard_for_test.push_back(None);
+    draw(
+        &mut app,
+        true,
+        vec![egui::Event::Paste("Plain text".into())],
+    );
+    draw(&mut app, true, vec![]);
+    assert!(app.current_note.contains("Plain text"));
+
+    let tap = |pressed| egui::Event::Key {
+        key: egui::Key::V,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    app.shots
+        .clipboard_for_test
+        .extend([web_image(), web_image()]);
+    draw(&mut app, false, vec![tap(true)]);
+    draw(&mut app, false, vec![]);
+    assert_eq!(app.annotations[&1].len(), 3, "key-down starts the read");
+    draw(&mut app, false, vec![tap(false)]);
+    draw(&mut app, false, vec![]);
+    assert_eq!(app.annotations[&1].len(), 3, "key-up does not paste again");
+    draw(&mut app, false, vec![tap(true), tap(false)]);
+    draw(&mut app, false, vec![]);
+    assert_eq!(
+        app.annotations[&1].len(),
+        4,
+        "a fast press and release still pastes"
+    );
+}
+
+#[test]
+fn slideshow_laser_toggle_restores_the_reading_tool_in_both_modes() {
+    let ctx = egui::Context::default();
+    let mut app = Lapis::new(&eframe::CreationContext::_new_kittest(ctx), None);
+    app.annotation_tool = AnnotationTool::Highlight;
+    for mode in [ViewMode::Slideshow, ViewMode::SlideshowWithNotes] {
+        app.set_view_mode(mode);
+        app.toggle_slideshow_laser();
+        assert!(app.annotation_tool == AnnotationTool::Laser);
+        app.toggle_slideshow_laser();
+        assert!(app.annotation_tool == AnnotationTool::Highlight);
+        app.toggle_slideshow_laser();
+        app.set_view_mode(ViewMode::SinglePage);
+        assert!(app.annotation_tool == AnnotationTool::Highlight);
+    }
+}
+
+#[test]
+fn leaving_slideshow_with_notes_opens_notes_in_each_reading_view() {
+    let ctx = egui::Context::default();
+    let mut app = Lapis::new(&eframe::CreationContext::_new_kittest(ctx), None);
+    for mode in [
+        ViewMode::SinglePage,
+        ViewMode::Continuous,
+        ViewMode::TwoPage,
+    ] {
+        app.show_notes = false;
+        app.set_view_mode(ViewMode::SlideshowWithNotes);
+        app.set_view_mode(mode);
+        assert!(app.show_notes);
+    }
 }

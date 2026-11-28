@@ -13,7 +13,7 @@ pub(super) fn replace_asr_channel(
     tx
 }
 
-/// Text of every slide (PDF text + the user's note for that slide), used to align the transcript.
+/// Text of every page (PDF text + the user's note for that page), used to align the transcript.
 fn extract_slide_texts(
     pdf_path: &Path,
     total_pages: u32,
@@ -1258,7 +1258,7 @@ impl Lapis {
                             );
                         }
 
-                        // Slide markers.
+                        // Page markers.
                         for &(ts, _) in &self.audio_index.timeline {
                             let tx = wave_rect.left()
                                 + pad_x
@@ -1383,7 +1383,7 @@ impl Lapis {
                                 "󰁔 Sync"
                             },
                         )
-                        .on_hover_text("Automatically synchronize slides with audio");
+                        .on_hover_text("Automatically synchronize pages with audio");
 
                         if let Some(slide_ts) = self.audio_index.time_for_page(self.current_page) {
                             let jmp_txt = if ultra_narrow {
@@ -1402,7 +1402,7 @@ impl Lapis {
                             if ui
                                 .add(jmp_btn)
                                 .on_hover_text(format!(
-                                    "Jump to slide timestamp ({})",
+                                    "Jump to page timestamp ({})",
                                     audio::format_ms(slide_ts)
                                 ))
                                 .clicked()
@@ -1413,7 +1413,7 @@ impl Lapis {
                             let pin_txt = if compact_controls {
                                 "󰃀"
                             } else {
-                                "󰃀 Pin Slide"
+                                "󰃀 Pin Page"
                             };
                             if ui
                                 .add(
@@ -1421,7 +1421,7 @@ impl Lapis {
                                         .corner_radius(egui::CornerRadius::same(6)),
                                 )
                                 .on_hover_text(
-                                    "Associate the current minute of the audio with this slide",
+                                    "Associate the current minute of the audio with this page",
                                 )
                                 .clicked()
                             {
@@ -1571,7 +1571,7 @@ impl Lapis {
                             if ui
                                 .add_enabled(!self.audio_engine.is_recording(), tx_btn)
                                 .on_hover_text(
-                                    "Transcribe the audio lesson and align it with the slides",
+                                    "Transcribe the audio lesson and align it with the pages",
                                 )
                                 .clicked()
                             {
@@ -1589,7 +1589,7 @@ impl Lapis {
                                     egui::Button::new(al_label)
                                         .corner_radius(egui::CornerRadius::same(6)),
                                 )
-                                .on_hover_text("Map the transcript to a range of slides")
+                                .on_hover_text("Map the transcript to a range of pages")
                                 .clicked()
                             {
                                 let (a, b) = self
@@ -1721,7 +1721,7 @@ impl Lapis {
                     } else if self.transcript_all {
                         "󰗊 Full Transcript".to_string()
                     } else {
-                        format!("󰗊 Slide {} Transcript", self.current_page)
+                        format!("󰗊 Page {} Transcript", self.current_page)
                     };
 
                     ui.horizontal_wrapped(|ui| {
@@ -1770,9 +1770,9 @@ impl Lapis {
                             }
                         }
 
-                        let all_label = if compact_tx { "All" } else { "All Slides" };
+                        let all_label = if compact_tx { "All" } else { "All Pages" };
                         ui.toggle_value(&mut self.transcript_all, all_label)
-                            .on_hover_text("Show transcript for all slides");
+                            .on_hover_text("Show transcript for all pages");
                     });
 
                     let active = if self.audio_engine.total_duration_ms > 0 {
@@ -1806,9 +1806,9 @@ impl Lapis {
                                     if rows.is_empty() {
                                         ui.horizontal_wrapped(|ui| {
                                             ui.weak(
-                                            "No transcript segments associated with this slide.",
-                                        );
-                                            if ui.small_button("Show all slides").clicked() {
+                                                "No transcript segments associated with this page.",
+                                            );
+                                            if ui.small_button("Show all pages").clicked() {
                                                 self.transcript_all = true;
                                             }
                                         });
@@ -2808,7 +2808,7 @@ impl Lapis {
             .inner_margin(egui::Margin::symmetric(8, 8))
             .show(ui, |ui| {
                 ui.label(
-                    egui::RichText::new("󰌷 Align transcript to slides")
+                    egui::RichText::new("󰌷 Align transcript to pages")
                         .strong()
                         .size(11.5),
                 );

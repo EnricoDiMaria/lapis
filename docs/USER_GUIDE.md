@@ -68,7 +68,7 @@ The View Mode menu offers five ways to work with a document.
 
 Displays one page at a time. Scroll up or down over the PDF to move to previous or next pages. Larger wheel movements or trackpad swipes advance multiple pages, including native scroll momentum. The mouse-wheel speed in Settings → Workspace → Page scrolling also adjusts page-turn sensitivity. If the page is taller than the viewport, scroll within it first, then scroll again at the corresponding edge to turn the page. A new page opens at its top. Ctrl + wheel still zooms, and scrolling over the notes panel does not turn the PDF page.
 
-Use this mode when you want to concentrate on a single slide, annotate it, or read its associated notes.
+Use this mode when you want to concentrate on a single page, annotate it, or read its associated notes.
 
 ### Continuous Scroll — `Alt + 2`
 
@@ -94,19 +94,21 @@ When already in Book mode, selecting the mode again toggles between these arrang
 
 Turns the PDF into a presentation view.
 
-The document is displayed as a sequence of slides, making it suitable for presenting lecture material or reviewing slides without the normal reading interface.
+The document is displayed as a sequence of pages, making it suitable for presenting lecture material or reviewing pages without the normal reading interface.
 
 Use the available navigation controls or keyboard shortcuts to move between pages. The slideshow interface also provides an Exit control.
+
+In either slideshow mode, move the pointer to the bottom center to reveal the **Laser Pointer** toggle. The cursor becomes a red spot over the page. Drag or hold the drawing shortcut to leave a short trail.
 
 ### Slideshow + Notes — `Alt + 5`
 
 Combines the presentation view with the notes workspace.
 
-This mode is useful when presenting or reviewing a slide while keeping its associated notes available. Its notes header uses compact, frameless controls consistent with the application topbar.
+The notes header identifies which page the notes belong to. Use the pin to hold those notes while moving through the document. Move the pointer to the top to reveal **Exit**, or press `Esc`. The Notes panel opens when you return to a reading view.
 
 ### Fit PDF and Notes Layout — `Alt + F`
 
-Double-click the divider between the PDF and the right notes panel, press `Alt + F` (configurable in **Settings → Keybindings**), or select **Fit PDF and Notes Layout** in the Command Palette. The page or book spread is fitted to the largest available size while keeping the notes panel usable, and the remaining width is assigned to the notes panel. This is a one-time layout adjustment; you can drag the divider afterwards or repeat the action after resizing the window or changing pages. It is available in reading modes with the right notes panel open and Split View disabled. The regular **Fit Page** option in the zoom menu, or `F` when not typing, fits the PDF without moving the divider. Both shortcuts can be changed in **Settings → Keybindings**.
+Double-click the divider between the PDF and the right notes panel, press `Alt + F` (configurable in **Settings → Keybindings**), or select **Fit PDF and Notes Layout** in the Command Palette. This fits the page or book spread to the largest available size while keeping the notes panel usable, then gives the remaining width to the notes panel. You can drag the divider afterwards or repeat the action after resizing or changing pages. The action is available in Slideshow + Notes and in reading modes with the right notes panel open and Split View disabled. The regular **Fit Page** option in the zoom menu, or `F` when you are outside a text editor, fits the PDF without moving the divider.
 
 ### Fullscreen — `F11`
 
@@ -140,7 +142,7 @@ Enable it using the **Split View** toolbar action.
 
 This is particularly useful when:
 
-- Comparing two slides.
+- Comparing two pages.
 - Reading a diagram alongside its explanation.
 - Referring to an earlier page while annotating the current one.
 
@@ -174,13 +176,13 @@ Selecting a thumbnail takes you to the corresponding page. In Single Page mode, 
 
 ### Document outline
 
-The Outline sidebar provides a structured navigation view when outline information is available.
+The Outline sidebar shows the PDF's built-in sections and subsections. Use the arrow next to a section to expand or collapse it. Click a section title with a page destination to navigate there.
 
 ### Bookmarks
 
 Use the Bookmark action to add or edit a bookmark for the current page.
 
-Bookmarks make it easier to return to important slides, formulas, or sections.
+Bookmarks make it easier to return to important pages, formulas, or sections.
 
 ### Keyboard navigation
 
@@ -189,7 +191,7 @@ You can move between pages using:
 - Left / Right Arrow when a text field is not focused.
 - `K` / `J` when a text field is not focused.
 - `PageUp` / `PageDown`.
-- The configurable global previous/next slide shortcuts.
+- The configurable global previous/next page shortcuts.
 
 The configurable Alt-based navigation shortcuts are also available inside the notes editor. Single-letter workspace and annotation shortcuts are disabled while typing.
 
@@ -252,9 +254,13 @@ Use these to highlight regions, connect concepts, or explain diagrams.
 
 Place text annotations directly on a PDF page.
 
-This is useful for short explanations, labels, and reminders that should remain visually attached to the slide.
+This is useful for short explanations, labels, and reminders that should remain visually attached to the page.
 
 In other PDF viewers a text box is fitted to its text and keeps its background, color and size relative to the page. Underline and strikethrough markers are not shown there and a leading `- ` appears as a bullet. If you edit only its text in another viewer, the box keeps its background, bold and italic when you reopen the PDF in Lapis.
+
+### Crop an image
+
+Select a pasted image with the Cursor tool. Click **Crop** to the left of **Delete**, then drag any edge inward and release to crop. Drag more edges if needed, then press `Esc` or click **Crop** again to leave crop mode. Use `Ctrl+Z` to undo a crop.
 
 ### Eraser
 
@@ -262,7 +268,7 @@ Remove annotations from the page.
 
 ### Occlusion Tape — Active Recall
 
-Occlusion Tapes cover selected regions of a slide.
+Occlusion Tapes cover selected regions of a page.
 
 They are designed for self-testing: cover a formula, label, definition, or diagram component, then try to recall the hidden information before revealing it.
 
@@ -273,11 +279,11 @@ The Settings panel also provides actions to:
 - Cover all tapes for quiz mode.
 - Reveal all tapes.
 
-This makes it possible to turn annotated lecture slides into interactive recall exercises without creating separate flashcards.
+This makes it possible to turn annotated lecture pages into interactive recall exercises without creating separate flashcards.
 
 ### Snip Tool
 
-The Snip tool captures a selected rectangular region of the current slide.
+The Snip tool captures a selected rectangular region of the current page.
 
 To use it:
 
@@ -292,7 +298,7 @@ This is useful for copying diagrams, equations, charts, and other visual element
 
 The Laser tool provides a temporary visual pointer for presentations.
 
-Use it to draw attention to a particular area of the current slide without creating a permanent annotation.
+Use it to draw attention to a particular area of the current page without creating a permanent annotation.
 
 ### Textbox controls
 
@@ -328,7 +334,7 @@ The current default style is marked in the page-style menu.
 
 You can also change the default style in **Settings → Workspace → Pages & presentation**.
 
-Custom pages are useful for adding handwritten-style notes, calculations, diagrams, or additional explanations between existing PDF slides.
+Custom pages are useful for adding handwritten-style notes, calculations, diagrams, or additional explanations between existing PDF pages.
 
 ---
 
@@ -336,7 +342,7 @@ Custom pages are useful for adding handwritten-style notes, calculations, diagra
 
 Each PDF page can have its own Markdown notes. The Notes toolbar button shows a notification dot when the current PDF page contains text notes or a non-empty sketch.
 
-Use the notes panel to write explanations, summaries, formulas, and study material associated with the current slide.
+Use the notes panel to write explanations, summaries, formulas, and study material associated with the current page.
 
 ### Edit mode
 
@@ -390,8 +396,8 @@ Hold **Spacebar** and move the pointer to draw in the Sketch canvas without clic
   (which can be undone).
 
 Sketches are saved with the document and move with their page when you insert, delete or reorder pages. They are
-included in the PDF export together with the notes: to the right of the slide if the page has no notes, under the
-notes if these are short, otherwise on a page right after the slide and its notes.
+included in the PDF export together with the notes: to the right of the page if the page has no notes, under the
+notes if these are short, otherwise on a page right after the page and its notes.
 
 If you do not need them, turn the tab off in **Settings → Workspace → Notes panel → Enable Sketch**; your sketches are
 kept and the tab (and the sketches in exports) come back when you turn it on again.
@@ -422,9 +428,7 @@ Use inline mathematics for expressions inside paragraphs and display mathematics
 
 ### Images in notes
 
-The Snip tool can automatically insert captured slide regions into the current page's Markdown notes.
-
-This allows you to combine explanatory text with selected visual content from the PDF.
+Paste a screenshot or use the browser's **Copy Image** command and paste into the Markdown editor to insert the image at the caret. If the clipboard contains both an image and its URL, Lapis inserts the image once. Copying only the image address pastes the URL as text. Pasting the image over the PDF adds it as an image annotation. The Snip tool can also insert captured page regions into the current page's notes.
 
 ---
 
@@ -490,7 +494,7 @@ The audio workspace provides access to lecture playback, recording management, w
 
 Import an existing audio track into the document's lecture workspace.
 
-A successful import replaces the lecture recording and clears its old transcript and slide markers. If the operation fails, the previous recording and its study data remain available.
+A successful import replaces the lecture recording and clears its old transcript and page markers. If the operation fails, the previous recording and its study data remain available.
 
 ### Recording audio
 
@@ -525,7 +529,7 @@ This is useful for removing unwanted introductions, pauses, or irrelevant sectio
 
 The lecture audio tools also include automatic silence removal.
 
-This operation detects sufficiently long silent regions, compacts the recording, and remaps associated slide markers and transcript timestamps to the new timeline. A failed update preserves the previous recording and timeline.
+This operation detects sufficiently long silent regions, compacts the recording, and remaps associated page markers and transcript timestamps to the new timeline. A failed update preserves the previous recording and timeline.
 
 Review the operation before using it on an important recording.
 
@@ -547,19 +551,19 @@ The transcription process runs in the background and reports its progress.
 
 The application processes audio in chunks and builds timestamped transcript segments.
 
-### Slide-aware transcript
+### Page-aware transcript
 
 Lapis can associate transcript segments with individual PDF pages.
 
 The transcript interface can display:
 
-- Segments associated with the current slide.
-- The transcript for all slides.
+- Segments associated with the current page.
+- The transcript for all pages.
 - The active segment during playback.
 
 Selecting a timestamped segment moves the audio player to the corresponding moment.
 
-This makes it possible to revisit what was said while a particular slide was being discussed.
+This makes it possible to revisit what was said while a particular page was being discussed.
 
 ### Appending transcript to notes
 
@@ -582,7 +586,7 @@ Voice memos provide a way to record additional audio associated with individual 
 They are useful for:
 
 - Personal explanations.
-- Additional comments about a slide.
+- Additional comments about a page.
 - Questions to revisit later.
 - Short spoken summaries.
 
@@ -647,7 +651,7 @@ The resulting file can be imported into Anki for spaced-repetition review.
 
 Flashcards are not the only way to practice active recall.
 
-Occlusion Tapes allow you to hide information directly on the PDF slide and test yourself in its original visual context.
+Occlusion Tapes allow you to hide information directly on the PDF page and test yourself in its original visual context.
 
 ---
 
@@ -659,11 +663,11 @@ Lapis provides two distinct search and command interfaces.
 
 Global Search searches across multiple types of document content:
 
-- PDF slide text.
+- PDF page text.
 - Markdown notes.
 - Audio transcripts.
 
-Each result shows what it is (Note, Slide, Audio with its timestamp, or Memo), its page and the text around the match with your words highlighted. Results update as you type and the first match is shown immediately.
+Each result shows what it is (Note, Page, Audio with its timestamp, or Memo), its page and the text around the match with your words highlighted. Results update as you type and the first match is shown immediately.
 
 - **Enter** goes to the next result and **Shift + Enter** (or the **↑** / **↓** keys) to the previous one. The previous / next buttons do the same.
 - The selected result is highlighted where it lives: on the PDF page, or in the notes editor (selecting a note result switches the notes panel to Edit mode).
@@ -715,7 +719,7 @@ Open **Advanced Settings** to configure the application. It has eight sections, 
 - **Notes panel:** allow the panel under the page in a portrait window, and enable the Sketch tab.
 - **Audio:** enable Audio notes (voice memos) and Audio Lessons with the audio dock.
 - **Page scrolling:** the mouse-wheel speed and the middle-button drag speed. Both work the same in Single Page, Continuous Scroll, the two-page book view and the Split-View pane; Ctrl + wheel still zooms.
-- **Pages & presentation:** the default style of new pages and how Slideshow + Notes handles slides without annotations.
+- **Pages & presentation:** the default style of new pages and how Slideshow + Notes handles pages without annotations.
 
 ### Appearance
 
@@ -769,7 +773,7 @@ Tooltips and radial-menu labels show the current shortcut rather than the defaul
 ### Export & PDF
 
 - **Current document:** download the original PDF, or export the PDF with the content selected below.
-- **PDF export options:** **Export content** (annotations only, notes only, or annotations + notes), the base font size of the notes, the percentage of the page width occupied by the slide on pages that have notes, and a button to restore the export defaults. See [Exporting a PDF](#exporting-a-pdf).
+- **PDF export options** include **Export content**, **Notes layout**, the base font size for printed notes, the page width for the side-by-side layouts, and a button to restore defaults. See [Exporting a PDF](#exporting-a-pdf).
 
 ### Storage & Data
 
@@ -799,16 +803,16 @@ Import a `.txt` or `.md` file through the note-import action.
 Lapis recognizes page headers such as:
 
 ```markdown
-# Slide 1
+# Page 1
 
-Notes for the first slide.
+Notes for the first page.
 
-# Slide 2
+# Page 2
 
-Notes for the second slide.
+Notes for the second page.
 ```
 
-It also recognizes several alternative slide and page header formats, including `PAGE`, `PAGINA`, and abbreviated page labels.
+It also recognizes legacy `Slide` headings, `PAGINA`, and abbreviated page labels.
 
 Imported sections are mapped to their corresponding PDF pages.
 
@@ -816,9 +820,7 @@ If multiple sections refer to the same page, their content is combined.
 
 ### Exporting notes
 
-Lapis can export document notes into a unified Markdown file.
-
-The exported file contains page headings in ascending order, making it easy to read, archive, or reuse notes outside the application.
+Use **FILE → Export Raw Notes** to save a Markdown file with notes ordered by page. The Save dialog starts in the PDF's folder. Choose a different destination in the dialog if needed.
 
 ### Exporting a PDF
 
@@ -827,19 +829,22 @@ Use **FILE → Export PDF (…)**. The label shows what will be exported; change
 | Export content | Result | File name |
 |---|---|---|
 | **Annotations only** | The original pages with your annotations drawn on top. No notes. | `<name>_annotated.pdf` |
-| **Notes only** | Pages that have notes become "slide + notes" pages. No annotations. | `<name>_notes.pdf` |
-| **Annotations + notes** | Both. | `<name>_annotated_notes.pdf` |
+| **Notes only** | Pages with notes in the selected layout. | `<name>_notes.pdf` |
+| **Annotations + notes** | Pages with annotations and notes. | `<name>_annotated_notes.pdf` |
 
-The file is saved next to the original PDF. How the pages look:
+The Save dialog starts in the original PDF's folder. Choose any destination in the dialog. Set the notes placement under **Settings → Export & PDF → PDF export options → Notes layout**.
 
-- **Pages without notes are the original pages**: same size and proportions, same resolution (the content stays vector), selectable text and links, no borders or margins. Annotations, when included, are drawn on top.
-- **Pages with notes** show the slide on the left, at its original size and without margins, and the notes on the right. **Slide Width on Split Pages** (Settings) sets the share of the page width taken by the slide (40–80 %). Long notes continue on additional pages that repeat the slide. Links of the original page are not kept on these pages.
-- **Annotations keep their look**: pen, line, shape and underline widths match the width you used, the highlighter is translucent, and occlusion tapes are drawn as opaque boxes. Text boxes and snipped images are included.
-- **Hidden pages** are not exported.
-- Bookmarks and the outline of the original document are preserved.
-- If a file cannot be processed this way (for example an encrypted or damaged PDF), Lapis falls back to a simpler export that renders each page as an image on a 16:9 page.
+| Notes layout | Placement |
+|---|---|
+| **Side by side** | The default. The original page is on the left and notes are on the right. **Page width (side by side)** sets the percentage (40–80%). Continuation pages repeat the original page. |
+| **Side by side, then notes only** | Notes start beside the original page. Any remaining text reflows onto full-width notes pages. |
+| **Following page** | Notes start on a separate page immediately after the original page. |
+| **Below original page** | The export extends the page downward for notes. Long notes continue on separate pages. |
+| **PDF comments** | The original page retains its size. Open notes from the comment icon or from your reader's comments list. Images and sketches go on printable following pages. |
 
-The exported PDF is a regular PDF: it does not contain the Lapis note data, so it can be shared freely.
+Vector exports preserve selectable text, links, and the PDF outline. The raster fallback retains the same notes layouts and renders each original page on a 16:9 canvas. Textboxes remain editable PDF annotations in either export path. Hidden pages are omitted.
+
+Printed notes support CommonMark, including tables, nested and task lists, footnotes, code blocks, reference links, and local images. Flashcards written with `::` appear as blocks, as in Preview. Relative image paths resolve from the original PDF's folder. Inline and display math use Lapis's LaTeX-to-Unicode formatting and an embedded font for supported glyphs. PDF readers display native comments as plain text, including the original Markdown.
 
 ### Original PDF
 
