@@ -2116,9 +2116,10 @@ dependencies = [
 
 [[package]]
 name = "lapis"
-version = "1.5.0"
+version = "1.5.1"
 dependencies = [
  "arboard",
+ "chrono",
  "cpal",
  "dunce",
  "eframe",
@@ -2133,10 +2134,13 @@ dependencies = [
  "memchr",
  "mupdf",
  "parakeet-rs",
+ "pulldown-cmark",
+ "rand 0.9.5",
  "rfd",
  "rodio",
  "serde",
  "serde_json",
+ "sha2",
  "spellbook",
  "winresource",
 ]

@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::io::Write;
 use std::path::Path;
+use std::sync::Arc;
 
 use flate2::Compression;
 use flate2::write::ZlibEncoder;
@@ -8,10 +9,18 @@ use lopdf::content::{Content, Operation};
 use lopdf::{Document as LoDocument, Object, ObjectId, Stream, dictionary};
 use mupdf::{Colorspace, Document as MuDocument, Matrix, Page as MuPage, TextPageFlags};
 
-use crate::notes::{
-    AnnotationKind, BlankPageStyle, PageAnnotation, SketchPage, prepare_image_xobjects,
+use crate::annotations::{AnnotationKind, PageAnnotation};
+use crate::notes::{BlankPageStyle, SketchPage, prepare_image_xobjects};
+use crate::state::{ExportNotesLayout, ExportSettings};
+
+mod markdown_layout;
+mod note_font;
+mod note_layouts;
+use markdown_layout::{MarkdownResources, TableCell, layout_note_markdown, layout_split_markdown};
+use note_font::UnicodeNoteFont;
+use note_layouts::{
+    NotePrintArea, add_notes_layout, add_printed_note_page, notes_header, side_note_chunks,
 };
-use crate::state::ExportSettings;
 
 pub const CANVAS_W: f64 = 960.0;
 pub const CANVAS_H: f64 = 540.0;
@@ -63,29 +72,45 @@ struct SpanStyle {
     bold: bool,
     italic: bool,
     code: bool,
+    strike: bool,
 }
 
 #[derive(Clone)]
 struct StyledSpan {
     text: String,
     style: SpanStyle,
+    link: Option<Arc<str>>,
+}
+
+struct NoteLink {
+    rect: [f64; 4],
+    uri: Arc<str>,
 }
 
 #[derive(Clone)]
 enum NoteLineKind {
     Blank,
     Rule,
-    Heading(#[allow(dead_code)] u8, Vec<StyledSpan>),
-    Bullet(usize, Vec<StyledSpan>),
-    Quote(Vec<StyledSpan>),
-    CodeLine(String),
-    Paragraph(Vec<StyledSpan>),
+    Text {
+        spans: Vec<StyledSpan>,
+        indent: f64,
+    },
+    CodeLine(f64, String),
+    Table {
+        cells: Vec<TableCell>,
+        header: bool,
+        indent: f64,
+        width: f64,
+        padding: f64,
+    },
     /// A screenshot or a snip (`![alt](file:///...)`) drawn at `w` x `h` canvas units.
     Image {
         name: String,
         id: ObjectId,
         w: f64,
         h: f64,
+        indent: f64,
+        link: Option<Arc<str>>,
     },
 }
 
@@ -93,6 +118,7 @@ enum NoteLineKind {
 struct LayoutLine {
     kind: NoteLineKind,
     height: f64,
+    quote_indent: Option<f64>,
     font_size: f64,
 }
 
@@ -142,6 +168,9 @@ fn export_rasterized(
     let font_bold_id = embed_monospace_font(&mut pdf, "JetBrainsMono-Bold")?;
     let font_italic_id = embed_monospace_font(&mut pdf, "JetBrainsMono-Italic")?;
 
+    let unicode =
+        UnicodeNoteFont::new(&mut pdf, settings.content.includes_notes().then_some(notes));
+    let source_dir = source_pdf.parent().unwrap_or_else(|| Path::new("."));
     let (split_x, text_x, avail_text_w) = compute_export_geometry(settings.slide_width_pct);
     // Base font size 20.0 maps to 13.0pt PDF body size so 12..32pt scales smoothly
     let font_scale = (settings.base_font_size as f64 / 20.0).clamp(0.60, 1.65);
@@ -154,10 +183,15 @@ fn export_rasterized(
             continue;
         }
         let mu_page = mu_doc.load_page((p_num - 1) as i32)?;
-        let raw_note = notes.get(&p_num).map(|s| s.as_str()).unwrap_or("").trim();
-        let has_note = !raw_note.is_empty();
-        let pal = if has_note { LIGHT } else { DARK };
+        let raw_note = notes.get(&p_num).map(String::as_str).unwrap_or("");
+        let has_note = !raw_note.trim().is_empty() && settings.notes_layout.is_side_by_side();
+        let pal = if !raw_note.trim().is_empty() {
+            LIGHT
+        } else {
+            DARK
+        };
         let page_anns = annotations.get(&p_num).map(|v| v.as_slice()).unwrap_or(&[]);
+        let textboxes = page_textboxes(page_anns);
 
         let prepared = prepare_image_xobjects(&mut pdf, page_anns, &media_dir, &mut img_cache);
         // Render slide to RGB pixmap at crisp 2.0x scale and compress into an Image XObject
@@ -194,7 +228,24 @@ fn export_rasterized(
                 ops,
             )?;
             prepared.register_on(&mut pdf, page_id);
+            register_fitted_textboxes(&mut pdf, page_id, &textboxes, sx, sy, sw, sh)?;
             page_ids.push(page_id);
+            if !raw_note.trim().is_empty() {
+                let geo = page_geo(&pdf, page_id).ok_or("invalid raster page size")?;
+                page_ids.extend(add_notes_layout(
+                    &mut pdf,
+                    page_id,
+                    &geo,
+                    (font_regular_id, font_bold_id, font_italic_id),
+                    p_num,
+                    raw_note,
+                    settings.notes_layout,
+                    font_scale,
+                    &mut img_cache,
+                    source_dir,
+                    &unicode,
+                )?);
+            }
         } else {
             // Side-by-side 16:9 split layout: Slide on the left, paginated Markdown notes on the right
             let left_box_w = (split_x - MARGIN * 2.0).max(120.0);
@@ -203,13 +254,24 @@ fn export_rasterized(
                 0.0, 0.0, split_x, CANVAS_H, left_box_w, left_box_h, pix_w, pix_h,
             );
 
-            // Preprocess $LaTeX$ and $$LaTeX$$ expressions before laying out lines
-            let processed_md = crate::notes::preprocess_markdown_math(raw_note);
-            let note_images = prepare_note_images(&mut pdf, &processed_md, &mut img_cache);
-            let layout_lines =
-                layout_note_lines(&processed_md, avail_text_w, font_scale, &note_images);
-            let note_chunks = paginate_note_lines(&layout_lines, CANVAS_H - MARGIN * 2.4);
-            let total_parts = note_chunks.len().max(1);
+            let area = NotePrintArea::new(CANVAS_W, CANVAS_H);
+            let overflow = (settings.notes_layout
+                == ExportNotesLayout::SideBySideNotesOnlyOverflow)
+                .then_some(&area);
+            let (note_chunks, overflow_chunks) = side_note_chunks(
+                raw_note,
+                avail_text_w,
+                overflow,
+                font_scale,
+                &mut MarkdownResources {
+                    pdf: &mut pdf,
+                    images: &mut img_cache,
+                    source_dir,
+                    font: &unicode,
+                },
+            );
+            let side_parts = note_chunks.len();
+            let total_parts = side_parts + overflow_chunks.len();
 
             for (part_idx, chunk) in note_chunks.into_iter().enumerate() {
                 let chunk_lines = chunk.clone();
@@ -244,55 +306,28 @@ fn export_rasterized(
                     sw / (pix_w / 2.0),
                 );
 
-                // Right column header badge
-                let header_y = CANVAS_H - MARGIN - 11.0;
-                let header_str = if total_parts > 1 {
-                    format!(
-                        "Slide {} / {}  (Notes {}/{})",
-                        p_num,
-                        total_pages,
-                        part_idx + 1,
-                        total_parts
-                    )
-                } else {
-                    format!("Slide {} / {}", p_num, total_pages)
-                };
-                push_styled_span(
+                let mut cur_y = notes_header(
                     &mut ops,
-                    &header_str,
+                    p_num,
+                    part_idx + 1,
+                    total_parts,
                     text_x,
-                    header_y,
-                    8.5 * font_scale.clamp(0.85, 1.2),
-                    pal.muted,
-                    SpanStyle::default(),
-                    false,
+                    CANVAS_H - MARGIN,
+                    avail_text_w,
                 );
-
-                // Subtle horizontal divider under header
-                let div_y = header_y - 6.0;
-                ops.push(Operation::new("q", vec![]));
-                ops.push(Operation::new(
-                    "RG",
-                    vec![
-                        pal.divider.0.into(),
-                        pal.divider.1.into(),
-                        pal.divider.2.into(),
-                    ],
-                ));
-                ops.push(Operation::new("w", vec![0.5.into()]));
-                ops.push(Operation::new("m", vec![text_x.into(), div_y.into()]));
-                ops.push(Operation::new(
-                    "l",
-                    vec![(CANVAS_W - MARGIN).into(), div_y.into()],
-                ));
-                ops.push(Operation::new("S", vec![]));
-                ops.push(Operation::new("Q", vec![]));
-
-                // Render Markdown lines inside right column
-                let mut cur_y = div_y - 14.0;
+                let mut links = Vec::new();
                 for line in chunk {
                     cur_y -= line.font_size;
-                    render_layout_line(&mut ops, &line, text_x, cur_y, avail_text_w, &pal);
+                    render_layout_line(
+                        &mut ops,
+                        &line,
+                        text_x,
+                        cur_y,
+                        avail_text_w,
+                        &pal,
+                        &mut links,
+                        &unicode,
+                    );
                     cur_y -= line.height - line.font_size;
                 }
 
@@ -306,8 +341,36 @@ fn export_rasterized(
                     ops,
                 )?;
                 prepared.register_on(&mut pdf, page_id);
+                register_fitted_textboxes(&mut pdf, page_id, &textboxes, sx, sy, sw, sh)?;
                 register_line_images(&mut pdf, page_id, &chunk_lines);
+                if let Some(font) = unicode.id {
+                    pdf.get_dictionary_mut(page_id)?
+                        .get_mut(b"Resources")?
+                        .as_dict_mut()?
+                        .get_mut(b"Font")?
+                        .as_dict_mut()?
+                        .set("F4", font);
+                }
+                note_layouts::register_note_links(
+                    &mut pdf,
+                    page_id,
+                    links,
+                    [1.0, 0.0, 0.0, 1.0, 0.0, 0.0],
+                )?;
                 page_ids.push(page_id);
+            }
+            for (i, chunk) in overflow_chunks.iter().enumerate() {
+                page_ids.push(add_printed_note_page(
+                    &mut pdf,
+                    pages_id,
+                    &area,
+                    (font_regular_id, font_bold_id, font_italic_id),
+                    p_num,
+                    side_parts + i + 1,
+                    total_parts,
+                    chunk,
+                    &unicode,
+                )?);
             }
         }
 
@@ -616,12 +679,10 @@ fn draw_pdf_annotations(
     sh: f64,
     k: f64,
 ) {
-    // Slide annotations size their text relative to the height of the slide.
-    draw_pdf_annotations_scaled(ops, anns, images, sx, sy, sw, sh, k, sh / 800.0);
+    draw_pdf_annotations_scaled(ops, anns, images, sx, sy, sw, sh, k, None);
 }
 
-/// Like [`draw_pdf_annotations`], with the size of text boxes given explicitly: the text size in
-/// points is `font_size * text_unit`.
+/// Sketches supply a text scale for their drawn labels. Page textboxes are PDF annotations.
 fn draw_pdf_annotations_scaled(
     ops: &mut Vec<Operation>,
     anns: &[PageAnnotation],
@@ -631,7 +692,7 @@ fn draw_pdf_annotations_scaled(
     sw: f64,
     sh: f64,
     k: f64,
-    text_unit: f64,
+    text_unit: Option<f64>,
 ) {
     if anns.is_empty() {
         return;
@@ -830,6 +891,9 @@ fn draw_pdf_annotations_scaled(
             }
 
             AnnotationKind::TextBox => {
+                let Some(text_unit) = text_unit else {
+                    continue;
+                };
                 if let Some(&pt) = ann.points.first() {
                     let (bg_mode, clean_text) =
                         if let Some(rest) = ann.text.strip_prefix('\u{200B}') {
@@ -858,7 +922,7 @@ fn draw_pdf_annotations_scaled(
                     let base_style = SpanStyle {
                         bold: ann.bold,
                         italic: ann.italic,
-                        code: false,
+                        ..SpanStyle::default()
                     };
 
                     // 1. Pre-calcola le righe wrappate tenendo traccia di __ (underline) e ~~ (strike)
@@ -921,6 +985,7 @@ fn draw_pdf_annotations_scaled(
                                     (true, true) => format!("\u{2060}{t}"),
                                 },
                                 style: base_style,
+                                link: None,
                             })
                             .collect();
 
@@ -1305,7 +1370,17 @@ fn draw_sketch_box(
     ops.push(Operation::new("Q", vec![]));
 
     let no_images = std::collections::HashMap::new();
-    draw_pdf_annotations_scaled(ops, &sk.strokes, &no_images, x, y, bw, bh, scale, scale);
+    draw_pdf_annotations_scaled(
+        ops,
+        &sk.strokes,
+        &no_images,
+        x,
+        y,
+        bw,
+        bh,
+        scale,
+        Some(scale),
+    );
 }
 
 /// Scale at which a sketch fits a column of `col_w` x `col_h`, or `None` if it would be too small.
@@ -1319,7 +1394,7 @@ fn plan_sketch_scale(sk: &SketchLayout, col_w: f64, col_h: f64) -> Option<f64> {
 
 /// Where the notes (or the sketch, on a page without notes) start in the right column.
 fn column_top_y() -> f64 {
-    CANVAS_H - MARGIN - 11.0 - 6.0 - 14.0
+    CANVAS_H - MARGIN - 26.0
 }
 
 /// Free height for a sketch in the right column once the notes (if any) end at `notes_end_y`.
@@ -1332,7 +1407,7 @@ fn right_column_width(geo: &PageGeo, ratio: f64) -> f64 {
     let base_s_c = CANVAS_H / geo.dh;
     let w_total = (geo.dw * base_s_c).round();
     let sw_c = geo.dw * base_s_c * ratio;
-    w_total - (sw_c + MARGIN) - MARGIN
+    (w_total - sw_c - 2.0 * MARGIN).max(16.0)
 }
 
 /// Page with just the sketch (canvas units, origin at the lower-left corner).
@@ -1349,7 +1424,7 @@ fn sketch_page_ops(
     let header_y = h - MARGIN - 11.0;
     push_styled_span(
         &mut ops,
-        &format!("Slide {} / {}  (Sketch)", p_num, total_pages),
+        &format!("Page {} / {}  (Sketch)", p_num, total_pages),
         MARGIN,
         header_y,
         8.5,
@@ -1425,9 +1500,6 @@ struct NoteImage {
     px_h: f64,
 }
 
-/// Images of a note, by the URL written in the Markdown.
-type NoteImages = HashMap<String, NoteImage>;
-
 /// `![alt](url)` occupying a whole (trimmed) line -> `(alt, url)`.
 fn parse_markdown_image(trimmed: &str) -> Option<(&str, &str)> {
     let rest = trimmed.strip_prefix("![")?;
@@ -1486,67 +1558,6 @@ fn note_image_path(url: &str) -> Option<std::path::PathBuf> {
     p.is_absolute().then_some(p)
 }
 
-/// Loads the images referenced by `markdown` and embeds them in `pdf`. `cache` keeps one XObject
-/// per file for the whole export.
-fn prepare_note_images(
-    pdf: &mut LoDocument,
-    markdown: &str,
-    cache: &mut HashMap<String, ObjectId>,
-) -> NoteImages {
-    let mut out = NoteImages::new();
-    let mut in_code = false;
-    for line in markdown.lines() {
-        let t = line.trim();
-        if t.starts_with("```") {
-            in_code = !in_code;
-            continue;
-        }
-        if in_code {
-            continue;
-        }
-        let Some((_, url)) = parse_markdown_image(t) else {
-            continue;
-        };
-        if out.contains_key(url) {
-            continue;
-        }
-        let Some(path) = note_image_path(url) else {
-            continue;
-        };
-        let Ok((w, h)) = image::image_dimensions(&path) else {
-            continue;
-        };
-        if w == 0 || h == 0 {
-            continue;
-        }
-        let key = format!("note:{}", path.display());
-        let id = match cache.get(&key) {
-            Some(id) => *id,
-            None => {
-                let Some(shot) = crate::screenshots::Shot::from_file(&path) else {
-                    continue;
-                };
-                if shot.is_empty() {
-                    continue;
-                }
-                let id = crate::notes::add_image_xobject(pdf, &shot);
-                cache.insert(key, id);
-                id
-            }
-        };
-        out.insert(
-            url.to_string(),
-            NoteImage {
-                name: format!("LapisNote{}", id.0),
-                id,
-                px_w: w as f64,
-                px_h: h as f64,
-            },
-        );
-    }
-    out
-}
-
 /// Registers on `page_id` the images drawn by `lines`.
 fn register_line_images(pdf: &mut LoDocument, page_id: ObjectId, lines: &[LayoutLine]) {
     for line in lines {
@@ -1556,292 +1567,46 @@ fn register_line_images(pdf: &mut LoDocument, page_id: ObjectId, lines: &[Layout
     }
 }
 
-fn layout_note_lines(
-    markdown: &str,
-    avail_w: f64,
-    font_scale: f64,
-    images: &NoteImages,
-) -> Vec<LayoutLine> {
-    let body_sz = (12.0 * font_scale).clamp(8.0, 24.0);
-    let h1_sz = (17.0 * font_scale).clamp(11.0, 30.0);
-    let h2_sz = (15.0 * font_scale).clamp(10.0, 27.0);
-    let h3_sz = (13.5 * font_scale).clamp(9.0, 25.0);
-    let code_sz = (11.0 * font_scale).clamp(7.5, 22.0);
-
-    let mut out = Vec::new();
-    let mut in_code_block = false;
-
-    for raw_line in markdown.lines() {
-        let trimmed_end = raw_line.trim_end();
-        let trimmed = trimmed_end.trim_start();
-
-        if trimmed.starts_with("```") {
-            in_code_block = !in_code_block;
-            continue;
-        }
-
-        if in_code_block {
-            // Exact character budget for monospace code lines (`0.60 * code_sz` per glyph)
-            let max_chars = ((avail_w - 16.0) / (code_sz * 0.60)).floor().max(10.0) as usize;
-            for wrapped in wrap_plain_str(trimmed_end, max_chars) {
-                out.push(LayoutLine {
-                    kind: NoteLineKind::CodeLine(wrapped),
-                    font_size: code_sz,
-                    height: code_sz * 1.38,
-                });
-            }
-            continue;
-        }
-
-        if trimmed.is_empty() {
-            out.push(LayoutLine {
-                kind: NoteLineKind::Blank,
-                font_size: body_sz * 0.5,
-                height: body_sz * 0.65,
-            });
-            continue;
-        }
-
-        if trimmed == "---" || trimmed == "***" || trimmed == "___" {
-            out.push(LayoutLine {
-                kind: NoteLineKind::Rule,
-                font_size: body_sz * 0.5,
-                height: body_sz * 0.9,
-            });
-            continue;
-        }
-
-        // Screenshots and snips: `![alt](url)` alone on its line.
-        if let Some((alt, url)) = parse_markdown_image(trimmed) {
-            if let Some(img) = images.get(url) {
-                // Natural size at 60 %, never wider than the column nor taller than most of a page.
-                let max_h = (CANVAS_H - MARGIN * 2.4) * 0.8 - 30.0;
-                let mut w = avail_w.min(img.px_w * 0.6).max(1.0);
-                let mut h = w * img.px_h / img.px_w;
-                if h > max_h {
-                    h = max_h;
-                    w = h * img.px_w / img.px_h;
-                }
-                out.push(LayoutLine {
-                    kind: NoteLineKind::Image {
-                        name: img.name.clone(),
-                        id: img.id,
-                        w,
-                        h,
-                    },
-                    font_size: h,
-                    height: h + body_sz * 0.6,
-                });
-            } else {
-                // Missing or remote file: keep a short marker instead of a long raw URL.
-                let label = if alt.trim().is_empty() {
-                    "image"
-                } else {
-                    alt.trim()
-                };
-                let spans = vec![StyledSpan {
-                    text: format!("[image not found: {label}]"),
-                    style: SpanStyle {
-                        italic: true,
-                        ..Default::default()
-                    },
-                }];
-                for w_spans in wrap_styled_spans(&spans, avail_w, body_sz) {
-                    out.push(LayoutLine {
-                        kind: NoteLineKind::Paragraph(w_spans),
-                        font_size: body_sz,
-                        height: body_sz * 1.36,
-                    });
-                }
-            }
-            continue;
-        }
-
-        // Headings (#, ##, ###)
-        if let Some(h3) = trimmed.strip_prefix("### ") {
-            let spans = parse_inline_spans(h3);
-            for w_spans in wrap_styled_spans(&spans, avail_w, h3_sz) {
-                out.push(LayoutLine {
-                    kind: NoteLineKind::Heading(3, w_spans),
-                    font_size: h3_sz,
-                    height: h3_sz * 1.42,
-                });
-            }
-            continue;
-        }
-        if let Some(h2) = trimmed.strip_prefix("## ") {
-            let spans = parse_inline_spans(h2);
-            for w_spans in wrap_styled_spans(&spans, avail_w, h2_sz) {
-                out.push(LayoutLine {
-                    kind: NoteLineKind::Heading(2, w_spans),
-                    font_size: h2_sz,
-                    height: h2_sz * 1.45,
-                });
-            }
-            continue;
-        }
-        if let Some(h1) = trimmed.strip_prefix("# ") {
-            let spans = parse_inline_spans(h1);
-            for w_spans in wrap_styled_spans(&spans, avail_w, h1_sz) {
-                out.push(LayoutLine {
-                    kind: NoteLineKind::Heading(1, w_spans),
-                    font_size: h1_sz,
-                    height: h1_sz * 1.50,
-                });
-            }
-            continue;
-        }
-
-        // Blockquote (> ...)
-        if let Some(q_body) = trimmed.strip_prefix("> ") {
-            let spans = parse_inline_spans(q_body);
-            let quote_avail = (avail_w - 18.0).max(60.0);
-            for w_spans in wrap_styled_spans(&spans, quote_avail, body_sz) {
-                out.push(LayoutLine {
-                    kind: NoteLineKind::Quote(w_spans),
-                    font_size: body_sz,
-                    height: body_sz * 1.38,
-                });
-            }
-            continue;
-        }
-
-        // Bullet lists (- ..., * ..., + ...)
-        let leading_spaces = trimmed_end.len() - trimmed.len();
-        let indent_lvl = leading_spaces / 2;
-        if let Some(b_body) = trimmed
-            .strip_prefix("- ")
-            .or_else(|| trimmed.strip_prefix("* "))
-            .or_else(|| trimmed.strip_prefix("+ "))
-        {
-            let indent_pt = (indent_lvl as f64) * 12.0 + 14.0;
-            let bullet_avail = (avail_w - indent_pt).max(60.0);
-            let spans = parse_inline_spans(b_body);
-            for (idx, w_spans) in wrap_styled_spans(&spans, bullet_avail, body_sz)
-                .into_iter()
-                .enumerate()
-            {
-                if idx == 0 {
-                    out.push(LayoutLine {
-                        kind: NoteLineKind::Bullet(indent_lvl, w_spans),
-                        font_size: body_sz,
-                        height: body_sz * 1.36,
-                    });
-                } else {
-                    // Continuation lines of a bullet stay aligned with the bullet text
-                    let mut indented = vec![StyledSpan {
-                        text: " ".repeat(indent_lvl * 2 + 2),
-                        style: SpanStyle::default(),
-                    }];
-                    indented.extend(w_spans);
-                    out.push(LayoutLine {
-                        kind: NoteLineKind::Paragraph(indented),
-                        font_size: body_sz,
-                        height: body_sz * 1.36,
-                    });
-                }
-            }
-            continue;
-        }
-
-        // Standard Paragraph
-        let spans = parse_inline_spans(trimmed);
-        for w_spans in wrap_styled_spans(&spans, avail_w, body_sz) {
-            out.push(LayoutLine {
-                kind: NoteLineKind::Paragraph(w_spans),
-                font_size: body_sz,
-                height: body_sz * 1.36,
-            });
-        }
-    }
-
-    out
-}
-
-/// Parses `**bold**`, `*italic*`, and `` `inline code` `` into styled spans.
-fn parse_inline_spans(line: &str) -> Vec<StyledSpan> {
-    let mut spans = Vec::new();
-    let mut cur = String::new();
-    let mut style = SpanStyle::default();
-    let chars: Vec<char> = line.chars().collect();
-    let mut i = 0;
-
-    while i < chars.len() {
-        if chars[i] == '`' {
-            if !cur.is_empty() {
-                spans.push(StyledSpan {
-                    text: std::mem::take(&mut cur),
-                    style,
-                });
-            }
-            style.code = !style.code;
-            i += 1;
-            continue;
-        }
-        if !style.code && i + 1 < chars.len() && chars[i] == '*' && chars[i + 1] == '*' {
-            if !cur.is_empty() {
-                spans.push(StyledSpan {
-                    text: std::mem::take(&mut cur),
-                    style,
-                });
-            }
-            style.bold = !style.bold;
-            i += 2;
-            continue;
-        }
-        if !style.code && chars[i] == '*' {
-            if !cur.is_empty() {
-                spans.push(StyledSpan {
-                    text: std::mem::take(&mut cur),
-                    style,
-                });
-            }
-            style.italic = !style.italic;
-            i += 1;
-            continue;
-        }
-        cur.push(chars[i]);
-        i += 1;
-    }
-
-    if !cur.is_empty() {
-        spans.push(StyledSpan { text: cur, style });
-    }
-    spans
-}
-
 /// Word-wraps styled spans strictly within `avail_w` (using Courier 0.60em glyph width)
 /// so no word is ever clipped off the right side of the page!
 fn wrap_styled_spans(spans: &[StyledSpan], avail_w: f64, font_size: f64) -> Vec<Vec<StyledSpan>> {
+    wrap_styled_spans_with_width(spans, |_| avail_w, font_size)
+}
+
+fn wrap_styled_spans_with_width(
+    spans: &[StyledSpan],
+    line_width: impl Fn(usize) -> f64,
+    font_size: f64,
+) -> Vec<Vec<StyledSpan>> {
     // Courier Type1 glyph advance width is exactly 0.60 * font_size
     let char_w = font_size * 0.605;
-    let max_cols = ((avail_w / char_w).floor() as usize).max(10);
+    let cols = |line| ((line_width(line) / char_w).floor() as usize).max(1);
 
     // Flatten into `(word_or_space, SpanStyle)` tokens
-    let mut tokens: Vec<(String, SpanStyle)> = Vec::new();
+    let mut tokens: Vec<(String, SpanStyle, Option<Arc<str>>)> = Vec::new();
     for sp in spans {
         let mut cur_tok = String::new();
         let mut in_space = false;
         for ch in sp.text.chars() {
             let is_sp = ch.is_whitespace();
             if !cur_tok.is_empty() && is_sp != in_space {
-                tokens.push((std::mem::take(&mut cur_tok), sp.style));
+                tokens.push((std::mem::take(&mut cur_tok), sp.style, sp.link.clone()));
             }
             in_space = is_sp;
             cur_tok.push(ch);
         }
         if !cur_tok.is_empty() {
-            tokens.push((cur_tok, sp.style));
+            tokens.push((cur_tok, sp.style, sp.link.clone()));
         }
     }
 
     let mut lines: Vec<Vec<StyledSpan>> = Vec::new();
     let mut cur_line: Vec<StyledSpan> = Vec::new();
     let mut cur_cols = 0usize;
+    let mut max_cols = cols(0);
 
-    for (tok, st) in tokens {
-        // Measure length AFTER ASCII/WinAnsi transliteration so math symbols don't exceed column budget
-        let norm_tok = normalize_for_pdf(&tok);
+    for (tok, st, link) in tokens {
+        let norm_tok = tok;
         let tok_len = norm_tok.chars().count();
 
         if cur_cols == 0 && norm_tok.trim().is_empty() {
@@ -1849,7 +1614,7 @@ fn wrap_styled_spans(spans: &[StyledSpan], avail_w: f64, font_size: f64) -> Vec<
         }
 
         if cur_cols + tok_len <= max_cols {
-            push_or_merge_span(&mut cur_line, &norm_tok, st);
+            push_or_merge_span(&mut cur_line, &norm_tok, st, &link);
             cur_cols += tok_len;
         } else if tok_len > max_cols {
             // Very long unbroken token (e.g. URL or long formula): split cleanly at `max_cols`
@@ -1858,26 +1623,29 @@ fn wrap_styled_spans(spans: &[StyledSpan], avail_w: f64, font_size: f64) -> Vec<
                 let space_left = max_cols.saturating_sub(cur_cols);
                 if space_left == 0 {
                     lines.push(std::mem::take(&mut cur_line));
+                    max_cols = cols(lines.len());
                     cur_cols = 0;
                     continue;
                 }
                 let take_n = space_left.min(rem.len());
                 let chunk: String = rem.drain(..take_n).collect();
-                push_or_merge_span(&mut cur_line, &chunk, st);
+                push_or_merge_span(&mut cur_line, &chunk, st, &link);
                 cur_cols += take_n;
                 if !rem.is_empty() {
                     lines.push(std::mem::take(&mut cur_line));
+                    max_cols = cols(lines.len());
                     cur_cols = 0;
                 }
             }
         } else {
             if !cur_line.is_empty() {
                 lines.push(std::mem::take(&mut cur_line));
+                max_cols = cols(lines.len());
             }
             let trimmed_start = norm_tok.trim_start();
             if !trimmed_start.is_empty() {
                 cur_cols = trimmed_start.chars().count();
-                push_or_merge_span(&mut cur_line, trimmed_start, st);
+                push_or_merge_span(&mut cur_line, trimmed_start, st, &link);
             } else {
                 cur_cols = 0;
             }
@@ -1893,9 +1661,15 @@ fn wrap_styled_spans(spans: &[StyledSpan], avail_w: f64, font_size: f64) -> Vec<
     lines
 }
 
-fn push_or_merge_span(line: &mut Vec<StyledSpan>, text: &str, style: SpanStyle) {
+fn push_or_merge_span(
+    line: &mut Vec<StyledSpan>,
+    text: &str,
+    style: SpanStyle,
+    link: &Option<Arc<str>>,
+) {
     if let Some(last) = line.last_mut()
         && last.style == style
+        && last.link == *link
     {
         last.text.push_str(text);
         return;
@@ -1903,19 +1677,8 @@ fn push_or_merge_span(line: &mut Vec<StyledSpan>, text: &str, style: SpanStyle) 
     line.push(StyledSpan {
         text: text.to_string(),
         style,
+        link: link.clone(),
     });
-}
-
-fn wrap_plain_str(s: &str, max_chars: usize) -> Vec<String> {
-    let norm = normalize_for_pdf(s);
-    if norm.is_empty() {
-        return vec![String::new()];
-    }
-    let chars: Vec<char> = norm.chars().collect();
-    chars
-        .chunks(max_chars.max(8))
-        .map(|c| c.iter().collect())
-        .collect()
 }
 
 fn paginate_note_lines(lines: &[LayoutLine], max_col_h: f64) -> Vec<Vec<LayoutLine>> {
@@ -1940,6 +1703,7 @@ fn paginate_note_lines(lines: &[LayoutLine], max_col_h: f64) -> Vec<Vec<LayoutLi
     pages
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_layout_line(
     ops: &mut Vec<Operation>,
     line: &LayoutLine,
@@ -1947,69 +1711,136 @@ fn render_layout_line(
     y: f64,
     avail_w: f64,
     pal: &Palette,
+    links: &mut Vec<NoteLink>,
+    font: &UnicodeNoteFont,
 ) {
     let sz = line.font_size;
+    if let Some(indent) = line.quote_indent {
+        let inset = indent.min(avail_w * 0.45);
+        let bottom = y + sz - line.height;
+        fill_rect(
+            ops,
+            text_x + inset,
+            bottom,
+            avail_w - inset,
+            line.height,
+            pal.code_bg,
+        );
+        fill_rect(ops, text_x + inset, bottom, 1.2, line.height, pal.muted);
+    }
     let char_w = sz * 0.60;
+    let mut draw_spans = |ops: &mut Vec<Operation>, items: &[StyledSpan], mut x, color| {
+        for item in items {
+            let width = item.text.chars().count() as f64 * char_w;
+            if item.style.code {
+                fill_rect(ops, x, y - 2.0, width, sz * 1.15, pal.code_bg);
+            }
+            let end = font.draw(ops, &item.text, x, y, sz, color, item.style);
+            if item.style.strike {
+                fill_rect(ops, x, y + sz * 0.30, width, 0.6, color);
+            }
+            if let Some(uri) = &item.link
+                && end > x
+            {
+                fill_rect(ops, x, y - 1.5, width, 0.6, color);
+                links.push(NoteLink {
+                    rect: [x, y - 2.0, end, y + sz],
+                    uri: Arc::clone(uri),
+                });
+            }
+            x = end;
+        }
+    };
     match &line.kind {
         NoteLineKind::Blank => {}
         NoteLineKind::Rule => fill_rect(ops, text_x, y + sz * 0.4, avail_w, 0.6, pal.divider),
-        NoteLineKind::Heading(_, spans) => {
-            let mut cx = text_x;
-            for sp in spans {
-                let mut st = sp.style;
-                st.bold = true;
-                cx = push_styled_span(ops, &sp.text, cx, y, sz, pal.text, st, true);
-            }
-        }
-        NoteLineKind::Bullet(indent, spans) => {
-            let ind = *indent as f64 * 12.0;
-            fill_rect(ops, text_x + ind + 4.0, y + sz * 0.28, 2.6, 2.6, pal.muted);
-            let mut cx = text_x + ind + 13.0;
-            for sp in spans {
-                cx = push_styled_span(ops, &sp.text, cx, y, sz, pal.text, sp.style, true);
-            }
-        }
-        NoteLineKind::Quote(spans) => {
-            fill_rect(ops, text_x, y - 2.0, 1.2, sz * 1.15, pal.divider);
-            let mut cx = text_x + 9.0;
-            for sp in spans {
-                cx = push_styled_span(ops, &sp.text, cx, y, sz, pal.muted, sp.style, true);
-            }
-        }
-        NoteLineKind::CodeLine(code) => {
-            fill_rect(ops, text_x, y - 3.0, avail_w, sz * 1.32, pal.code_bg);
-            push_styled_span(
+        NoteLineKind::Text { spans, indent } => draw_spans(ops, spans, text_x + indent, pal.text),
+        NoteLineKind::CodeLine(indent, code) => {
+            let indent = indent.min(avail_w * 0.45);
+            fill_rect(
+                ops,
+                text_x + indent,
+                y - 3.0,
+                avail_w - indent,
+                line.height,
+                pal.code_bg,
+            );
+            font.draw(
                 ops,
                 code,
-                text_x + 6.0,
+                text_x + indent + 6.0,
                 y,
                 sz,
                 pal.text,
-                SpanStyle {
-                    code: true,
-                    ..Default::default()
-                },
-                true,
+                SpanStyle::default(),
             );
         }
-        NoteLineKind::Image { name, w, h, .. } => {
-            // `y` is the bottom edge of the image.
+        NoteLineKind::Table {
+            cells,
+            header,
+            indent,
+            width,
+            padding,
+        } => {
+            use pulldown_cmark::Alignment;
+            let start = text_x + indent;
+            let cell_width = width / cells.len() as f64;
+            let bottom = y - line.height + sz;
+            if *header {
+                fill_rect(ops, start, bottom, *width, line.height, pal.code_bg);
+            }
+            fill_rect(ops, start, bottom, *width, 0.45, pal.divider);
+            for (i, cell) in cells.iter().enumerate() {
+                let left = start + i as f64 * cell_width;
+                let text_width = cell
+                    .spans
+                    .iter()
+                    .map(|span| span.text.chars().count())
+                    .sum::<usize>() as f64
+                    * char_w;
+                let free = (cell_width - 2.0 * padding - text_width).max(0.0);
+                let offset = match cell.alignment {
+                    Alignment::Right => free,
+                    Alignment::Center => free * 0.5,
+                    _ => 0.0,
+                };
+                fill_rect(ops, left, bottom, 0.45, line.height, pal.divider);
+                draw_spans(ops, &cell.spans, left + padding + offset, pal.text);
+            }
+            fill_rect(ops, start + width, bottom, 0.45, line.height, pal.divider);
+        }
+        NoteLineKind::Image {
+            name,
+            w,
+            h,
+            indent,
+            link,
+            ..
+        } => {
+            let x = text_x + indent;
             ops.push(Operation::new("q", vec![]));
-            ops.push(op_cm(*w, 0.0, 0.0, *h, text_x, y));
+            ops.push(op_cm(*w, 0.0, 0.0, *h, x, y));
             ops.push(op_do(name));
             ops.push(Operation::new("Q", vec![]));
-        }
-        NoteLineKind::Paragraph(spans) => {
-            let mut cx = text_x;
-            for sp in spans {
-                if sp.style.code {
-                    let w = sp.text.chars().count() as f64 * char_w + 4.0;
-                    fill_rect(ops, cx - 1.5, y - 2.0, w, sz * 1.15, pal.code_bg);
-                }
-                cx = push_styled_span(ops, &sp.text, cx, y, sz, pal.text, sp.style, true);
+            if let Some(uri) = link {
+                links.push(NoteLink {
+                    rect: [x, y, x + w, y + h],
+                    uri: Arc::clone(uri),
+                });
             }
         }
     }
+}
+
+fn note_font_resources(
+    fonts: (ObjectId, ObjectId, ObjectId),
+    unicode: &UnicodeNoteFont,
+) -> lopdf::Dictionary {
+    let mut resources = dictionary! { "F1" => fonts.0, "F2" => fonts.1, "F3" => fonts.2 };
+    if let Some(font) = unicode.id {
+        resources.set("F4", font);
+    }
+    resources
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -2042,6 +1873,27 @@ fn push_styled_span(
         b"F1"
     };
 
+    push_pdf_text(
+        ops,
+        Object::string_literal(bytes),
+        font_key,
+        x,
+        y,
+        font_size,
+        rgb,
+    );
+    x + advance
+}
+
+fn push_pdf_text(
+    ops: &mut Vec<Operation>,
+    text: Object,
+    font_key: &[u8],
+    x: f64,
+    y: f64,
+    font_size: f64,
+    rgb: (f64, f64, f64),
+) {
     ops.push(Operation::new("q", vec![]));
     ops.push(Operation::new("BT", vec![]));
     ops.push(Operation::new(
@@ -2063,11 +1915,9 @@ fn push_styled_span(
             (y as f32).into(),
         ],
     ));
-    ops.push(Operation::new("Tj", vec![Object::string_literal(bytes)]));
+    ops.push(Operation::new("Tj", vec![text]));
     ops.push(Operation::new("ET", vec![]));
     ops.push(Operation::new("Q", vec![]));
-
-    x + advance
 }
 
 /// Converts Unicode mathematical symbols outside WinAnsi (CP1252) into clean readable equivalents
@@ -2549,14 +2399,17 @@ fn build_notes_pages(
     geo: &PageGeo,
     slide_form: ObjectId,
     ann_form: Option<ObjectId>,
+    textboxes: &[&PageAnnotation],
     fonts: (ObjectId, ObjectId, ObjectId),
     p_num: u32,
-    total_pages: u32,
     raw_note: &str,
     sketch: Option<&SketchLayout>,
     ratio: f64,
     font_scale: f64,
     img_cache: &mut HashMap<String, ObjectId>,
+    notes_only_overflow: bool,
+    source_dir: &Path,
+    unicode: &UnicodeNoteFont,
 ) -> Result<(ObjectId, bool), Box<dyn std::error::Error>> {
     let pal = LIGHT;
     let h_c = CANVAS_H;
@@ -2564,26 +2417,32 @@ fn build_notes_pages(
     let s_c = base_s_c * ratio;
     let sw_c = geo.dw * s_c;
     let sh_c = geo.dh * s_c;
-    let w_total = (geo.dw * base_s_c).round();
+    let w_total = (geo.dw * base_s_c).round().max(sw_c + 2.0 * MARGIN + 16.0);
     let text_x = sw_c + MARGIN;
-    let _avail_text_w = w_total - text_x - MARGIN;
     let slide_y = (h_c - sh_c) / 2.0;
     let avail_text_w = w_total - text_x - MARGIN;
     let k = geo.dh / h_c; // canvas units -> points: the slide is drawn at exactly its original size
     let parent_id = page_parent(pdf, page_id)?;
 
-    let processed_md = crate::notes::preprocess_markdown_math(raw_note);
-    let note_images = prepare_note_images(pdf, &processed_md, img_cache);
-    let layout_lines = layout_note_lines(&processed_md, avail_text_w, font_scale, &note_images);
-    let mut chunks = paginate_note_lines(&layout_lines, h_c - MARGIN * 2.4);
-    if chunks.is_empty() {
-        chunks.push(Vec::new()); // no notes: the page is still rebuilt (slide + sketch column)
-    }
-    let total_parts = chunks.len();
+    let area = NotePrintArea::new(geo.dw, geo.dh);
+    let (chunks, overflow_chunks) = side_note_chunks(
+        raw_note,
+        avail_text_w,
+        notes_only_overflow.then_some(&area),
+        font_scale,
+        &mut MarkdownResources {
+            pdf,
+            images: img_cache,
+            source_dir,
+            font: unicode,
+        },
+    );
+    let side_parts = chunks.len();
+    let total_parts = side_parts + overflow_chunks.len();
 
     // A sketch goes under the notes when they fit one page and leave enough room.
     let sketch_scale = match sketch {
-        Some(sk) if chunks.len() == 1 => {
+        Some(sk) if total_parts == 1 => {
             let notes_end_y = column_top_y() - chunks[0].iter().map(|l| l.height).sum::<f64>();
             plan_sketch_scale(sk, avail_text_w, sketch_column_height(notes_end_y))
         }
@@ -2591,6 +2450,7 @@ fn build_notes_pages(
     };
 
     let mut last_id = page_id;
+    let mut original_links = note_layouts::source_links(pdf, page_id);
     for (part_idx, chunk) in chunks.into_iter().enumerate() {
         let chunk_lines = chunk.clone();
         let mut ops = vec![Operation::new("q", vec![]), op_cm(k, 0.0, 0.0, k, 0.0, 0.0)];
@@ -2607,42 +2467,28 @@ fn build_notes_pages(
         }
         fill_rect(&mut ops, sw_c - 0.3, 0.0, 0.6, h_c, pal.divider);
 
-        let header_y = h_c - MARGIN - 11.0;
-        let header_str = if total_parts > 1 {
-            format!(
-                "Slide {} / {}  (Notes {}/{})",
-                p_num,
-                total_pages,
-                part_idx + 1,
-                total_parts
-            )
-        } else {
-            format!("Slide {} / {}", p_num, total_pages)
-        };
-        push_styled_span(
+        let mut cur_y = notes_header(
             &mut ops,
-            &header_str,
+            p_num,
+            part_idx + 1,
+            total_parts,
             text_x,
-            header_y,
-            8.5 * font_scale.clamp(0.85, 1.2),
-            pal.muted,
-            SpanStyle::default(),
-            false,
-        );
-        let div_y = header_y - 6.0;
-        fill_rect(
-            &mut ops,
-            text_x,
-            div_y - 0.25,
+            h_c - MARGIN,
             avail_text_w,
-            0.5,
-            pal.divider,
         );
-
-        let mut cur_y = div_y - 14.0;
+        let mut links = Vec::new();
         for line in chunk {
             cur_y -= line.font_size;
-            render_layout_line(&mut ops, &line, text_x, cur_y, avail_text_w, &pal);
+            render_layout_line(
+                &mut ops,
+                &line,
+                text_x,
+                cur_y,
+                avail_text_w,
+                &pal,
+                &mut links,
+                unicode,
+            );
             cur_y -= line.height - line.font_size;
         }
         if let (Some(sk), Some(scale)) = (sketch, sketch_scale) {
@@ -2672,26 +2518,92 @@ fn build_notes_pages(
             }
         }
         let resources = dictionary! {
-            "Font" => dictionary! { "F1" => fonts.0, "F2" => fonts.1, "F3" => fonts.2 },
+            "Font" => note_font_resources(fonts, unicode),
             "XObject" => xobjects,
         };
+        let bounds = real_array(&[0.0, 0.0, w_total * k, h_c * k]);
         let page_dict = dictionary! {
             "Type" => "Page",
             "Parent" => parent_id,
-            "MediaBox" => real_array(&[0.0, 0.0, w_total * k, h_c * k]),
+            "MediaBox" => bounds.clone(),
+            "CropBox" => bounds,
+            "Rotate" => 0,
             "Resources" => resources,
             "Contents" => content_id,
         };
         if part_idx == 0 {
             // Same object id: bookmarks and links that point to this page keep working.
             pdf.objects.insert(page_id, Object::Dictionary(page_dict));
+            let [a, b, c, d, e, f] = geo.m;
+            let scale = k * s_c;
+            note_layouts::register_source_links(
+                pdf,
+                page_id,
+                std::mem::take(&mut original_links),
+                [
+                    a * scale,
+                    b * scale,
+                    c * scale,
+                    d * scale,
+                    e * scale,
+                    f * scale + slide_y * k,
+                ],
+            )?;
         } else {
             let new_id = pdf.add_object(page_dict);
             insert_page_after(pdf, last_id, new_id)?;
             last_id = new_id;
         }
+        note_layouts::register_note_links(pdf, last_id, links, [k, 0.0, 0.0, k, 0.0, 0.0])?;
+        register_fitted_textboxes(
+            pdf,
+            last_id,
+            textboxes,
+            0.0,
+            slide_y * k,
+            sw_c * k,
+            sh_c * k,
+        )?;
+    }
+    for (i, chunk) in overflow_chunks.iter().enumerate() {
+        let page = add_printed_note_page(
+            pdf,
+            parent_id,
+            &area,
+            fonts,
+            p_num,
+            side_parts + i + 1,
+            total_parts,
+            chunk,
+            unicode,
+        )?;
+        insert_page_after(pdf, last_id, page)?;
+        last_id = page;
     }
     Ok((last_id, sketch_scale.is_some()))
+}
+
+fn page_textboxes(annotations: &[PageAnnotation]) -> Vec<&PageAnnotation> {
+    annotations
+        .iter()
+        .filter(|annotation| annotation.kind == AnnotationKind::TextBox)
+        .collect()
+}
+
+fn register_fitted_textboxes(
+    pdf: &mut LoDocument,
+    page: ObjectId,
+    textboxes: &[&PageAnnotation],
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+) -> lopdf::Result<()> {
+    if textboxes.is_empty() {
+        return Ok(());
+    }
+    let bounds = [x, y, x + width, y + height].map(|coord| coord as f32);
+    crate::notes::export_textboxes(pdf, page, textboxes, Some(bounds))
 }
 
 fn export_vector(
@@ -2722,6 +2634,8 @@ fn export_vector(
         embed_monospace_font(&mut pdf, "JetBrainsMono-Bold")?,
         embed_monospace_font(&mut pdf, "JetBrainsMono-Italic")?,
     );
+    let unicode = UnicodeNoteFont::new(&mut pdf, include_notes.then_some(notes));
+    let source_dir = source_pdf.parent().unwrap_or_else(|| Path::new("."));
     let ratio = (settings.slide_width_pct as f64 / 100.0).clamp(0.40, 0.80);
     let font_scale = (settings.base_font_size as f64 / 20.0).clamp(0.60, 1.65);
     let total_pages = pages.len() as u32;
@@ -2733,7 +2647,7 @@ fn export_vector(
             continue;
         }
         let raw_note = if include_notes {
-            notes.get(&p_num).map(|s| s.trim()).unwrap_or("")
+            notes.get(&p_num).map(String::as_str).unwrap_or("")
         } else {
             ""
         };
@@ -2742,20 +2656,23 @@ fn export_vector(
         } else {
             &[]
         };
+        let textboxes = page_textboxes(page_anns);
         // Sketches are part of the notes: they are exported whenever the notes are.
         let sketch = if include_notes {
             sketches.get(&p_num).and_then(prepare_sketch)
         } else {
             None
         };
-        if raw_note.is_empty() && page_anns.is_empty() && sketch.is_none() {
+        if raw_note.trim().is_empty() && page_anns.is_empty() && sketch.is_none() {
+            crate::notes::export_textboxes(&mut pdf, page_id, &textboxes, None)?;
             continue; // untouched: identical to the original page
         }
         let geo = page_geo(&pdf, page_id).ok_or("cannot read the page size")?;
         let prepared = prepare_image_xobjects(&mut pdf, page_anns, &media_dir, &mut img_cache);
 
         // Without notes, a sketch that fits goes to the right of the slide.
-        let sketch_beside_slide = raw_note.is_empty()
+        let sketch_beside_slide = settings.notes_layout.is_side_by_side()
+            && raw_note.trim().is_empty()
             && sketch.as_ref().is_some_and(|sk| {
                 plan_sketch_scale(
                     sk,
@@ -2767,12 +2684,33 @@ fn export_vector(
         let mut last_page = page_id;
         let mut sketch_placed = false;
 
-        if raw_note.is_empty() && !sketch_beside_slide {
+        if !settings.notes_layout.is_side_by_side()
+            || raw_note.trim().is_empty() && !sketch_beside_slide
+        {
+            crate::notes::export_textboxes(&mut pdf, page_id, &textboxes, None)?;
             if !page_anns.is_empty() {
                 let form = make_annotation_form(
                     &mut pdf, page_anns, &prepared, fonts, geo.dw, geo.dh, 1.0,
                 )?;
                 overlay_page(&mut pdf, page_id, &geo, form)?;
+            }
+            if !raw_note.trim().is_empty() {
+                for id in add_notes_layout(
+                    &mut pdf,
+                    page_id,
+                    &geo,
+                    fonts,
+                    p_num,
+                    raw_note,
+                    settings.notes_layout,
+                    font_scale,
+                    &mut img_cache,
+                    source_dir,
+                    &unicode,
+                )? {
+                    insert_page_after(&mut pdf, last_page, id)?;
+                    last_page = id;
+                }
             }
         } else {
             let slide_form = make_slide_form(&mut pdf, page_id, &geo)?;
@@ -2796,14 +2734,17 @@ fn export_vector(
                 &geo,
                 slide_form,
                 ann_form,
+                &textboxes,
                 fonts,
                 p_num,
-                total_pages,
                 raw_note,
                 sketch.as_ref(),
                 ratio,
                 font_scale,
                 &mut img_cache,
+                settings.notes_layout == ExportNotesLayout::SideBySideNotesOnlyOverflow,
+                source_dir,
+                &unicode,
             )?;
             last_page = last;
             sketch_placed = placed;
@@ -2819,6 +2760,45 @@ fn export_vector(
     pdf.compress();
     pdf.save(output_pdf)?;
     Ok(())
+}
+
+pub(crate) fn publish_export(
+    source: &Path,
+    output: &Path,
+    expected: &crate::notes::PdfStamp,
+    observed_digest: Option<&str>,
+    export: impl FnOnce(&Path) -> Result<(), Box<dyn std::error::Error>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let staged = output.with_file_name(format!(".lapis-export-{}.pdf", crate::docid::new_id()));
+    let result = (|| {
+        let check_source = || {
+            if &crate::notes::pdf_stamp(source)? != expected {
+                return Err(std::io::Error::other(
+                    "The source PDF changed during export. Export again.",
+                ));
+            }
+            Ok(())
+        };
+        check_source()?;
+        if let Some(digest) = observed_digest
+            && crate::notes::current_pdf_digest(source)? != digest
+        {
+            return Err(std::io::Error::other(
+                "The source PDF changed since it was opened. Save to merge changes or reopen it before exporting.",
+            ).into());
+        }
+        export(&staged)?;
+        std::fs::OpenOptions::new()
+            .write(true)
+            .open(&staged)?
+            .sync_all()?;
+        crate::paths::replace_file_checked(&staged, output, check_source)?;
+        Ok(())
+    })();
+    if result.is_err() {
+        let _ = std::fs::remove_file(&staged);
+    }
+    result
 }
 
 pub fn export_slides_with_notes(
@@ -2859,6 +2839,7 @@ pub fn export_slides_with_notes(
 mod tests {
     use super::*;
     use crate::state::ExportContent;
+    use crate::test_support::{check_pdf_with_qpdf, isolated_dir};
 
     fn sample_pdf(path: &Path) {
         let mut doc = LoDocument::with_version("1.5");
@@ -2959,20 +2940,13 @@ mod tests {
             bold: false,
             italic: false,
             stroke_width: width,
+            native_source: None,
         }
     }
 
     #[test]
     fn vector_export_keeps_pages_sizes_widths_and_modes() {
-        let _l = crate::docid::test_lock();
-        let root = std::env::temp_dir().join(format!("lapis_export_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        // SAFETY: tests are serialised by test_lock().
-        unsafe {
-            std::env::set_var("XDG_DATA_HOME", root.join("xdg"));
-            std::env::set_var("XDG_CONFIG_HOME", root.join("cfg"));
-        }
+        let root = isolated_dir!(vector_export_keeps_pages_sizes_widths_and_modes);
         let src = root.join("src.pdf");
         sample_pdf(&src);
 
@@ -3020,6 +2994,7 @@ mod tests {
                    notes: &HashMap<u32, String>| {
             let out = root.join(format!("out_{:?}.pdf", content));
             let cfg = ExportSettings {
+                notes_layout: ExportNotesLayout::SideBySide,
                 content,
                 ..Default::default()
             };
@@ -3030,6 +3005,7 @@ mod tests {
 
         // ── annotations + notes ──
         let out = run(ExportContent::AnnotationsAndNotes, &hidden, &notes);
+        check_pdf_with_qpdf(&out);
         let sizes = page_sizes(&out);
         assert_eq!(sizes.len(), 3);
         assert_eq!(
@@ -3135,11 +3111,50 @@ mod tests {
         let fb = root.join("fallback.pdf");
         let cfg = ExportSettings::default();
         export_rasterized(&src, &fb, &notes, &anns, &HashMap::new(), &cfg, &hidden).unwrap();
+        check_pdf_with_qpdf(&fb);
         let fb_sizes = page_sizes(&fb);
         assert_eq!(fb_sizes.len(), 3);
         assert!(fb_sizes.iter().all(|s| *s == (960.0, 540.0)));
+    }
 
-        let _ = std::fs::remove_dir_all(&root);
+    #[test]
+    fn export_keeps_previous_output_if_source_changes_during_the_job() {
+        use std::io::Write as _;
+
+        let root = isolated_dir!(export_keeps_previous_output_if_source_changes_during_the_job);
+        let source = root.join("source.pdf");
+        let output = root.join("output.pdf");
+        sample_pdf(&source);
+        std::fs::write(&output, b"previous export").unwrap();
+        let expected = crate::notes::pdf_stamp(&source).unwrap();
+        let observed = crate::notes::current_pdf_digest(&source).unwrap();
+        let result = publish_export(&source, &output, &expected, None, |staged| {
+            std::fs::copy(&source, staged)?;
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(&source)?
+                .write_all(b"\n")?;
+            Ok(())
+        });
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("changed during export")
+        );
+        assert_eq!(std::fs::read(&output).unwrap(), b"previous export");
+        assert_eq!(std::fs::read_dir(&root).unwrap().count(), 2);
+        let current_stamp = crate::notes::pdf_stamp(&source).unwrap();
+        let result = publish_export(&source, &output, &current_stamp, Some(&observed), |_| {
+            panic!("A stale study snapshot was passed to the exporter");
+        });
+        assert!(
+            result
+                .unwrap_err()
+                .to_string()
+                .contains("changed since it was opened")
+        );
+        assert_eq!(std::fs::read(&output).unwrap(), b"previous export");
     }
 
     // ───────────────────────────── sketches in the export ─────────────────────────────
@@ -3174,28 +3189,14 @@ mod tests {
     }
 
     struct SketchEnv {
-        _guard: std::sync::MutexGuard<'static, ()>,
         root: std::path::PathBuf,
         src: std::path::PathBuf,
     }
 
-    fn sketch_env(name: &str) -> SketchEnv {
-        let guard = crate::docid::test_lock();
-        let root = std::env::temp_dir().join(format!("lapis_sketch_{name}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&root);
-        std::fs::create_dir_all(&root).unwrap();
-        // SAFETY: tests are serialised by test_lock().
-        unsafe {
-            std::env::set_var("XDG_DATA_HOME", root.join("xdg"));
-            std::env::set_var("XDG_CONFIG_HOME", root.join("cfg"));
-        }
+    fn sketch_env(root: std::path::PathBuf) -> SketchEnv {
         let src = root.join("src.pdf");
         sample_pdf(&src);
-        SketchEnv {
-            _guard: guard,
-            root,
-            src,
-        }
+        SketchEnv { root, src }
     }
 
     fn export_with(
@@ -3298,7 +3299,7 @@ mod tests {
 
     #[test]
     fn sketch_without_notes_goes_to_the_right_of_the_slide() {
-        let env = sketch_env("beside");
+        let env = sketch_env(isolated_dir!(sketch_without_notes_goes_to_the_right_of_the_slide));
         let mut sketches = HashMap::new();
         sketches.insert(3u32, sketch_with(red_bar(120.0)));
         let out = export_with(
@@ -3321,12 +3322,11 @@ mod tests {
             "sketch in the right column"
         );
         assert!(!has_red(&img, 0..split - 4, 0..300), "none on the slide");
-        let _ = std::fs::remove_dir_all(&env.root);
     }
 
     #[test]
     fn sketch_goes_under_short_notes_on_the_same_page() {
-        let env = sketch_env("below");
+        let env = sketch_env(isolated_dir!(sketch_goes_under_short_notes_on_the_same_page));
         let mut notes = HashMap::new();
         notes.insert(1u32, "A short note.".to_string());
         let mut sketches = HashMap::new();
@@ -3344,12 +3344,11 @@ mod tests {
         assert!(has_red(&img, split + 4..608, 60..780));
         // The note text comes first: the top of the column holds no sketch ink.
         assert!(!has_red(&img, split + 4..608, 0..40));
-        let _ = std::fs::remove_dir_all(&env.root);
     }
 
     #[test]
     fn long_notes_move_the_sketch_to_a_page_after() {
-        let env = sketch_env("long");
+        let env = sketch_env(isolated_dir!(long_notes_move_the_sketch_to_a_page_after));
         let mut notes = HashMap::new();
         notes.insert(
             1u32,
@@ -3375,12 +3374,11 @@ mod tests {
         ));
         // Pages of the other slides keep their order.
         assert_eq!(page_sizes(&with)[n1 - 1], (400.0, 300.0));
-        let _ = std::fs::remove_dir_all(&env.root);
     }
 
     #[test]
     fn a_big_sketch_gets_a_page_of_its_own_after_its_slide() {
-        let env = sketch_env("big");
+        let env = sketch_env(isolated_dir!(a_big_sketch_gets_a_page_of_its_own_after_its_slide));
         let mut sketches = HashMap::new();
         sketches.insert(1u32, sketch_with(red_bar(1500.0)));
         let out = export_with(
@@ -3402,12 +3400,11 @@ mod tests {
         assert!(has_red(&img, 0..img.0, 0..img.1));
         // The slide page itself is untouched.
         assert_eq!(render(&out, 0).3, render(&env.src, 0).3);
-        let _ = std::fs::remove_dir_all(&env.root);
     }
 
     #[test]
     fn sketches_follow_the_notes_in_the_export_settings() {
-        let env = sketch_env("settings");
+        let env = sketch_env(isolated_dir!(sketches_follow_the_notes_in_the_export_settings));
         let mut sketches = HashMap::new();
         sketches.insert(3u32, sketch_with(red_bar(120.0)));
         let out = export_with(
@@ -3429,7 +3426,6 @@ mod tests {
             &HashMap::new(),
         );
         assert_eq!(render(&out, 2).3, render(&env.src, 2).3);
-        let _ = std::fs::remove_dir_all(&env.root);
     }
 
     // ───────────────────────── screenshots and snips in the notes ─────────────────────────
@@ -3471,7 +3467,7 @@ mod tests {
 
     #[test]
     fn screenshots_and_snips_in_the_notes_are_exported() {
-        let env = sketch_env("noteimg");
+        let env = sketch_env(isolated_dir!(screenshots_and_snips_in_the_notes_are_exported));
         // A folder with a space, as the app writes it (the snip link is not percent-encoded).
         let shot = env.root.join("my shots").join("shot.png");
         let snip = env.root.join("my shots").join("snip.png");
@@ -3547,12 +3543,487 @@ mod tests {
             has_red(&img, split_x as usize + 10..950, 30..520),
             "image in the fallback export"
         );
-        let _ = std::fs::remove_dir_all(&env.root);
+    }
+
+    #[test]
+    fn notes_layouts_keep_images_text_links_and_sketches_in_vector_and_raster_exports() {
+        let env = sketch_env(isolated_dir!(
+            notes_layouts_keep_images_text_links_and_sketches_in_vector_and_raster_exports
+        ));
+        let mut source = LoDocument::load(&env.src).unwrap();
+        let page = source.get_pages()[&2];
+        let source_link = source.add_object(dictionary! {
+            "Type" => "Annot",
+            "Subtype" => "Link",
+            "Rect" => real_array(&[40.0, 30.0, 80.0, 50.0]),
+            "Border" => real_array(&[0.0, 0.0, 0.0]),
+            "A" => dictionary! {
+                "S" => "URI",
+                "URI" => Object::string_literal("https://example.com/slide"),
+            },
+        });
+        source
+            .get_object_mut(page)
+            .unwrap()
+            .as_dict_mut()
+            .unwrap()
+            .set("Annots", vec![Object::Reference(source_link)]);
+        source.save(&env.src).unwrap();
+        let image = env.root.join("note.png");
+        write_png(&image, 80, 60, [0, 255, 0]);
+        let image_md = crate::screenshots::markdown_image(&image);
+        let notes = HashMap::from([(
+            2,
+            format!(
+                "# Integration notes\n\n**Bold** and *italic* with $x^2$. [Reference](https://example.com/item(2))\n\n~~~sh\necho ok\n~~~\n\n{image_md}"
+            ),
+        )]);
+        let sketches = HashMap::from([(2, sketch_with(red_bar(95.0)))]);
+        let none = HashMap::new();
+        let hidden = std::collections::HashSet::new();
+        for raster in [false, true] {
+            for layout in ExportNotesLayout::ALL {
+                let cfg = ExportSettings {
+                    notes_layout: layout,
+                    ..Default::default()
+                };
+                let out = env.root.join(format!("{raster}-{layout:?}.pdf"));
+                let export = if raster {
+                    export_rasterized
+                } else {
+                    export_vector
+                };
+                export(&env.src, &out, &notes, &none, &sketches, &cfg, &hidden).unwrap();
+                check_pdf_with_qpdf(&out);
+                let doc = LoDocument::load(&out).unwrap();
+                let sizes = page_sizes(&out);
+                let old_slide_size = if raster {
+                    (960.0, 540.0)
+                } else {
+                    (792.0, 612.0)
+                };
+                let mupdf = MuDocument::open(out.to_str().unwrap()).unwrap();
+                let copied_text = (0..mupdf.page_count().unwrap())
+                    .map(|i| {
+                        mupdf
+                            .load_page(i)
+                            .unwrap()
+                            .text(mupdf::TextExtractOptions::default())
+                            .unwrap()
+                    })
+                    .collect::<String>();
+                let annots: Vec<_> = doc
+                    .get_pages()
+                    .into_values()
+                    .flat_map(|id| doc.get_page_annotations(id).unwrap_or_default())
+                    .collect();
+                if !raster {
+                    let slide = doc.get_pages()[&2];
+                    let slide_annots = doc.get_page_annotations(slide).unwrap();
+                    let link = slide_annots
+                        .iter()
+                        .find(|annot| {
+                            annot
+                                .get(b"A")
+                                .and_then(Object::as_dict)
+                                .and_then(|action| action.get(b"URI"))
+                                .and_then(Object::as_str)
+                                .is_ok_and(|uri| uri == b"https://example.com/slide")
+                        })
+                        .expect("source slide link survives vector export");
+                    let rect: Vec<_> = link
+                        .get(b"Rect")
+                        .unwrap()
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .filter_map(obj_num)
+                        .collect();
+                    if layout.is_side_by_side() {
+                        assert_ne!(rect, [40.0, 30.0, 80.0, 50.0]);
+                    } else {
+                        assert_eq!(rect, [40.0, 30.0, 80.0, 50.0]);
+                    }
+                }
+                if layout == ExportNotesLayout::PdfComments {
+                    assert_eq!(sizes[1], old_slide_size);
+                    let comment = annots
+                        .iter()
+                        .find(|annot| {
+                            annot.get(b"Subtype").and_then(Object::as_name).ok() == Some(b"Text")
+                        })
+                        .unwrap();
+                    assert!(comment.get(b"T").is_err());
+                    assert!(comment.get(b"M").unwrap().as_datetime().is_some());
+                    let bytes = comment.get(b"Contents").unwrap().as_str().unwrap();
+                    assert!(bytes.starts_with(&[0xfe, 0xff]));
+                    let text = String::from_utf16(
+                        &bytes[2..]
+                            .chunks_exact(2)
+                            .map(|pair| u16::from_be_bytes([pair[0], pair[1]]))
+                            .collect::<Vec<_>>(),
+                    )
+                    .unwrap();
+                    assert!(text.contains("Integration notes"));
+                    assert!(text.contains("following page"));
+                    assert_eq!(sizes.len(), 5, "image and sketch get following pages");
+                } else {
+                    let text = copied_text.split_whitespace().collect::<Vec<_>>().join(" ");
+                    assert!(
+                        text.contains("Integration notes"),
+                        "{raster} {layout:?}: {text}"
+                    );
+                    assert!(text.contains("Bold and italic with x²"), "{text}");
+                    assert!(text.contains("echo ok"));
+                    assert!(annots.iter().any(|annot| {
+                        annot
+                            .get(b"A")
+                            .and_then(Object::as_dict)
+                            .and_then(|action| action.get(b"URI"))
+                            .and_then(Object::as_str)
+                            .is_ok_and(|uri| uri == b"https://example.com/item(2)")
+                    }));
+                    if layout == ExportNotesLayout::BelowSlide {
+                        assert_eq!(sizes[1].0, old_slide_size.0);
+                        assert!(sizes[1].1 > old_slide_size.1);
+                        if !raster {
+                            let original = render(&env.src, 1);
+                            let extended = render(&out, 1);
+                            assert_eq!(original.2, extended.2);
+                            assert_eq!(original.3.as_slice(), &extended.3[..original.3.len()]);
+                        }
+                    } else if layout == ExportNotesLayout::FollowingPage {
+                        assert_eq!(sizes[1], old_slide_size);
+                        assert_eq!(sizes.len(), 5, "one notes page and one sketch page");
+                    }
+                }
+                let study_pages: Vec<_> = (1..sizes.len() - 1)
+                    .map(|i| render(&out, i as i32))
+                    .collect();
+                for color in [[0, 255, 0], [255, 0, 0]] {
+                    assert!(
+                        study_pages
+                            .iter()
+                            .any(|page| page.3.chunks_exact(3).any(|px| px == color)),
+                        "{raster} {layout:?}: missing {color:?}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn print_export_renders_commonmark_blocks_and_embeds_math_symbols() {
+        let env = sketch_env(isolated_dir!(
+            print_export_renders_commonmark_blocks_and_embeds_math_symbols
+        ));
+        let note = r#"    echo '$x$'
+
+Setext title
+============
+
+> A **bold quote** with ~~crossed text~~.
+
+4. First ordered item
+   - [x] Nested task
+
+| Symbol | Value |
+|:-------|------:|
+| Greek  | $\alpha + \beta$ |
+
+A reference link [Example][ref] and a note[^proof].
+
+Flashcard front :: Flashcard answer.
+
+Q: Which city is the capital?
+A: Rome
+A: Turin
+
+$$\frac{1}{\sqrt{x^2}}$$
+
+[^proof]: Footnote body.
+
+[ref]: https://example.com/reference
+"#;
+        for raster in [false, true] {
+            let output = env.root.join(format!("markdown-{raster}.pdf"));
+            let settings = ExportSettings {
+                notes_layout: ExportNotesLayout::FollowingPage,
+                ..Default::default()
+            };
+            let export = if raster {
+                export_rasterized
+            } else {
+                export_vector
+            };
+            export(
+                &env.src,
+                &output,
+                &HashMap::from([(1, note.to_string())]),
+                &HashMap::new(),
+                &HashMap::new(),
+                &settings,
+                &Default::default(),
+            )
+            .unwrap();
+            check_pdf_with_qpdf(&output);
+            let doc = MuDocument::open(output.to_str().unwrap()).unwrap();
+            let text = (0..doc.page_count().unwrap())
+                .map(|i| {
+                    doc.load_page(i)
+                        .unwrap()
+                        .text(mupdf::TextExtractOptions::default())
+                        .unwrap()
+                })
+                .collect::<String>();
+            let compact = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            assert!(
+                compact.contains("Flashcard front Flashcard answer."),
+                "{text}"
+            );
+            assert!(!text.contains("Flashcard front ::"));
+            for expect in [
+                "echo '$x$'",
+                "Setext title",
+                "bold quote with crossed text",
+                "4. First ordered item",
+                "[x] Nested task",
+                "Symbol",
+                "Value",
+                "Which city is the capital?",
+                "Correct answer",
+                "Rome",
+                "Other choices",
+                "Turin",
+                "α + β",
+                "(1/√(x²))",
+                "Footnote body",
+            ] {
+                assert!(
+                    compact.contains(expect),
+                    "{raster} missing {expect:?} in {text:?}"
+                );
+            }
+            let pdf = LoDocument::load(&output).unwrap();
+            assert!(
+                pdf.get_pages()
+                    .into_values()
+                    .flat_map(|page| pdf.get_page_annotations(page).unwrap())
+                    .any(|annotation| {
+                        annotation
+                            .get(b"A")
+                            .and_then(Object::as_dict)
+                            .and_then(|action| action.get(b"URI"))
+                            .and_then(Object::as_str)
+                            .is_ok_and(|uri| uri == b"https://example.com/reference")
+                    })
+            );
+        }
+    }
+
+    #[test]
+    fn export_includes_each_textbox_once_as_a_native_annotation() {
+        let env = sketch_env(isolated_dir!(
+            export_includes_each_textbox_once_as_a_native_annotation
+        ));
+        let notes = HashMap::from([(1, "A page note".to_string())]);
+        let mut annotation = ann(
+            AnnotationKind::TextBox,
+            [10, 10, 10],
+            &[(0.2, 0.2), (0.6, 0.4)],
+            2.0,
+        );
+        annotation.text = "NativeOnlyTextbox".into();
+        let annotations = HashMap::from([(1, vec![annotation])]);
+        let _ = crate::notes::load_doc_data(&env.src);
+        crate::notes::commit_doc_data(
+            &env.src,
+            &notes,
+            &annotations,
+            Default::default(),
+            &HashMap::new(),
+        )
+        .unwrap();
+        for raster in [false, true] {
+            let export = if raster {
+                export_rasterized
+            } else {
+                export_vector
+            };
+            for layout in ExportNotesLayout::ALL {
+                let settings = ExportSettings {
+                    notes_layout: layout,
+                    ..Default::default()
+                };
+                let path = env.root.join(format!("textboxes-{raster}-{layout:?}.pdf"));
+                export(
+                    &env.src,
+                    &path,
+                    &notes,
+                    &annotations,
+                    &HashMap::new(),
+                    &settings,
+                    &Default::default(),
+                )
+                .unwrap();
+                check_pdf_with_qpdf(&path);
+                let pdf = LoDocument::load(&path).unwrap();
+                let page = pdf.get_pages()[&1];
+                let native = pdf.get_page_annotations(page).unwrap();
+                let textboxes = native
+                    .iter()
+                    .filter(|dict| {
+                        dict.get(b"Subtype")
+                            .and_then(Object::as_name)
+                            .is_ok_and(|kind| kind == b"FreeText")
+                    })
+                    .collect::<Vec<_>>();
+                assert_eq!(textboxes.len(), 1, "{raster} {layout:?}");
+                assert!(textboxes[0].get(b"AP").is_ok());
+                let appearances = pdf
+                    .objects
+                    .values()
+                    .filter_map(|obj| obj.as_stream().ok())
+                    .filter(|stream| {
+                        stream.get_plain_content().is_ok_and(|data| {
+                            memchr::memmem::find(&data, b"NativeOnlyTextbox").is_some()
+                        })
+                    })
+                    .count();
+                assert_eq!(
+                    appearances, 1,
+                    "the native appearance is the only rendered text"
+                );
+                let popup_count = native
+                    .iter()
+                    .filter(|dict| {
+                        dict.get(b"Subtype")
+                            .and_then(Object::as_name)
+                            .is_ok_and(|kind| kind == b"Text")
+                    })
+                    .count();
+                assert_eq!(
+                    popup_count,
+                    usize::from(layout == ExportNotesLayout::PdfComments)
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn side_by_side_overflow_reflows_notes_and_keeps_the_original_page_once() {
+        let env = sketch_env(isolated_dir!(
+            side_by_side_overflow_reflows_notes_and_keeps_the_original_page_once
+        ));
+        let note = (1..=120)
+            .map(|i| format!("Item{i:03}"))
+            .collect::<Vec<_>>()
+            .join(" ");
+        let settings = ExportSettings {
+            notes_layout: ExportNotesLayout::SideBySideNotesOnlyOverflow,
+            slide_width_pct: 75.0,
+            ..Default::default()
+        };
+        for raster in [false, true] {
+            let out = env.root.join(format!("continuation-{raster}.pdf"));
+            let export = if raster {
+                export_rasterized
+            } else {
+                export_vector
+            };
+            export(
+                &env.src,
+                &out,
+                &HashMap::from([(1, note.clone())]),
+                &HashMap::new(),
+                &HashMap::new(),
+                &settings,
+                &Default::default(),
+            )
+            .unwrap();
+            check_pdf_with_qpdf(&out);
+            let doc = MuDocument::open(out.to_str().unwrap()).unwrap();
+            let first = doc
+                .load_page(0)
+                .unwrap()
+                .text(mupdf::TextExtractOptions::default())
+                .unwrap();
+            assert!(first.contains("Item001"));
+            assert!(!first.contains("Item120"));
+            let pdf = LoDocument::load(&out).unwrap();
+            let pages = pdf.get_pages();
+            assert!(pages.len() > 3, "{raster} did not produce overflow pages");
+            let mut all_notes = first;
+            for i in 1..pages.len() - 2 {
+                let id = pages[&(i as u32 + 1)];
+                let content = pdf.get_and_decode_page_content(id).unwrap();
+                assert!(
+                    content.operations.iter().all(|op| op.operator != "Do"),
+                    "no embedded source page on continuation"
+                );
+                let text = doc
+                    .load_page(i as i32)
+                    .unwrap()
+                    .text(mupdf::TextExtractOptions::default())
+                    .unwrap();
+                assert!(
+                    text.lines().any(|line| line.matches("Item").count() > 4),
+                    "notes should reflow across the page: {text}"
+                );
+                all_notes.push_str(&text);
+            }
+            for i in 1..=120 {
+                assert_eq!(
+                    all_notes.matches(&format!("Item{i:03}")).count(),
+                    1,
+                    "{raster}: item {i}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn below_slide_puts_long_notes_on_continuation_pages() {
+        let env = sketch_env(isolated_dir!(
+            below_slide_puts_long_notes_on_continuation_pages
+        ));
+        let out = env.root.join("long.pdf");
+        let note = format!(
+            "{}\nFinal paragraph.",
+            "A paragraph with enough text.\n\n".repeat(50)
+        );
+        let cfg = ExportSettings {
+            notes_layout: ExportNotesLayout::BelowSlide,
+            ..Default::default()
+        };
+        export_slides_with_notes(
+            &env.src,
+            &out,
+            &HashMap::from([(1, note)]),
+            &HashMap::new(),
+            &HashMap::new(),
+            &cfg,
+            &Default::default(),
+        )
+        .unwrap();
+        check_pdf_with_qpdf(&out);
+        let sizes = page_sizes(&out);
+        assert!(sizes[0].1 > 792.0);
+        assert!(sizes.len() > 4);
+        assert_eq!(sizes[sizes.len() - 2], (792.0, 612.0));
+        let doc = MuDocument::open(out.to_str().unwrap()).unwrap();
+        assert!((1..doc.page_count().unwrap() - 2).any(|i| {
+            doc.load_page(i)
+                .unwrap()
+                .text(mupdf::TextExtractOptions::default())
+                .unwrap()
+                .contains("Final paragraph")
+        }));
     }
 
     #[test]
     fn the_fallback_export_adds_a_page_for_a_sketch() {
-        let env = sketch_env("fallback");
+        let env = sketch_env(isolated_dir!(the_fallback_export_adds_a_page_for_a_sketch));
         let mut sketches = HashMap::new();
         sketches.insert(1u32, sketch_with(red_bar(200.0)));
         let fb = env.root.join("fb.pdf");
@@ -3570,6 +4041,5 @@ mod tests {
         assert_eq!(sizes.len(), 4);
         let img = render(&fb, 1);
         assert!(has_red(&img, 0..img.0, 0..img.1));
-        let _ = std::fs::remove_dir_all(&env.root);
     }
 }

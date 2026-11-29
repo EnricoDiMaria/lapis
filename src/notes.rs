@@ -1,5 +1,7 @@
-use crate::paths::{replace_file, write_atomic, write_synced};
+use crate::annotations::{AnnotationKind, NativeAnnotationSource, PageAnnotation};
+use crate::paths::{replace_file, replace_file_checked, write_atomic, write_synced};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -7,42 +9,16 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-pub enum AnnotationKind {
-    Highlight,
-    Underline,
-    Freehand,
-    TextBox,
-    Rect,
-    Circle,
-    Line,
-    Arrow,
-    Tape,
-    Image,
+fn native_projection_signature(annotation: &PageAnnotation) -> String {
+    format!(
+        "{}:{}:{}:{}:{}",
+        annotation_signature_v1(annotation),
+        annotation.font_size.to_bits(),
+        annotation.stroke_width.to_bits(),
+        annotation.bold,
+        annotation.italic,
+    )
 }
-
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct PageAnnotation {
-    pub kind: AnnotationKind,
-    pub color: [u8; 3],
-    pub points: Vec<(f32, f32)>,
-    #[serde(default)]
-    pub text: String,
-    #[serde(default = "default_textbox_size")]
-    pub font_size: f32,
-    #[serde(default)]
-    pub bold: bool,
-    #[serde(default)]
-    pub italic: bool,
-    #[serde(default = "default_annotation_stroke_width")]
-    pub stroke_width: f32,
-}
-
-fn default_textbox_size() -> f32 {
-    18.0
-}
-
-pub const DEFAULT_ANNOTATION_STROKE_WIDTH: f32 = 2.5;
 
 /// Spacing (sketch units) of the ruled / grid / dotted sketch backgrounds.
 pub const SKETCH_GRID_STEP: f32 = 28.0;
@@ -105,10 +81,6 @@ impl Default for SketchPage {
     }
 }
 
-fn default_annotation_stroke_width() -> f32 {
-    DEFAULT_ANNOTATION_STROKE_WIDTH
-}
-
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct DocData {
     #[serde(default)]
@@ -136,6 +108,8 @@ pub struct DocData {
     /// File length at the last import/commit; a changed length can signal a newer external revision.
     #[serde(default)]
     pub pdf_annots_file_len: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pdf_digest: Option<String>,
 }
 
 const NOTES_START_TAG: &[u8] = b"\n%LAPIS_CUSTOM_START\n";
@@ -213,11 +187,52 @@ fn custom_data_stream(data: &DocData) -> io::Result<lopdf::Stream> {
 
 // JSON whitespace keeps the length field fixed-width without changing its type.
 const PDF_LEN_FIELD: &[u8] = b"\"pdf_annots_file_len\":18446744073709551615";
+const PDF_DIGEST_KEY: &[u8] = b"\"pdf_digest\":\"";
+const PDF_DIGEST_PLACEHOLDER: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 
 fn pending_length_stream(data: &DocData) -> io::Result<lopdf::Stream> {
     let mut data = data.clone();
     data.pdf_annots_file_len = u64::MAX;
+    data.pdf_digest = Some(PDF_DIGEST_PLACEHOLDER.into());
     custom_data_stream(&data)
+}
+
+fn pdf_digest_range(bytes: &[u8], block: EmbeddedBlock) -> Option<std::ops::Range<usize>> {
+    let body = &bytes[block.body_start..block.body_end];
+    let start = memchr::memmem::rfind(body, PDF_DIGEST_KEY)? + PDF_DIGEST_KEY.len();
+    let end = start + PDF_DIGEST_PLACEHOLDER.len();
+    (body.get(end) == Some(&b'"') && body[start..end].iter().all(u8::is_ascii_hexdigit))
+        .then_some(block.body_start + start..block.body_start + end)
+}
+
+// The checksum covers the whole PDF with its own field treated as zeroes.
+fn revision_digest(bytes: &[u8], block: Option<EmbeddedBlock>) -> String {
+    let mut hash = Sha256::new();
+    if let Some(range) = block.and_then(|block| pdf_digest_range(bytes, block)) {
+        hash.update(&bytes[..range.start]);
+        hash.update(PDF_DIGEST_PLACEHOLDER.as_bytes());
+        hash.update(&bytes[range.end..]);
+    } else {
+        hash.update(bytes);
+    }
+    use std::fmt::Write as _;
+    let mut digest = String::with_capacity(PDF_DIGEST_PLACEHOLDER.len());
+    for byte in hash.finalize().iter() {
+        write!(digest, "{byte:02x}").expect("format digest into string");
+    }
+    digest
+}
+
+fn finalize_pdf_revision(output: &mut [u8], start: usize, data: &mut DocData) -> io::Result<()> {
+    data.pdf_annots_file_len = finalize_pdf_length(output, start)?;
+    let block = find_embedded_block(output)
+        .ok_or_else(|| io::Error::other("missing PDF metadata for checksum"))?;
+    let range = pdf_digest_range(output, block)
+        .ok_or_else(|| io::Error::other("missing reserved PDF checksum field"))?;
+    let digest = revision_digest(output, Some(block));
+    output[range].copy_from_slice(digest.as_bytes());
+    data.pdf_digest = Some(digest);
+    Ok(())
 }
 
 fn finalize_pdf_length(output: &mut [u8], revision_start: usize) -> io::Result<u64> {
@@ -300,16 +315,42 @@ fn strip_terminal_metadata(bytes: &mut Vec<u8>) {
 /// Read the complete PDF revision chain. Only a legacy terminal Lapis trailer is detached;
 /// metadata stored in PDF stream objects and older revisions remains in place.
 fn read_pdf_and_notes(pdf_path: &Path) -> io::Result<(Vec<u8>, Vec<u8>)> {
-    let mut bytes = fs::read(pdf_path)?;
-    let tail = find_embedded_block(&bytes).map(|block| {
-        let mut out = Vec::new();
-        out.extend_from_slice(NOTES_START_TAG);
-        out.extend_from_slice(&bytes[block.body_start..block.body_end]);
-        out.extend_from_slice(NOTES_END_TAG);
-        out
-    }).unwrap_or_default();
+    Ok(split_pdf_and_notes(fs::read(pdf_path)?))
+}
+
+fn split_pdf_and_notes(mut bytes: Vec<u8>) -> (Vec<u8>, Vec<u8>) {
+    let tail = find_embedded_block(&bytes)
+        .map(|block| {
+            let mut out = Vec::new();
+            out.extend_from_slice(NOTES_START_TAG);
+            out.extend_from_slice(&bytes[block.body_start..block.body_end]);
+            out.extend_from_slice(NOTES_END_TAG);
+            out
+        })
+        .unwrap_or_default();
     strip_terminal_metadata(&mut bytes);
-    Ok((bytes, tail))
+    (bytes, tail)
+}
+
+fn read_page_edit_source(pdf_path: &Path) -> io::Result<(Vec<u8>, Vec<u8>, ObservedPdf)> {
+    let (bytes, observed) = read_observed_pdf(pdf_path)?;
+    if let Some(data) = load_local_backup(pdf_path) {
+        let embedded = embedded_doc_data(&bytes).filter(|stored| {
+            verified_embedded_revision(stored, observed.stamp.len, &observed.digest)
+        });
+        if !data.pdf_annots_imported
+            || externally_modified(
+                &data,
+                observed.stamp.len,
+                &observed.digest,
+                embedded.as_ref(),
+            )
+        {
+            return Err(io::Error::other(ExternalModification));
+        }
+    }
+    let (bytes, notes) = split_pdf_and_notes(bytes);
+    Ok((bytes, notes, observed))
 }
 
 /// Loads the PDF while preserving its incremental revisions and embedded Lapis metadata.
@@ -384,15 +425,45 @@ fn rebase_embedded_notes(pdf_path: &Path, notes: &[u8], change: impl FnOnce(&mut
     out
 }
 
+#[derive(Clone, Copy)]
+pub(crate) enum PageChange {
+    Insert(u32),
+    Delete(u32),
+    Reorder { from: u32, to: u32 },
+}
+
+impl PageChange {
+    pub(crate) fn map(self, page: u32) -> Option<u32> {
+        match self {
+            Self::Insert(at) if page >= at => page.checked_add(1),
+            Self::Delete(at) if page == at => None,
+            Self::Delete(at) if page > at => Some(page - 1),
+            Self::Reorder { from, to } if page == from => Some(to),
+            Self::Reorder { from, to } if from < page && page <= to => Some(page - 1),
+            Self::Reorder { from, to } if to <= page && page < from => Some(page + 1),
+            _ => Some(page),
+        }
+    }
+}
+
+struct PageRewrite<'a> {
+    source: ObservedPdf,
+    change: PageChange,
+    original_pages: u32,
+    audio: Option<&'a crate::audio::AudioDocIndex>,
+}
+
 /// Write the PDF and note data to a temporary file, then replace the original atomically.
 fn save_pdf_with_notes(
     doc: &mut lopdf::Document,
     pdf_path: &Path,
     tag: &str,
     notes: &[u8],
+    rewrite: PageRewrite<'_>,
 ) -> io::Result<()> {
     let tmp_path = pdf_path.with_extension(format!("{tag}_tmp.pdf"));
     let mut adopted: Option<DocData> = None;
+    let mut staged_audio = false;
     let res = (|| -> io::Result<()> {
         // A structural rewrite is already non-incremental: do not carry forward
         // obsolete custom streams from previous revisions.
@@ -407,13 +478,49 @@ fn save_pdf_with_notes(
         doc.save_to(&mut output)
             .map_err(|e| io::Error::other(format!("lopdf save error: {e}")))?;
         if let Some(data) = metadata.as_mut() {
-            data.pdf_annots_file_len = finalize_pdf_length(&mut output, 0)?;
+            finalize_pdf_revision(&mut output, 0, data)?;
+        }
+        let verified = lopdf::Document::load_mem(&output)
+            .map_err(|err| io::Error::other(format!("rewritten PDF failed validation: {err}")))?;
+        let expected_pages = match rewrite.change {
+            PageChange::Insert(_) => rewrite.original_pages + 1,
+            PageChange::Delete(_) => rewrite.original_pages - 1,
+            PageChange::Reorder { .. } => rewrite.original_pages,
+        };
+        if verified.get_pages().len() != expected_pages as usize {
+            return Err(io::Error::other(
+                "rewritten PDF has an unexpected page count",
+            ));
+        }
+        write_synced(&tmp_path, &output)?;
+        if let Some(audio) = rewrite.audio {
+            let digest = metadata
+                .as_ref()
+                .and_then(|data| data.pdf_digest.as_deref())
+                .ok_or_else(|| io::Error::other("missing PDF checkpoint for audio page change"))?;
+            staged_audio = audio.stage_page_change(
+                pdf_path,
+                rewrite.change,
+                rewrite.original_pages,
+                &rewrite.source.digest,
+                digest,
+            )?;
         }
         adopted = metadata;
-        write_synced(&tmp_path, &output)
+        #[cfg(test)]
+        if let Some(hook) = BEFORE_PAGE_REPLACE_HOOK.lock().unwrap().take() {
+            hook();
+        }
+        replace_file_checked(&tmp_path, pdf_path, || {
+            check_source_stamp(pdf_path, &rewrite.source.stamp)
+        })
     })();
-    res.and_then(|_| replace_file(&tmp_path, pdf_path))
-        .inspect_err(|_| { let _ = fs::remove_file(&tmp_path); })?;
+    res.inspect_err(|_| {
+        let _ = fs::remove_file(&tmp_path);
+        if staged_audio {
+            crate::audio::AudioDocIndex::discard_staged_page_change(pdf_path);
+        }
+    })?;
     // The embedded payload already wins on its revision; this brings the backup in line.
     if let Some(mut data) = adopted {
         let _guard = checkpoint_lock();
@@ -423,6 +530,9 @@ fn save_pdf_with_notes(
     }
     Ok(())
 }
+
+#[cfg(test)]
+static BEFORE_PAGE_REPLACE_HOOK: Mutex<Option<Box<dyn FnOnce() + Send>>> = Mutex::new(None);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum BlankPageStyle {
@@ -438,6 +548,7 @@ pub fn insert_blank_page_with_style_into_pdf(
     after_page: u32,
     style: BlankPageStyle,
     allow_signature_loss: bool,
+    audio: Option<&crate::audio::AudioDocIndex>,
 ) -> io::Result<u32> {
     use lopdf::{Object, ObjectId, Stream, dictionary};
     use std::fmt::Write as _;
@@ -507,7 +618,7 @@ pub fn insert_blank_page_with_style_into_pdf(
         None
     }
 
-    let (clean, notes) = read_pdf_and_notes(pdf_path)?;
+    let (clean, notes, source) = read_page_edit_source(pdf_path)?;
     let mut doc = load_lopdf(&clean, pdf_path, "ins").map_err(|e| io::Error::other(e))?;
     drop(clean);
     ensure_not_signed(&doc, allow_signature_loss)?;
@@ -693,14 +804,25 @@ pub fn insert_blank_page_with_style_into_pdf(
             actual_new_page_num,
         );
     });
-    save_pdf_with_notes(&mut doc, pdf_path, "ins", &notes)?;
+    let rewrite = PageRewrite {
+        source,
+        change: PageChange::Insert(actual_new_page_num),
+        original_pages: total,
+        audio,
+    };
+    save_pdf_with_notes(&mut doc, pdf_path, "ins", &notes, rewrite)?;
     Ok(actual_new_page_num)
 }
 
-pub fn delete_page_from_pdf(pdf_path: &Path, page_to_delete: u32, allow_signature_loss: bool) -> io::Result<()> {
+pub fn delete_page_from_pdf(
+    pdf_path: &Path,
+    page_to_delete: u32,
+    allow_signature_loss: bool,
+    audio: Option<&crate::audio::AudioDocIndex>,
+) -> io::Result<()> {
     ensure_original_pdf_backup(pdf_path)?;
 
-    let (clean, notes) = read_pdf_and_notes(pdf_path)?;
+    let (clean, notes, source) = read_page_edit_source(pdf_path)?;
     let mut doc = load_lopdf(&clean, pdf_path, "del").map_err(|e| io::Error::other(e))?;
     drop(clean);
     ensure_not_signed(&doc, allow_signature_loss)?;
@@ -715,33 +837,48 @@ pub fn delete_page_from_pdf(pdf_path: &Path, page_to_delete: u32, allow_signatur
     if !pages.contains_key(&page_to_delete) {
         return Ok(()); // Nothing to write for a missing page.
     }
+    let original_pages = pages.len() as u32;
     drop(pages);
 
     doc.delete_pages(&[page_to_delete]);
     let _ = doc.prune_objects(); // Remove orphaned objects and resources.
 
+    let change = PageChange::Delete(page_to_delete);
     let notes = rebase_embedded_notes(pdf_path, &notes, |data| {
-        remap_doc_data_pages(data, &|page| match page.cmp(&page_to_delete) {
-            std::cmp::Ordering::Less => Some(page),
-            std::cmp::Ordering::Equal => None,
-            std::cmp::Ordering::Greater => Some(page - 1),
-        });
+        remap_doc_data_pages(data, &|page| change.map(page))
     });
-    save_pdf_with_notes(&mut doc, pdf_path, "del", &notes)
+    save_pdf_with_notes(
+        &mut doc,
+        pdf_path,
+        "del",
+        &notes,
+        PageRewrite {
+            source,
+            change,
+            original_pages,
+            audio,
+        },
+    )
 }
 
 /// Move a page to a new 1-based position while preserving
 /// page objects and their PDF links and destinations.
 /// Flatten the /Pages tree and copy inherited attributes
 /// to each page before reordering.
-pub fn reorder_pages_in_pdf(pdf_path: &Path, from_page: u32, to_page: u32, allow_signature_loss: bool) -> io::Result<()> {
+pub fn reorder_pages_in_pdf(
+    pdf_path: &Path,
+    from_page: u32,
+    to_page: u32,
+    allow_signature_loss: bool,
+    audio: Option<&crate::audio::AudioDocIndex>,
+) -> io::Result<()> {
     use lopdf::{Object, ObjectId};
 
     if from_page == to_page {
         return Ok(());
     }
     ensure_original_pdf_backup(pdf_path)?;
-    let (clean, notes) = read_pdf_and_notes(pdf_path)?;
+    let (clean, notes, source) = read_page_edit_source(pdf_path)?;
     let mut doc = load_lopdf(&clean, pdf_path, "reorder").map_err(|e| io::Error::other(e))?;
     drop(clean);
     ensure_not_signed(&doc, allow_signature_loss)?;
@@ -824,20 +961,25 @@ pub fn reorder_pages_in_pdf(pdf_path: &Path, from_page: u32, to_page: u32, allow
     );
     root.set("Count", Object::Integer(total as i64));
 
+    let change = PageChange::Reorder {
+        from: from_page,
+        to: to_page,
+    };
     let notes = rebase_embedded_notes(pdf_path, &notes, |data| {
-        remap_doc_data_pages(data, &|page| {
-            Some(if page == from_page {
-                to_page
-            } else if from_page < to_page && page > from_page && page <= to_page {
-                page - 1
-            } else if from_page > to_page && page >= to_page && page < from_page {
-                page + 1
-            } else {
-                page
-            })
-        });
+        remap_doc_data_pages(data, &|page| change.map(page))
     });
-    save_pdf_with_notes(&mut doc, pdf_path, "reorder", &notes)
+    save_pdf_with_notes(
+        &mut doc,
+        pdf_path,
+        "reorder",
+        &notes,
+        PageRewrite {
+            source,
+            change,
+            original_pages: total,
+            audio,
+        },
+    )
 }
 
 /// Notes backups: `<data_dir>/notes` (migrates the legacy `lapispdf/notes` folder on first use).
@@ -846,6 +988,9 @@ pub fn get_backup_dir() -> PathBuf {
 }
 
 pub fn get_backup_path(pdf_path: &Path) -> PathBuf {
+    if let Some(dir) = crate::tutorial::session_dir_for(pdf_path) {
+        return dir.join("notes.json");
+    }
     get_backup_dir().join(format!("{}.json", crate::docid::resolve_key(pdf_path)))
 }
 
@@ -976,32 +1121,80 @@ pub fn is_external_modification(err: &io::Error) -> bool {
     err.get_ref().is_some_and(|inner| inner.is::<ExternalModification>())
 }
 
-/// True when `base` has bytes Lapis neither wrote nor imported. `watermark` is the PDF length
-/// recorded at the last import or commit; a Lapis tail that records the current length is ours.
-fn externally_modified(base: &[u8], watermark: u64) -> bool {
-    let len = base.len() as u64;
-    watermark != 0
-        && watermark != len
-        && !(trailing_lapis_revision(base).is_some()
-            && embedded_doc_data(base).is_some_and(|stored| stored.pdf_annots_file_len == len))
+fn verified_embedded_revision(data: &DocData, len: u64, digest: &str) -> bool {
+    data.pdf_annots_imported
+        && data.pdf_annots_file_len == len
+        && data
+            .pdf_digest
+            .as_deref()
+            .is_none_or(|stored| stored == digest)
 }
 
-/// Imports annotations added by other programs into the live model (idempotent).
+fn externally_modified(data: &DocData, len: u64, digest: &str, verified: Option<&DocData>) -> bool {
+    if verified.is_some_and(|stored| {
+        stored.doc_id == data.doc_id
+            && stored.rev <= data.rev
+            && (stored.pdf_digest.is_some() || data.pdf_digest.is_none())
+    }) {
+        return false;
+    }
+    match &data.pdf_digest {
+        Some(known) => known != digest,
+        None => data.pdf_annots_file_len != 0 && data.pdf_annots_file_len != len,
+    }
+}
+
+pub struct ObservedPdf {
+    stamp: PdfStamp,
+    digest: String,
+}
+
+fn read_observed_pdf(path: &Path) -> io::Result<(Vec<u8>, ObservedPdf)> {
+    let stamp = pdf_stamp(path)?;
+    let bytes = fs::read(path)?;
+    if stamp.len != bytes.len() as u64 || pdf_stamp(path)? != stamp {
+        return Err(io::Error::other(ExternalModification));
+    }
+    let digest = revision_digest(&bytes, find_embedded_block(&bytes));
+    Ok((bytes, ObservedPdf { stamp, digest }))
+}
+
+fn check_source_stamp(path: &Path, expected: &PdfStamp) -> io::Result<()> {
+    if &pdf_stamp(path)? != expected {
+        return Err(io::Error::other(ExternalModification));
+    }
+    Ok(())
+}
+
+pub(crate) fn current_pdf_digest(path: &Path) -> io::Result<String> {
+    Ok(read_observed_pdf(path)?.1.digest)
+}
+
+pub(crate) fn observed_pdf_digest(path: &Path) -> Option<String> {
+    load_local_backup(path).and_then(|data| data.pdf_digest)
+}
+
+/// Import from the exact revision that can later be acknowledged.
 pub fn merge_external_annotations(
     pdf_path: &Path,
     annotations: &mut HashMap<u32, Vec<PageAnnotation>>,
-) {
-    import_external_annotations(pdf_path, annotations);
+) -> io::Result<ObservedPdf> {
+    let (bytes, observed) = read_observed_pdf(pdf_path)?;
+    let mut merged = annotations.clone();
+    import_pdf_annotations(&bytes, &mut merged)?;
+    *annotations = merged;
+    Ok(observed)
 }
 
-/// Records the current PDF length as seen. Call only after the merged model is checkpointed.
-pub fn mark_pdf_observed(pdf_path: &Path) -> io::Result<()> {
+/// Acknowledge only the imported revision, after the merged model is checkpointed.
+pub fn mark_pdf_observed(pdf_path: &Path, observed: ObservedPdf) -> io::Result<()> {
     let _guard = checkpoint_lock();
-    let Some(mut data) = load_local_backup(pdf_path) else { return Ok(()); };
-    let len = fs::metadata(pdf_path)?.len();
-    if data.pdf_annots_imported && data.pdf_annots_file_len == len { return Ok(()); }
+    check_source_stamp(pdf_path, &observed.stamp)?;
+    let mut data = load_local_backup(pdf_path)
+        .ok_or_else(|| io::Error::other("missing checkpoint for merged PDF annotations"))?;
     data.pdf_annots_imported = true;
-    data.pdf_annots_file_len = len;
+    data.pdf_annots_file_len = observed.stamp.len;
+    data.pdf_digest = Some(observed.digest);
     save_local_backup_checked(pdf_path, &data)
 }
 
@@ -1065,13 +1258,14 @@ fn same_content(a: &DocData, b: &DocData) -> bool {
 /// When one version wins over the other, the loser is kept (if different and not empty) as
 /// `notes/<id>.conflict-<ms>.bak` (newest 5 kept) so a wrong choice never loses data.
 /// The `.bak` extension keeps these files out of the storage manager list.
-fn stash_conflict(key: &str, lost: &DocData, kept: &DocData) {
+fn stash_conflict(pdf_path: &Path, key: &str, lost: &DocData, kept: &DocData) {
     if (lost.notes.is_empty() && lost.annotations.is_empty() && lost.sketches.is_empty())
         || same_content(lost, kept)
     {
         return;
     }
-    let dir = get_backup_dir();
+    let dir = crate::tutorial::session_dir_for(pdf_path)
+        .map_or_else(get_backup_dir, Path::to_path_buf);
     if let Ok(json) = serde_json::to_string_pretty(lost) {
         let _ = fs::write(dir.join(format!("{key}.conflict-{}.bak", now_ms())), json);
     }
@@ -1132,23 +1326,6 @@ fn read_trailing_doc_data(pdf_path: &Path) -> Option<DocData> {
     embedded_doc_data(&fs::read(pdf_path).ok()?)
 }
 
-// Cache only a complete terminal Lapis revision with matching file metadata.
-fn read_opened_doc_data(path: &Path) -> Option<DocData> {
-    let before = pdf_stamp(path).ok();
-    let bytes = fs::read(path).ok()?;
-    let data = embedded_doc_data(&bytes)?;
-    if let Some(stamp) = before
-        && pdf_stamp(path).ok().as_ref() == Some(&stamp)
-        && stamp.len == bytes.len() as u64
-        && data.pdf_annots_file_len == stamp.len
-        && data.pdf_annots_imported
-        && trailing_lapis_revision(&bytes).is_some()
-    {
-        remember_commit(path, stamp, &data);
-    }
-    Some(data)
-}
-
 /// Copy of the data without machine-specific fields, for embedding in the PDF.
 fn portable(data: &DocData) -> DocData {
     let mut d = data.clone();
@@ -1157,29 +1334,75 @@ fn portable(data: &DocData) -> DocData {
 }
 
 pub fn load_doc_data(pdf_path: &Path) -> DocData {
-    if pdf_path.as_os_str().is_empty() { return DocData::default(); }
+    if pdf_path.as_os_str().is_empty() {
+        return DocData::default();
+    }
     let key = crate::docid::resolve_key(pdf_path);
     let backup_opt = load_local_backup(pdf_path);
-    let pdf_opt = read_opened_doc_data(pdf_path);
-    let committed_len = pdf_opt.as_ref().and_then(|p| {
-        let stamp = pdf_stamp(pdf_path).ok()?;
-        (p.doc_id.as_deref() == Some(key.as_str()) && committed_matches(pdf_path, &stamp, p))
-            .then_some(stamp.len)
+    let source = read_observed_pdf(pdf_path);
+    let pdf_opt = source
+        .as_ref()
+        .ok()
+        .and_then(|(bytes, _)| embedded_doc_data(bytes));
+    let revision_known = source.as_ref().ok().is_some_and(|(bytes, observed)| {
+        let verified = pdf_opt.as_ref().filter(|data| {
+            verified_embedded_revision(data, observed.stamp.len, &observed.digest)
+                && (data.pdf_digest.is_some() || trailing_lapis_revision(bytes).is_some())
+        });
+        if let Some(data) = verified
+            && trailing_lapis_revision(bytes).is_some()
+            && data.doc_id.as_deref() == Some(&key)
+            && (data.pdf_digest.is_some()
+                || backup_opt.as_ref().is_none_or(|backup| {
+                    backup
+                        .pdf_digest
+                        .as_ref()
+                        .is_none_or(|digest| digest == &observed.digest)
+                }))
+        {
+            let mut cached = data.clone();
+            cached.pdf_digest = Some(observed.digest.clone());
+            remember_commit(pdf_path, observed.stamp.clone(), &cached);
+        }
+        let matches_observation = |data: &DocData| {
+            data.pdf_annots_imported
+                && match &data.pdf_digest {
+                    Some(digest) => digest == &observed.digest,
+                    None => data.pdf_annots_file_len == observed.stamp.len,
+                }
+        };
+        verified.is_some_and(|data| data.pdf_digest.is_some())
+            || backup_opt
+                .as_ref()
+                .or(pdf_opt.as_ref())
+                .is_some_and(matches_observation)
     });
-    let imported_flag = backup_opt.as_ref().is_some_and(|d| d.pdf_annots_imported)
-        || pdf_opt.as_ref().is_some_and(|d| d.pdf_annots_imported);
-    let imported_len = backup_opt.as_ref().map(|d| d.pdf_annots_file_len).unwrap_or(0)
-        .max(pdf_opt.as_ref().map(|d| d.pdf_annots_file_len).unwrap_or(0));
     let mut data = match (backup_opt, pdf_opt) {
         (Some(b), Some(p)) if b.rev > 0 && p.rev > 0 => {
-            if p.rev > b.rev { stash_conflict(&key, &b, &p); p }
-            else { if b.rev > p.rev { stash_conflict(&key, &p, &b); } b }
+            if p.rev > b.rev {
+                stash_conflict(pdf_path, &key, &b, &p);
+                p
+            } else {
+                if b.rev > p.rev {
+                    stash_conflict(pdf_path, &key, &p, &b);
+                }
+                b
+            }
         }
-        (Some(b), Some(p)) if b.rev == 0 && p.rev > 0 => { stash_conflict(&key, &b, &p); p }
+        (Some(b), Some(p)) if b.rev == 0 && p.rev > 0 => {
+            stash_conflict(pdf_path, &key, &b, &p);
+            p
+        }
         (Some(mut b), Some(p)) => {
-            for (k, v) in p.notes { b.notes.entry(k).or_insert(v); }
-            for (k, v) in p.annotations { b.annotations.entry(k).or_insert(v); }
-            for (k, v) in p.sketches { b.sketches.entry(k).or_insert(v); }
+            for (k, v) in p.notes {
+                b.notes.entry(k).or_insert(v);
+            }
+            for (k, v) in p.annotations {
+                b.annotations.entry(k).or_insert(v);
+            }
+            for (k, v) in p.sketches {
+                b.sketches.entry(k).or_insert(v);
+            }
             b.blank_pages.extend(p.blank_pages);
             b
         }
@@ -1188,16 +1411,19 @@ pub fn load_doc_data(pdf_path: &Path) -> DocData {
         (None, None) => DocData::default(),
     };
 
-    // Import on first open and when the PDF's byte length changes (typically an external
-    // incremental revision). Autosaves keep the last observed length so an app restart does not
-    // re-import the same source annotations and undo local edits/deletions.
-    data.pdf_annots_imported |= imported_flag;
-    data.pdf_annots_file_len = committed_len.unwrap_or(data.pdf_annots_file_len.max(imported_len));
-    let current_pdf_len = fs::metadata(pdf_path).map(|m| m.len()).unwrap_or(0);
-    if !data.pdf_annots_imported || data.pdf_annots_file_len != current_pdf_len {
-        import_external_annotations(pdf_path, &mut data.annotations);
-        data.pdf_annots_imported = true;
-        data.pdf_annots_file_len = current_pdf_len;
+    if let Ok((bytes, observed)) = source {
+        match if revision_known {
+            Ok(())
+        } else {
+            import_pdf_annotations(&bytes, &mut data.annotations)
+        } {
+            Ok(()) => {
+                data.pdf_annots_imported = true;
+                data.pdf_annots_file_len = observed.stamp.len;
+                data.pdf_digest = Some(observed.digest);
+            }
+            Err(err) => eprintln!("Lapis: could not import PDF annotations: {err}"),
+        }
     }
 
     data.doc_id = Some(key);
@@ -1207,7 +1433,7 @@ pub fn load_doc_data(pdf_path: &Path) -> DocData {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-struct PdfStamp {
+pub(crate) struct PdfStamp {
     len: u64,
     modified: SystemTime,
     created: Option<SystemTime>,
@@ -1215,7 +1441,17 @@ struct PdfStamp {
     identity: (u64, u64, i64, i64),
 }
 
-fn pdf_stamp(path: &Path) -> io::Result<PdfStamp> {
+impl PdfStamp {
+    fn identifies_published_file(&self, staged: &Self) -> bool {
+        #[cfg(unix)]
+        if (self.identity.0, self.identity.1) != (staged.identity.0, staged.identity.1) {
+            return false;
+        }
+        self.len == staged.len && self.modified == staged.modified && self.created == staged.created
+    }
+}
+
+pub(crate) fn pdf_stamp(path: &Path) -> io::Result<PdfStamp> {
     let m = fs::metadata(path)?;
     #[cfg(unix)]
     use std::os::unix::fs::MetadataExt;
@@ -1243,13 +1479,23 @@ fn remember_commit(path: &Path, stamp: PdfStamp, data: &DocData) {
     }
 }
 
-fn committed_matches(path: &Path, stamp: &PdfStamp, data: &DocData) -> bool {
-    LAST_COMMIT.lock().ok().is_some_and(|cached| {
-        cached.as_ref().is_some_and(|saved| {
-            saved.path == path && &saved.stamp == stamp
-                && saved.data.doc_id == data.doc_id && same_content(&saved.data, data)
-        })
+fn matching_commit_digest(path: &Path, stamp: &PdfStamp, data: &DocData) -> Option<String> {
+    LAST_COMMIT.lock().ok().and_then(|cached| {
+        cached
+            .as_ref()
+            .filter(|saved| {
+                saved.path == path
+                    && &saved.stamp == stamp
+                    && saved.data.doc_id == data.doc_id
+                    && same_content(&saved.data, data)
+            })
+            .and_then(|saved| saved.data.pdf_digest.clone())
     })
+}
+
+#[cfg(test)]
+fn committed_matches(path: &Path, stamp: &PdfStamp, data: &DocData) -> bool {
+    matching_commit_digest(path, stamp, data).is_some()
 }
 
 fn checkpoint_matches(previous: Option<&DocData>, data: &DocData) -> bool {
@@ -1257,6 +1503,7 @@ fn checkpoint_matches(previous: Option<&DocData>, data: &DocData) -> bool {
         old.doc_id == data.doc_id
             && old.pdf_annots_imported == data.pdf_annots_imported
             && old.pdf_annots_file_len == data.pdf_annots_file_len
+            && old.pdf_digest == data.pdf_digest
             && same_content(old, data)
     })
 }
@@ -1298,6 +1545,7 @@ fn collect_doc_data(
         rev: next_rev(pdf_path),
         pdf_annots_imported,
         pdf_annots_file_len,
+        pdf_digest: previous_backup.and_then(|d| d.pdf_digest.clone()),
         ..Default::default()
     }
 }
@@ -1318,6 +1566,7 @@ fn finish_pdf_checkpoint(path: &Path, committed: &DocData) -> io::Result<()> {
         .cloned().unwrap_or_else(|| committed.clone());
     data.pdf_annots_imported = committed.pdf_annots_imported;
     data.pdf_annots_file_len = committed.pdf_annots_file_len;
+    data.pdf_digest.clone_from(&committed.pdf_digest);
     checkpoint_if_changed(path, previous.as_ref(), &data)
 }
 
@@ -1347,7 +1596,6 @@ pub fn prepare_pdf_commit(
     let _guard = checkpoint_lock();
     let previous = load_local_backup(pdf_path);
     let mut data = collect_doc_data(pdf_path, notes, annotations, blank_pages, sketches, previous.as_ref());
-    data.pdf_annots_imported = true;
     if let Some(previous) = previous.as_ref().filter(|d| d.rev > 0 && checkpoint_matches(Some(d), &data)) {
         data.rev = previous.rev;
     } else {
@@ -1374,13 +1622,17 @@ pub fn commit_doc_data(
 /// Commit the captured revision without replacing any later local edits.
 pub fn commit_pdf_snapshot(pdf_path: &Path, mut data: DocData) -> io::Result<()> {
     let stamp = pdf_stamp(pdf_path)?;
-    if committed_matches(pdf_path, &stamp, &data) {
+    if let Some(digest) = matching_commit_digest(pdf_path, &stamp, &data)
+        && (!cfg!(windows) || current_pdf_digest(pdf_path)? == digest)
+    {
+        data.pdf_annots_imported = true;
         data.pdf_annots_file_len = stamp.len;
+        data.pdf_digest = Some(digest);
         return finish_pdf_checkpoint(pdf_path, &data);
     }
     let base = fs::read(pdf_path)?;
     if pdf_stamp(pdf_path)? != stamp {
-        return Err(io::Error::other("PDF changed while reading; retry Save"));
+        return Err(io::Error::other(ExternalModification));
     }
     commit_with_base(pdf_path, data, base, &stamp, false)
 }
@@ -1393,44 +1645,66 @@ fn commit_with_base(
     source_stamp: &PdfStamp,
     force_rewrite: bool,
 ) -> io::Result<()> {
-    let watermark = data.pdf_annots_file_len;
-    let trailing = trailing_lapis_revision(&base);
+    let len = base.len() as u64;
+    let digest = revision_digest(&base, find_embedded_block(&base));
+    let embedded = trailing_lapis_revision(&base)
+        .and_then(|(_, len)| embedded_doc_data(&base).map(|data| (len, data)));
+    let trusted = embedded.as_ref().filter(|(_, stored)| {
+        verified_embedded_revision(stored, len, &digest)
+            && (stored.pdf_digest.is_some()
+                || data
+                    .pdf_digest
+                    .as_ref()
+                    .is_none_or(|known| known == &digest))
+    });
+    if !force_rewrite && externally_modified(&data, len, &digest, trusted.map(|(_, data)| data)) {
+        return Err(io::Error::other(ExternalModification));
+    }
     // Compare the already-read metadata before parsing the PDF.
-    if !force_rewrite && trailing.is_some()
-        && embedded_doc_data(&base).is_some_and(|stored| {
-            same_content(&stored, &data)
+    if !force_rewrite
+        && trusted.is_some_and(|(_, stored)| {
+            same_content(stored, &data)
                 && stored.doc_id == data.doc_id
                 && stored.pdf_annots_imported == data.pdf_annots_imported
-                && stored.pdf_annots_file_len == base.len() as u64
         })
         && lopdf::Document::load_mem(&base).is_ok()
     {
-        data.pdf_annots_file_len = base.len() as u64;
+        data.pdf_annots_file_len = len;
+        data.pdf_digest = Some(digest);
         if pdf_stamp(pdf_path)? == *source_stamp {
             finish_pdf_checkpoint(pdf_path, &data)?;
             remember_commit(pdf_path, source_stamp.clone(), &data);
             return Ok(());
         }
-        return Err(io::Error::other("PDF changed while saving; retry Save"));
-    }
-
-    if !force_rewrite && externally_modified(&base, watermark) {
         return Err(io::Error::other(ExternalModification));
     }
-    data.pdf_annots_file_len = base.len() as u64;
+    if !force_rewrite && !data.pdf_annots_imported {
+        // A model with no observation has not integrated this source's native annotations.
+        lopdf::Document::load_mem(&base)
+            .map_err(|err| io::Error::other(format!("cannot read PDF annotations: {err}")))?;
+        return Err(io::Error::other(ExternalModification));
+    }
+    data.pdf_annots_imported = true;
 
     // Reuse the successful prefix parse as the incremental document.
     let clean_len = terminal_embedded_block(&base).map_or(base.len(), |block| block.start);
-    let prefix = trailing.and_then(|(_, len)| {
+    let prefix = trusted.and_then(|(len, _)| {
+        let len = *len;
         (len <= clean_len).then_some(len).and_then(|len| {
             lopdf::IncrementalDocument::load_from(std::io::Cursor::new(&base[..len]))
-                .ok().map(|doc| (len, doc))
+                .ok()
+                .map(|doc| (len, doc))
         })
     });
     let (base_len, mut incremental) = match prefix {
         Some(parsed) => parsed,
-        None => (clean_len, lopdf::IncrementalDocument::load_from(std::io::Cursor::new(&base[..clean_len]))
-            .map_err(|e| io::Error::other(format!("cannot prepare incremental PDF update: {e}")))?),
+        None => (
+            clean_len,
+            lopdf::IncrementalDocument::load_from(std::io::Cursor::new(&base[..clean_len]))
+                .map_err(|e| {
+                    io::Error::other(format!("cannot prepare incremental PDF update: {e}"))
+                })?,
+        ),
     };
     drop(base);
     export_pdf_annotations(&mut incremental, &data.annotations)
@@ -1438,33 +1712,41 @@ fn commit_with_base(
 
     // Always commit an incremental revision: the uncompressed, unreferenced stream
     // carries the complete custom payload and remains discoverable by find_embedded_block.
-    incremental.new_document.add_object(lopdf::Object::Stream(pending_length_stream(&data)?));
+    incremental
+        .new_document
+        .add_object(lopdf::Object::Stream(pending_length_stream(&data)?));
     let mut output = Vec::new();
-    incremental.save_to(&mut output)
+    incremental
+        .save_to(&mut output)
         .map_err(|e| io::Error::other(format!("cannot save incremental PDF update: {e}")))?;
     insert_revision_marker_before_startxref(&mut output, base_len)?;
-    data.pdf_annots_file_len = finalize_pdf_length(&mut output, base_len)?;
+    finalize_pdf_revision(&mut output, base_len, &mut data)?;
 
     // Never replace a readable source PDF with an invalid incremental revision.
     // In particular, reject xref/startxref regressions before the atomic rename.
     lopdf::Document::load_mem(&output)
         .map_err(|e| io::Error::other(format!("incremental PDF validation failed: {e}")))?;
     let tmp = pdf_path.with_extension("lapis_commit_tmp.pdf");
-    let result = (|| -> io::Result<()> {
+    let result = (|| -> io::Result<Option<PdfStamp>> {
         write_synced(&tmp, &output)?;
-        if pdf_stamp(pdf_path)? != *source_stamp {
-            return Err(io::Error::other("PDF changed while saving; retry Save"));
-        }
-        replace_file(&tmp, pdf_path)
+        let staged = pdf_stamp(&tmp).ok();
+        replace_file_checked(&tmp, pdf_path, || {
+            check_source_stamp(pdf_path, source_stamp)
+        })?;
+        Ok(staged.and_then(|staged| {
+            pdf_stamp(pdf_path)
+                .ok()
+                .filter(|stamp| stamp.identifies_published_file(&staged))
+        }))
     })();
-    if result.is_err() { let _ = fs::remove_file(&tmp); }
-    result?;
+    if result.is_err() {
+        let _ = fs::remove_file(&tmp);
+    }
+    let written_stamp = result?;
     #[cfg(test)]
     run_after_replace_hook();
     finish_pdf_checkpoint(pdf_path, &data)?;
-    if let Ok(stamp) = pdf_stamp(pdf_path)
-        && stamp.len == data.pdf_annots_file_len
-    {
+    if let Some(stamp) = written_stamp {
         remember_commit(pdf_path, stamp, &data);
     }
     Ok(())
@@ -1481,25 +1763,46 @@ pub fn compact_doc_data(
     blank_pages: HashSet<u32>,
     sketches: &HashMap<u32, SketchPage>,
 ) -> io::Result<()> {
-    if pdf_path.as_os_str().is_empty() { return Ok(()); }
-    let stamp = pdf_stamp(pdf_path)?;
-    let original = fs::read(pdf_path)?;
+    if pdf_path.as_os_str().is_empty() {
+        return Ok(());
+    }
+    let (original, observed) = read_observed_pdf(pdf_path)?;
+    let data = prepare_pdf_commit(pdf_path, notes, annotations, blank_pages, sketches)?;
+    let verified = embedded_doc_data(&original)
+        .filter(|stored| verified_embedded_revision(stored, observed.stamp.len, &observed.digest));
     // When Lapis was the last writer, undo its known incremental tail first.
     // This removes its metadata stream and annotation objects before lopdf's full
     // rewrite; the current local model is exported again by commit_with_base.
     // Never truncate across a later external editor revision.
-    let source = trailing_lapis_revision(&original)
-        .and_then(|(_, len)| lopdf::Document::load_mem(&original[..len]).ok().map(|_| &original[..len]))
+    let source = verified
+        .as_ref()
+        .filter(|stored| {
+            stored.pdf_digest.is_some()
+                || data
+                    .pdf_digest
+                    .as_ref()
+                    .is_none_or(|known| known == &observed.digest)
+        })
+        .and_then(|_| trailing_lapis_revision(&original))
+        .and_then(|(_, len)| {
+            lopdf::Document::load_mem(&original[..len])
+                .ok()
+                .map(|_| &original[..len])
+        })
         .unwrap_or(&original);
     let mut doc = lopdf::Document::load_mem(source)
         .map_err(|e| io::Error::other(format!("PDF cannot be compacted safely: {e}")))?;
     if doc.trailer.get(b"Encrypt").is_ok() {
-        return Err(io::Error::other("encrypted PDFs are not eligible for compaction"));
+        return Err(io::Error::other(
+            "encrypted PDFs are not eligible for compaction",
+        ));
     }
     // Compaction invalidates signatures even when their appearance survives.
     let signed = pdf_has_signed_value(&doc);
     if signed {
-        return Err(io::Error::other("signed PDFs cannot be compacted without invalidating signatures"));
+        return Err(io::Error::other(
+            "signed PDFs cannot be compacted without invalidating signatures",
+        ));
     }
 
     let expected_pages = doc.get_pages().len();
@@ -1508,21 +1811,29 @@ pub fn compact_doc_data(
     let mut compacted = Vec::new();
     doc.save_to(&mut compacted)
         .map_err(|e| io::Error::other(format!("cannot rewrite PDF xrefs: {e}")))?;
-    let verified = lopdf::Document::load_mem(&compacted)
+    let validated = lopdf::Document::load_mem(&compacted)
         .map_err(|e| io::Error::other(format!("rewritten PDF failed validation: {e}")))?;
-    if verified.get_pages().len() != expected_pages {
+    if validated.get_pages().len() != expected_pages {
         return Err(io::Error::other("PDF page count changed during compaction"));
     }
 
-    let data = prepare_pdf_commit(pdf_path, notes, annotations, blank_pages, sketches)?;
     // Flattening would export a model that lacks the external revision's annotations.
-    if externally_modified(&original, data.pdf_annots_file_len) {
+    if !data.pdf_annots_imported
+        || externally_modified(
+            &data,
+            observed.stamp.len,
+            &observed.digest,
+            verified.as_ref(),
+        )
+    {
         return Err(io::Error::other(ExternalModification));
     }
     // Preserve the exact bytes of the original on disk so compaction can be undone.
     let backup = pdf_path.with_extension("lapis_before_compaction.pdf");
-    if !backup.exists() { write_atomic(&backup, &original)?; }
-    commit_with_base(pdf_path, data, compacted, &stamp, true)
+    if !backup.exists() {
+        write_atomic(&backup, &original)?;
+    }
+    commit_with_base(pdf_path, data, compacted, &observed.stamp, true)
 }
 
 /// If a Lapis marker is the final trailer, return its position and the byte length of the
@@ -1929,75 +2240,286 @@ fn annotation_appearance_stream(
     }, content.into_bytes())
 }
 
-fn import_external_annotations(pdf_path: &Path, target: &mut HashMap<u32, Vec<PageAnnotation>>) {
-    let Ok((bytes,_)) = read_pdf_and_notes(pdf_path) else { return; };
-    let Ok(doc) = lopdf::Document::load_mem(&bytes) else { return; };
-    for (page_num, page_id) in doc.get_pages() {
-        let Some((page_rect, rotation)) = page_pdf_geometry(&doc,page_id) else { continue; };
-        let (_, disp_h) = displayed_page_size(page_rect, rotation);
-        let Ok(page_dict) = doc.get_dictionary(page_id) else { continue; };
-        let Some(annots_obj) = page_dict.get(b"Annots").ok().cloned() else { continue; };
-        let annots_obj = resolve_obj(&doc,annots_obj);
-        let Ok(annots) = annots_obj.as_array() else { continue; };
-        for item in annots {
-            let dict_obj = resolve_obj(&doc,item.clone());
-            let Ok(dict) = dict_obj.as_dict() else { continue; };
-            let is_lapis_exported = dict.get(b"LapisExported").ok().and_then(|o| o.as_bool().ok()) == Some(true);
-            let subtype = dict.get(b"Subtype").ok().and_then(|o| o.as_name().ok()).unwrap_or(b"");
-            let color = annotation_color(&doc,dict);
-            let mut imported = Vec::new();
-            match subtype {
-                b"Ink" => {
-                    let Some(ink) = dict.get(b"InkList").ok().cloned().map(|o| resolve_obj(&doc,o)) else { continue; };
-                    let Ok(strokes) = ink.as_array() else { continue; };
-                    for stroke in strokes {
-                        let stroke = resolve_obj(&doc,stroke.clone());
-                        let Ok(coords) = stroke.as_array() else { continue; };
-                        let mut points = Vec::new();
-                        for pair in coords.chunks(2) {
-                            if pair.len()!=2 { continue; }
-                            if let (Some(x),Some(y)) = (pdf_num(&resolve_obj(&doc,pair[0].clone())),pdf_num(&resolve_obj(&doc,pair[1].clone()))) {
-                                points.push(pdf_to_lapis_point((x,y),page_rect,rotation));
-                            }
-                        }
-                        if points.len() >= 2 { imported.push(PageAnnotation { kind: AnnotationKind::Freehand, color, points, text:String::new(), font_size:18.0, bold:false, italic:false, stroke_width:2.5 }); }
-                    }
-                }
-                b"Highlight" => {
-                    if let Some(q) = dict.get(b"QuadPoints").ok().cloned().map(|o| resolve_obj(&doc,o)) {
-                        if let Ok(values) = q.as_array() {
-                            let nums: Vec<f32> = values.iter().filter_map(|o| pdf_num(&resolve_obj(&doc,o.clone()))).collect();
-                            for quad in nums.chunks(8) {
-                                if quad.len()!=8 { continue; }
-                                let pts = [(quad[0],quad[1]),(quad[2],quad[3]),(quad[4],quad[5]),(quad[6],quad[7])];
-                                let norm: Vec<_> = pts.iter().map(|p|pdf_to_lapis_point(*p,page_rect,rotation)).collect();
-                                let minx=norm.iter().map(|p|p.0).fold(1.0,f32::min); let maxx=norm.iter().map(|p|p.0).fold(0.0,f32::max);
-                                let miny=norm.iter().map(|p|p.1).fold(1.0,f32::min); let maxy=norm.iter().map(|p|p.1).fold(0.0,f32::max);
-                                imported.push(PageAnnotation { kind:AnnotationKind::Highlight,color,points:vec![(minx,miny),(maxx,maxy)],text:String::new(),font_size:18.0,bold:false,italic:false,stroke_width:2.5 });
-                            }
-                        }
-                    }
-                    if imported.is_empty() { if let Some(r)=annotation_rect(&doc,dict) { imported.push(PageAnnotation { kind:AnnotationKind::Highlight,color,points:vec![pdf_to_lapis_point((r[0],r[3]),page_rect,rotation),pdf_to_lapis_point((r[2],r[1]),page_rect,rotation)],text:String::new(),font_size:18.0,bold:false,italic:false,stroke_width:2.5 }); } }
-                }
-                b"FreeText" | b"Text" => {
-                    if let Some(r)=annotation_rect(&doc,dict) {
-                        imported.push(PageAnnotation { kind:AnnotationKind::TextBox,color,points:vec![pdf_to_lapis_point((r[0],r[3]),page_rect,rotation),pdf_to_lapis_point((r[2],r[1]),page_rect,rotation)],text:pdf_text(dict,b"Contents"),font_size:pdf_to_model_font_size(free_text_font_size(&doc,dict), disp_h),bold:false,italic:false,stroke_width:2.5 });
-                    }
-                }
-                _ => {}
-            }
-            if let Some(kind_obj) = dict.get(b"LapisKind").ok() {
-                let kind_name = match kind_obj {
-                    lopdf::Object::String(bytes, _) => String::from_utf8_lossy(bytes).into_owned(),
-                    lopdf::Object::Name(bytes) => String::from_utf8_lossy(bytes).into_owned(),
-                    _ => String::new(),
+fn project_pdf_annotation(
+    doc: &lopdf::Document,
+    dict: &lopdf::Dictionary,
+    page_rect: [f32; 4],
+    rotation: i32,
+    disp_h: f32,
+) -> Vec<PageAnnotation> {
+    let subtype = dict
+        .get(b"Subtype")
+        .ok()
+        .and_then(|o| o.as_name().ok())
+        .unwrap_or(b"");
+    let color = annotation_color(doc, dict);
+    let mut imported = Vec::new();
+    match subtype {
+        b"Ink" => {
+            let Some(ink) = dict
+                .get(b"InkList")
+                .ok()
+                .cloned()
+                .map(|o| resolve_obj(doc, o))
+            else {
+                return Vec::new();
+            };
+            let Ok(strokes) = ink.as_array() else {
+                return Vec::new();
+            };
+            for stroke in strokes {
+                let stroke = resolve_obj(doc, stroke.clone());
+                let Ok(coords) = stroke.as_array() else {
+                    continue;
                 };
-                if let Some(kind) = annotation_kind_from_name(&kind_name) {
-                    for annotation in &mut imported { annotation.kind = kind; }
+                let mut points = Vec::new();
+                for pair in coords.chunks(2) {
+                    if pair.len() != 2 {
+                        continue;
+                    }
+                    if let (Some(x), Some(y)) = (
+                        pdf_num(&resolve_obj(doc, pair[0].clone())),
+                        pdf_num(&resolve_obj(doc, pair[1].clone())),
+                    ) {
+                        points.push(pdf_to_lapis_point((x, y), page_rect, rotation));
+                    }
                 }
+                if points.len() >= 2 {
+                    imported.push(PageAnnotation {
+                        kind: AnnotationKind::Freehand,
+                        color,
+                        points,
+                        text: String::new(),
+                        font_size: 18.0,
+                        bold: false,
+                        italic: false,
+                        stroke_width: 2.5,
+                        native_source: None,
+                    });
+                }
+            }
+        }
+        b"Highlight" => {
+            if let Some(q) = dict
+                .get(b"QuadPoints")
+                .ok()
+                .cloned()
+                .map(|o| resolve_obj(doc, o))
+            {
+                if let Ok(values) = q.as_array() {
+                    let nums: Vec<f32> = values
+                        .iter()
+                        .filter_map(|o| pdf_num(&resolve_obj(doc, o.clone())))
+                        .collect();
+                    for quad in nums.chunks(8) {
+                        if quad.len() != 8 {
+                            continue;
+                        }
+                        let pts = [
+                            (quad[0], quad[1]),
+                            (quad[2], quad[3]),
+                            (quad[4], quad[5]),
+                            (quad[6], quad[7]),
+                        ];
+                        let norm: Vec<_> = pts
+                            .iter()
+                            .map(|p| pdf_to_lapis_point(*p, page_rect, rotation))
+                            .collect();
+                        let minx = norm.iter().map(|p| p.0).fold(1.0, f32::min);
+                        let maxx = norm.iter().map(|p| p.0).fold(0.0, f32::max);
+                        let miny = norm.iter().map(|p| p.1).fold(1.0, f32::min);
+                        let maxy = norm.iter().map(|p| p.1).fold(0.0, f32::max);
+                        imported.push(PageAnnotation {
+                            kind: AnnotationKind::Highlight,
+                            color,
+                            points: vec![(minx, miny), (maxx, maxy)],
+                            text: String::new(),
+                            font_size: 18.0,
+                            bold: false,
+                            italic: false,
+                            stroke_width: 2.5,
+                            native_source: None,
+                        });
+                    }
+                }
+            }
+            if imported.is_empty() {
+                if let Some(r) = annotation_rect(doc, dict) {
+                    imported.push(PageAnnotation {
+                        kind: AnnotationKind::Highlight,
+                        color,
+                        points: vec![
+                            pdf_to_lapis_point((r[0], r[3]), page_rect, rotation),
+                            pdf_to_lapis_point((r[2], r[1]), page_rect, rotation),
+                        ],
+                        text: String::new(),
+                        font_size: 18.0,
+                        bold: false,
+                        italic: false,
+                        stroke_width: 2.5,
+                        native_source: None,
+                    });
+                }
+            }
+        }
+        b"FreeText" | b"Text" => {
+            if let Some(r) = annotation_rect(doc, dict) {
+                imported.push(PageAnnotation {
+                    kind: AnnotationKind::TextBox,
+                    color,
+                    points: vec![
+                        pdf_to_lapis_point((r[0], r[3]), page_rect, rotation),
+                        pdf_to_lapis_point((r[2], r[1]), page_rect, rotation),
+                    ],
+                    text: pdf_text(dict, b"Contents"),
+                    font_size: pdf_to_model_font_size(free_text_font_size(doc, dict), disp_h),
+                    bold: false,
+                    italic: false,
+                    stroke_width: 2.5,
+                    native_source: None,
+                });
+            }
+        }
+        _ => {}
+    }
+    if let Some(kind_obj) = dict.get(b"LapisKind").ok() {
+        let kind_name = match kind_obj {
+            lopdf::Object::String(bytes, _) => String::from_utf8_lossy(bytes).into_owned(),
+            lopdf::Object::Name(bytes) => String::from_utf8_lossy(bytes).into_owned(),
+            _ => String::new(),
+        };
+        if let Some(kind) = annotation_kind_from_name(&kind_name) {
+            for annotation in &mut imported {
+                annotation.kind = kind;
+            }
+        }
+    }
+    imported
+}
+
+fn identify_native_projection(
+    dict: &lopdf::Dictionary,
+    object: &lopdf::Object,
+    annotations: &mut [PageAnnotation],
+) {
+    let name = pdf_text(dict, b"NM");
+    let key = if !name.is_empty() {
+        format!("name:{name}")
+    } else if let Ok((number, generation)) = object.as_reference() {
+        format!("object:{number}:{generation}")
+    } else {
+        return;
+    };
+    for (part, annotation) in annotations.iter_mut().enumerate() {
+        annotation.native_source = Some(NativeAnnotationSource {
+            key: key.clone(),
+            part,
+            projection: native_projection_signature(annotation),
+        });
+    }
+}
+
+fn merge_native_projection(
+    existing: &mut Vec<PageAnnotation>,
+    incoming: PageAnnotation,
+    embedded: &[PageAnnotation],
+) {
+    if let Some(new_source) = &incoming.native_source {
+        if let Some(local) = existing.iter_mut().find(|annotation| {
+            annotation
+                .native_source
+                .as_ref()
+                .is_some_and(|old| old.key == new_source.key && old.part == new_source.part)
+        }) {
+            let old = local.native_source.as_ref().unwrap();
+            if old.projection == new_source.projection {
+                return;
+            }
+            if native_projection_signature(local) == old.projection {
+                *local = incoming;
+                return;
+            }
+            // Both editors changed the annotation. Keep each edit.
+            local.native_source = None;
+        } else if embedded
+            .iter()
+            .any(|annotation| annotation.native_source.as_ref() == Some(new_source))
+            && !existing
+                .iter()
+                .any(|annotation| same_page_annotation(annotation, &incoming))
+        {
+            // The user deleted the unchanged native annotation after the last commit.
+            return;
+        }
+    }
+    if let Some(local) = existing
+        .iter_mut()
+        .find(|current| same_page_annotation(current, &incoming))
+    {
+        local.native_source = incoming.native_source;
+    } else {
+        existing.push(incoming);
+    }
+}
+
+#[cfg(test)]
+fn import_external_annotations(pdf_path: &Path, target: &mut HashMap<u32, Vec<PageAnnotation>>) {
+    merge_external_annotations(pdf_path, target).unwrap();
+}
+
+fn import_pdf_annotations(
+    bytes: &[u8],
+    target: &mut HashMap<u32, Vec<PageAnnotation>>,
+) -> io::Result<()> {
+    let clean_len = terminal_embedded_block(bytes).map_or(bytes.len(), |block| block.start);
+    let doc = lopdf::Document::load_mem(&bytes[..clean_len])
+        .map_err(|err| io::Error::other(format!("cannot read PDF annotations: {err}")))?;
+    let baseline = embedded_doc_data(bytes);
+    for (page_num, page_id) in doc.get_pages() {
+        let Some((page_rect, rotation)) = page_pdf_geometry(&doc, page_id) else {
+            continue;
+        };
+        let (_, disp_h) = displayed_page_size(page_rect, rotation);
+        let Ok(page_dict) = doc.get_dictionary(page_id) else {
+            continue;
+        };
+        let Some(annots_obj) = page_dict.get(b"Annots").ok().cloned() else {
+            continue;
+        };
+        let annots_obj = resolve_obj(&doc, annots_obj);
+        let annots = annots_obj.as_array().map_err(|err| {
+            io::Error::other(format!(
+                "Could not read PDF annotations on page {page_num}: {err}"
+            ))
+        })?;
+        for item in annots {
+            let dict_obj = resolve_obj(&doc, item.clone());
+            let Ok(dict) = dict_obj.as_dict() else {
+                continue;
+            };
+            let is_lapis_exported = dict
+                .get(b"LapisExported")
+                .ok()
+                .and_then(|o| o.as_bool().ok())
+                == Some(true);
+            let mut imported = project_pdf_annotation(&doc, dict, page_rect, rotation, disp_h);
+            if !is_lapis_exported && !imported.is_empty() {
+                identify_native_projection(dict, item, &mut imported);
+                let embedded = baseline
+                    .as_ref()
+                    .and_then(|data| data.annotations.get(&page_num))
+                    .map(Vec::as_slice)
+                    .unwrap_or_default();
+                let existing = target.entry(page_num).or_default();
+                for annotation in imported {
+                    merge_native_projection(existing, annotation, embedded);
+                }
+                continue;
             }
             let stored_sig = dict.get(b"LapisSig").ok().and_then(|o| match o {
-                lopdf::Object::String(bytes, _) => Some(String::from_utf8_lossy(bytes).into_owned()),
+                lopdf::Object::String(bytes, _) => {
+                    Some(String::from_utf8_lossy(bytes).into_owned())
+                }
                 lopdf::Object::Name(bytes) => Some(String::from_utf8_lossy(bytes).into_owned()),
                 _ => None,
             });
@@ -2007,25 +2529,33 @@ fn import_external_annotations(pdf_path: &Path, target: &mut HashMap<u32, Vec<Pa
             };
             if is_lapis_exported && let Some(sig) = stored_sig.as_deref() {
                 // The local annotation this object was exported from, if it still exists.
-                let local_idx = target.get(&page_num)
+                let local_idx = target
+                    .get(&page_num)
                     .and_then(|items| items.iter().position(|item| sig_matches(item, sig)));
                 // Unchanged: it still has its stored signature, or the same content as the
                 // local annotation (the export grows textboxes and drops Lapis-only markers).
                 let unchanged = imported.iter().all(|a| sig_matches(a, sig))
                     || local_idx.is_some_and(|i| {
                         let local_sig = annotation_signature(&target[&page_num][i]);
-                        imported.iter().all(|a| annotation_signature(a) == local_sig)
+                        imported
+                            .iter()
+                            .all(|a| annotation_signature(a) == local_sig)
                     });
                 if unchanged {
                     // The signature ignores the font size: if an external editor changed only
                     // the size, update the local box without resurrecting a deleted one.
                     if let (Some(i), Some(external)) = (local_idx, imported.first()) {
-                        let local = &mut target.get_mut(&page_num).expect("page has annotations")[i];
-                        if local.kind == AnnotationKind::TextBox && external.kind == AnnotationKind::TextBox {
+                        let local =
+                            &mut target.get_mut(&page_num).expect("page has annotations")[i];
+                        if local.kind == AnnotationKind::TextBox
+                            && external.kind == AnnotationKind::TextBox
+                        {
                             let model = external.font_size;
                             // Older builds stored the PDF point size directly.
                             let legacy = model * disp_h / FONT_UNITS_PAGE_H;
-                            if (local.font_size - model).abs() > 0.01 && (local.font_size - legacy).abs() > 0.01 {
+                            if (local.font_size - model).abs() > 0.01
+                                && (local.font_size - legacy).abs() > 0.01
+                            {
                                 local.font_size = model;
                             }
                         }
@@ -2033,11 +2563,15 @@ fn import_external_annotations(pdf_path: &Path, target: &mut HashMap<u32, Vec<Pa
                     continue;
                 }
                 // Edited externally: take the new content but keep what the PDF cannot hold.
-                if let Some(i) = local_idx && !imported.is_empty() {
+                if let Some(i) = local_idx
+                    && !imported.is_empty()
+                {
                     let existing = target.get_mut(&page_num).expect("page has annotations");
                     let mut replacement = imported.remove(0);
                     let local = &existing[i];
-                    if replacement.kind == AnnotationKind::TextBox && local.kind == AnnotationKind::TextBox {
+                    if replacement.kind == AnnotationKind::TextBox
+                        && local.kind == AnnotationKind::TextBox
+                    {
                         replacement.bold = local.bold;
                         replacement.italic = local.italic;
                         replacement.stroke_width = local.stroke_width;
@@ -2053,13 +2587,17 @@ fn import_external_annotations(pdf_path: &Path, target: &mut HashMap<u32, Vec<Pa
             if !imported.is_empty() {
                 let existing = target.entry(page_num).or_default();
                 for annotation in imported {
-                    if !existing.iter().any(|current| same_page_annotation(current, &annotation)) {
+                    if !existing
+                        .iter()
+                        .any(|current| same_page_annotation(current, &annotation))
+                    {
                         existing.push(annotation);
                     }
                 }
             }
         }
     }
+    Ok(())
 }
 
 fn pdf_rect_for_points(points: &[(f32,f32)], page_rect: [f32;4], rotation: i32) -> Option<[f32;4]> {
@@ -2276,6 +2814,109 @@ fn annotation_to_pdf_objects(ann:&PageAnnotation, page_rect:[f32;4], rotation:i3
     out
 }
 
+/// Registers the on-page textboxes as native PDF annotations. On an untouched page layout,
+/// keep matching source annotations so their appearance and properties survive export.
+pub(crate) fn export_textboxes(
+    doc: &mut lopdf::Document,
+    page: lopdf::ObjectId,
+    annotations: &[&PageAnnotation],
+    target_rect: Option<[f32; 4]>,
+) -> lopdf::Result<()> {
+    use lopdf::{Object, dictionary};
+    let previous = doc
+        .get_dictionary(page)?
+        .get(b"Annots")
+        .ok()
+        .and_then(|value| resolve_obj(doc, value.clone()).as_array().ok().cloned())
+        .unwrap_or_default();
+    let Some((rect, rotation)) = target_rect
+        .map(|rect| (rect, 0))
+        .or_else(|| page_pdf_geometry(doc, page))
+    else {
+        return Ok(());
+    };
+    let (_, display_height) = displayed_page_size(rect, rotation);
+    let mut matched = HashSet::new();
+    let mut retained = Vec::new();
+    let mut removed = HashSet::new();
+    for reference in &previous {
+        let object = resolve_obj(doc, reference.clone());
+        let Ok(annotation) = object.as_dict() else {
+            retained.push(reference.clone());
+            continue;
+        };
+        if !annotation
+            .get(b"Subtype")
+            .and_then(Object::as_name)
+            .is_ok_and(|kind| kind == b"FreeText" || kind == b"Text")
+        {
+            retained.push(reference.clone());
+            continue;
+        }
+        let projection = project_pdf_annotation(doc, annotation, rect, rotation, display_height);
+        let signature = annotation.get(b"LapisSig").and_then(Object::as_str).ok();
+        let same = annotations.iter().enumerate().find(|(i, local)| {
+            !matched.contains(i)
+                && match signature {
+                    Some(signature) => annotation_signature(local).as_bytes() == signature,
+                    None => projection
+                        .iter()
+                        .any(|native| same_page_annotation(local, native)),
+                }
+        });
+        if target_rect.is_none()
+            && let Some((i, _)) = same
+        {
+            matched.insert(i);
+            retained.push(reference.clone());
+        } else if let Ok(id) = reference.as_reference() {
+            removed.insert(id);
+        }
+    }
+    if !removed.is_empty() {
+        retained.retain(|reference| {
+            let object = resolve_obj(doc, reference.clone());
+            let Ok(annotation) = object.as_dict() else {
+                return true;
+            };
+            !(annotation
+                .get(b"Subtype")
+                .and_then(Object::as_name)
+                .is_ok_and(|kind| kind == b"Popup")
+                && annotation
+                    .get(b"Parent")
+                    .and_then(Object::as_reference)
+                    .is_ok_and(|id| removed.contains(&id)))
+        });
+    }
+    for (i, ann) in annotations.iter().enumerate() {
+        if matched.contains(&i) || textbox_plain_text(&ann.text).trim().is_empty() {
+            continue;
+        }
+        for mut exported in annotation_to_pdf_objects(ann, rect, rotation) {
+            let dict = exported.object.as_dict_mut()?;
+            dict.set("P", page);
+            for marker in [b"LapisExported".as_slice(), b"LapisSig", b"LapisKind"] {
+                dict.remove(marker);
+            }
+            if let Some(appearance) = exported.appearance {
+                dict.set("AP", dictionary! { "N" => doc.add_object(appearance) });
+            }
+            retained.push(Object::Reference(doc.add_object(exported.object)));
+        }
+    }
+    let dict = doc.get_dictionary_mut(page)?;
+    if retained == previous {
+        return Ok(());
+    }
+    if retained.is_empty() {
+        dict.remove(b"Annots");
+    } else {
+        dict.set("Annots", retained);
+    }
+    Ok(())
+}
+
 fn export_pdf_annotations(
     incremental: &mut lopdf::IncrementalDocument,
     annotations: &HashMap<u32, Vec<PageAnnotation>>,
@@ -2291,39 +2932,62 @@ fn export_pdf_annotations(
             .ok()
             .and_then(|d| d.get(b"Annots").ok())
             .cloned();
-        let Some((rect, rotation)) = page_pdf_geometry(incremental.get_prev_documents(), page_id) else {
+        let Some((rect, rotation)) = page_pdf_geometry(incremental.get_prev_documents(), page_id)
+        else {
             continue;
         };
         let mut all: Vec<Object> = Vec::new();
         let mut had_lapis_export = false;
+        let mut keep_native = HashSet::new();
+        let mut removed_native = false;
         if let Some(obj) = previous {
-            let obj = resolve_obj(incremental.get_prev_documents(), obj);
+            let doc = incremental.get_prev_documents();
+            let (_, displayed_height) = displayed_page_size(rect, rotation);
+            let obj = resolve_obj(doc, obj);
             if let Ok(items) = obj.as_array() {
                 for item in items {
-                    let dict = resolve_obj(incremental.get_prev_documents(), item.clone());
-                    let dict = dict.as_dict().ok();
-                    let exported = dict
-                        .and_then(|d| d.get(b"LapisExported").ok())
-                        .and_then(|v| v.as_bool().ok())
-                        == Some(true);
-                    let subtype = dict
-                        .and_then(|d| d.get(b"Subtype").ok())
-                        .and_then(|v| v.as_name().ok())
-                        .unwrap_or(b"");
-                    let imported_supported = matches!(subtype, b"Ink" | b"Highlight" | b"FreeText" | b"Text");
-                    if exported || imported_supported {
-                        had_lapis_export = true;
-                    } else {
+                    let object = resolve_obj(doc, item.clone());
+                    let Ok(dict) = object.as_dict() else {
                         all.push(item.clone());
+                        continue;
+                    };
+                    if dict
+                        .get(b"LapisExported")
+                        .and_then(|v| v.as_bool())
+                        .is_ok_and(|v| v)
+                    {
+                        had_lapis_export = true;
+                        continue;
+                    }
+                    let mut projected =
+                        project_pdf_annotation(doc, dict, rect, rotation, displayed_height);
+                    identify_native_projection(dict, item, &mut projected);
+                    let matching: Option<Vec<_>> = projected
+                        .iter()
+                        .map(|native| {
+                            anns.iter()
+                                .position(|local| same_page_annotation(local, native))
+                        })
+                        .collect();
+                    if let Some(matching) = matching {
+                        // Keep the original subtype, author, appearance and other PDF properties.
+                        all.push(item.clone());
+                        keep_native.extend(matching);
+                    } else {
+                        // A projected annotation was edited or removed in Lapis.
+                        removed_native = true;
                     }
                 }
             }
         }
         let new_objects: Vec<PdfAnnotationObject> = anns
             .iter()
+            .enumerate()
+            .filter(|(index, _)| !keep_native.contains(index))
+            .map(|(_, annotation)| annotation)
             .flat_map(|ann| annotation_to_pdf_objects(ann, rect, rotation))
             .collect();
-        if !had_lapis_export && new_objects.is_empty() {
+        if !had_lapis_export && !removed_native && new_objects.is_empty() {
             continue;
         }
         incremental
@@ -2331,10 +2995,17 @@ fn export_pdf_annotations(
             .map_err(|e| e.to_string())?;
         for mut exported in new_objects {
             if let Some(appearance) = exported.appearance.take() {
-                let appearance_id = incremental.new_document.add_object(Object::Stream(appearance));
-                exported.object.as_dict_mut().map_err(|e| e.to_string())?.set(
-                    "AP", lopdf::dictionary! { "N" => Object::Reference(appearance_id) }
-                );
+                let appearance_id = incremental
+                    .new_document
+                    .add_object(Object::Stream(appearance));
+                exported
+                    .object
+                    .as_dict_mut()
+                    .map_err(|e| e.to_string())?
+                    .set(
+                        "AP",
+                        lopdf::dictionary! { "N" => Object::Reference(appearance_id) },
+                    );
             }
             let id = incremental.new_document.add_object(exported.object);
             all.push(Object::Reference(id));
@@ -2433,27 +3104,28 @@ fn parse_slide_header(line: &str) -> Option<(u32, Option<&str>)> {
     None
 }
 
-fn parse_lapis_header(line: &str) -> Option<u32> {
+fn parse_lapis_header(line: &str, marked_pages: bool) -> Option<u32> {
     let rest = line
         .trim()
         .strip_prefix('#')?
         .trim_start_matches('#')
         .trim_start();
-    rest.strip_prefix("Slide ")?
-        .trim()
-        .parse()
-        .ok()
-        .filter(|&n| n > 0)
+    let number = if marked_pages {
+        rest.strip_prefix("Page ")?
+            .strip_suffix(" <!-- lapis-page -->")?
+    } else {
+        rest.strip_prefix("Slide ")?
+    };
+    number.trim().parse().ok().filter(|&n| n > 0)
 }
 
 /// Imports notes from a `.txt` or `.md` file, mapping each section to its slide number.
 /// `max_pages` bounds the page numbers so out-of-range slides are ignored safely.
 pub fn import_notes_from_file(path: &Path, max_pages: u32) -> io::Result<HashMap<u32, String>> {
     let text = fs::read_to_string(path)?;
-    let strict = text
-        .lines()
-        .next()
-        .is_some_and(|l| l.starts_with("<!-- Notes exported from Lapis"));
+    let first_line = text.lines().next().unwrap_or_default();
+    let strict = first_line.starts_with("<!-- Notes exported from Lapis");
+    let marked_pages = first_line.starts_with("<!-- Notes exported from Lapis (page markers):");
 
     let mut imported: HashMap<u32, String> = HashMap::new();
     let mut current_page: Option<u32> = None;
@@ -2461,8 +3133,8 @@ pub fn import_notes_from_file(path: &Path, max_pages: u32) -> io::Result<HashMap
 
     let flush_note = |page: Option<u32>, buf: &mut String, map: &mut HashMap<u32, String>| {
         if let Some(p) = page {
-            let trimmed = buf.trim();
-            if !trimmed.is_empty() && (max_pages == 0 || p <= max_pages) {
+            let trimmed = buf.trim_matches(['\n', '\r']);
+            if !trimmed.trim().is_empty() && (max_pages == 0 || p <= max_pages) {
                 map.entry(p)
                     .and_modify(|existing| {
                         existing.push_str("\n\n");
@@ -2476,7 +3148,7 @@ pub fn import_notes_from_file(path: &Path, max_pages: u32) -> io::Result<HashMap
 
     for line in text.lines() {
         let hdr = if strict {
-            parse_lapis_header(line).map(|n| (n, None))
+            parse_lapis_header(line, marked_pages).map(|n| (n, None))
         } else {
             parse_slide_header(line)
         };
@@ -2513,633 +3185,21 @@ pub fn export_raw_notes_md(
         .collect();
     sorted_notes.sort_unstable_by_key(|&(page, _)| page);
 
-    writeln!(writer, "<!-- Notes exported from Lapis: {} -->\n", pdf_name)?;
+    writeln!(
+        writer,
+        "<!-- Notes exported from Lapis (page markers): {} -->\n",
+        pdf_name
+    )?;
 
     for (i, (page, content)) in sorted_notes.iter().enumerate() {
         if i > 0 {
             writeln!(writer)?;
         }
-        writeln!(writer, "# Slide {}\n", page)?;
-        writeln!(writer, "{}", content.trim())?;
+        writeln!(writer, "# Page {page} <!-- lapis-page -->\n")?;
+        writeln!(writer, "{}", content.trim_matches(['\n', '\r']))?;
     }
 
     writer.flush()
-}
-
-// Convert LaTeX expressions to Unicode math symbols, superscripts, and subscripts.
-pub fn format_latex_expr(expr: &str) -> String {
-    let mut s = expr.trim().to_string();
-
-    // Convert \frac{a}{b} to (a/b).
-    while let Some(pos) = s.find("\\frac{") {
-        let after_num = &s[pos + 6..];
-        if let Some(close_num) = after_num.find('}') {
-            let num = &after_num[..close_num];
-            let rest = &after_num[close_num + 1..];
-            if let Some(after_den) = rest.strip_prefix('{')
-                && let Some(close_den) = after_den.find('}')
-            {
-                let den = &after_den[..close_den];
-                let replacement = format!("({}/{})", num, den);
-                let total_len = 6 + close_num + 1 + 1 + close_den + 1;
-                s.replace_range(pos..pos + total_len, &replacement);
-                continue;
-            }
-        }
-        break;
-    }
-
-    // Convert \sqrt{x} to √(x).
-    while let Some(pos) = s.find("\\sqrt{") {
-        let after = &s[pos + 6..];
-        if let Some(close) = after.find('}') {
-            let inner = &after[..close];
-            let replacement = format!("√({})", inner);
-            s.replace_range(pos..pos + 6 + close + 1, &replacement);
-        } else {
-            break;
-        }
-    }
-
-    // Convert common LaTeX text and font commands.
-    for prefix in ["\\text{", "\\mathrm{", "\\mathbf{", "\\mathcal{"] {
-        while let Some(pos) = s.find(prefix) {
-            let plen = prefix.len();
-            let after = &s[pos + plen..];
-            if let Some(close) = after.find('}') {
-                let inner = after[..close].to_string();
-                s.replace_range(pos..pos + plen + close + 1, &inner);
-            } else {
-                break;
-            }
-        }
-    }
-
-    // Convert common LaTeX accents and vector commands.
-    for (cmd, comb) in [
-        ("\\overline{", '\u{0305}'),
-        ("\\bar{", '\u{0304}'),
-        ("\\vec{", '\u{20D7}'),
-        ("\\hat{", '\u{0302}'),
-        ("\\tilde{", '\u{0303}'),
-        ("\\dot{", '\u{0307}'),
-        ("\\ddot{", '\u{0308}'),
-    ] {
-        while let Some(pos) = s.find(cmd) {
-            let clen = cmd.len();
-            let after = &s[pos + clen..];
-            if let Some(close) = after.find('}') {
-                let inner = &after[..close];
-                let mut rep = String::new();
-                for ch in inner.chars() {
-                    rep.push(ch);
-                    rep.push(comb);
-                }
-                s.replace_range(pos..pos + clen + close + 1, &rep);
-            } else {
-                break;
-            }
-        }
-    }
-
-    const LATEX_SYMBOLS: &[(&str, &str)] = &[
-        // Insiemi numerici (Blackboard bold)
-        ("\\mathbb{R}", "ℝ"),
-        ("\\mathbb{N}", "ℕ"),
-        ("\\mathbb{Z}", "ℤ"),
-        ("\\mathbb{Q}", "ℚ"),
-        ("\\mathbb{C}", "ℂ"),
-        ("\\mathbb{P}", "ℙ"),
-        ("\\mathbb{E}", "𝔼"),
-        ("\\mathbb{F}", "𝔽"),
-        ("\\mathbb{1}", "𝟙"),
-        ("\\Re", "ℜ"),
-        ("\\Im", "ℑ"),
-        ("\\ell", "ℓ"),
-        ("\\hbar", "ℏ"),
-        ("\\wp", "℘"),
-        ("\\aleph", "ℵ"),
-        // Frecce e logica
-        ("\\Longleftrightarrow", "⟺"),
-        ("\\Leftrightarrow", "⇔"),
-        ("\\longrightarrow", "⟶"),
-        ("\\Longrightarrow", "⟹"),
-        ("\\longleftarrow", "⟵"),
-        ("\\Longleftarrow", "⟸"),
-        ("\\longmapsto", "⟼"),
-        ("\\leftrightarrow", "↔"),
-        ("\\rightleftharpoons", "⇌"),
-        ("\\hookrightarrow", "↪"),
-        ("\\hookleftarrow", "↩"),
-        ("\\twoheadrightarrow", "↠"),
-        ("\\rightarrow", "→"),
-        ("\\Rightarrow", "⇒"),
-        ("\\leftarrow", "←"),
-        ("\\Leftarrow", "⇐"),
-        ("\\uparrow", "↑"),
-        ("\\Uparrow", "⇑"),
-        ("\\downarrow", "↓"),
-        ("\\Downarrow", "⇓"),
-        ("\\updownarrow", "↕"),
-        ("\\nearrow", "↗"),
-        ("\\searrow", "↘"),
-        ("\\swarrow", "↙"),
-        ("\\nwarrow", "↖"),
-        ("\\mapsto", "↦"),
-        ("\\implies", "⇒"),
-        ("\\impliedby", "⇐"),
-        ("\\iff", "⇔"),
-        ("\\to", "→"),
-        ("\\gets", "←"),
-        // Quantificatori e operatori logici
-        ("\\forall", "∀"),
-        ("\\exists", "∃"),
-        ("\\nexists", "∄"),
-        ("\\therefore", "∴"),
-        ("\\because", "∵"),
-        ("\\land", "∧"),
-        ("\\wedge", "∧"),
-        ("\\bigwedge", "⋀"),
-        ("\\lor", "∨"),
-        ("\\vee", "∨"),
-        ("\\bigvee", "⋁"),
-        ("\\neg", "¬"),
-        ("\\lnot", "¬"),
-        ("\\top", "⊤"),
-        ("\\bot", "⊥"),
-        ("\\vdash", "⊢"),
-        ("\\models", "⊨"),
-        // Insiemi e relazioni
-        ("\\subseteq", "⊆"),
-        ("\\supseteq", "⊇"),
-        ("\\subsetneq", "⊊"),
-        ("\\supsetneq", "⊋"),
-        ("\\nsubseteq", "⊈"),
-        ("\\nsupseteq", "⊉"),
-        ("\\subset", "⊂"),
-        ("\\supset", "⊃"),
-        ("\\emptyset", "∅"),
-        ("\\varnothing", "∅"),
-        ("\\notin", "∉"),
-        ("\\in", "∈"),
-        ("\\ni", "∋"),
-        ("\\bigcup", "⋃"),
-        ("\\bigcap", "⋂"),
-        ("\\bigsqcup", "⨆"),
-        ("\\bigoplus", "⨁"),
-        ("\\bigotimes", "⨂"),
-        ("\\cup", "∪"),
-        ("\\cap", "∩"),
-        ("\\setminus", "∖"),
-        // Analysis and calculation.
-        ("\\iiint", "∭"),
-        ("\\iint", "∬"),
-        ("\\oint", "∮"),
-        ("\\int", "∫"),
-        ("\\sum", "∑"),
-        ("\\prod", "∏"),
-        ("\\coprod", "∐"),
-        ("\\partial", "∂"),
-        ("\\nabla", "∇"),
-        ("\\infty", "∞"),
-        ("\\infinity", "∞"),
-        ("\\sqrt[3]", "∛"),
-        ("\\sqrt[4]", "∜"),
-        ("\\sqrt", "√"),
-        ("\\lim", "lim"),
-        ("\\sup", "sup"),
-        ("\\inf", "inf"),
-        ("\\max", "max"),
-        ("\\min", "min"),
-        ("\\det", "det"),
-        ("\\dim", "dim"),
-        ("\\ker", "ker"),
-        ("\\deg", "deg"),
-        ("\\sin", "sin"),
-        ("\\cos", "cos"),
-        ("\\tan", "tan"),
-        ("\\arcsin", "arcsin"),
-        ("\\arccos", "arccos"),
-        ("\\arctan", "arctan"),
-        ("\\sinh", "sinh"),
-        ("\\cosh", "cosh"),
-        ("\\tanh", "tanh"),
-        ("\\log", "log"),
-        ("\\ln", "ln"),
-        ("\\exp", "exp"),
-        // Confronti ed equivalenze
-        ("\\approxeq", "≊"),
-        ("\\approx", "≈"),
-        ("\\simeq", "≃"),
-        ("\\cong", "≅"),
-        ("\\equiv", "≡"),
-        ("\\not\\equiv", "≢"),
-        ("\\propto", "∝"),
-        ("\\sim", "∼"),
-        ("\\asymp", "≍"),
-        ("\\leqslant", "⩽"),
-        ("\\geqslant", "⩾"),
-        ("\\leq", "≤"),
-        ("\\geq", "≥"),
-        ("\\le", "≤"),
-        ("\\ge", "≥"),
-        ("\\neq", "≠"),
-        ("\\ne", "≠"),
-        ("\\ll", "≪"),
-        ("\\gg", "≫"),
-        ("\\prec", "≺"),
-        ("\\succ", "≻"),
-        ("\\preceq", "≼"),
-        ("\\succeq", "≽"),
-        ("\\perp", "⊥"),
-        ("\\parallel", "∥"),
-        ("\\mid", "∣"),
-        ("\\nmid", "∤"),
-        // Operatori binari e delimitatori
-        ("\\otimes", "⊗"),
-        ("\\oplus", "⊕"),
-        ("\\ominus", "⊖"),
-        ("\\odot", "⊙"),
-        ("\\circ", "∘"),
-        ("\\bullet", "∙"),
-        ("\\times", "×"),
-        ("\\div", "÷"),
-        ("\\cdot", "·"),
-        ("\\pm", "±"),
-        ("\\mp", "∓"),
-        ("\\star", "⋆"),
-        ("\\ast", "∗"),
-        ("\\langle", "⟨"),
-        ("\\rangle", "⟩"),
-        ("\\lceil", "⌈"),
-        ("\\rceil", "⌉"),
-        ("\\lfloor", "⌊"),
-        ("\\rfloor", "⌋"),
-        ("\\ldots", "…"),
-        ("\\cdots", "⋯"),
-        ("\\vdots", "⋮"),
-        ("\\ddots", "⋱"),
-        ("\\prime", "′"),
-        ("\\degree", "°"),
-        ("\\circ", "°"),
-        ("\\triangle", "△"),
-        ("\\square", "□"),
-        ("\\diamond", "⋄"),
-        ("\\angle", "∠"),
-        // Alfabeto greco
-        ("\\varepsilon", "ε"),
-        ("\\epsilon", "ϵ"),
-        ("\\vartheta", "ϑ"),
-        ("\\theta", "θ"),
-        ("\\Theta", "Θ"),
-        ("\\varpi", "ϖ"),
-        ("\\pi", "π"),
-        ("\\Pi", "Π"),
-        ("\\varrho", "ϱ"),
-        ("\\rho", "ρ"),
-        ("\\varsigma", "ς"),
-        ("\\sigma", "σ"),
-        ("\\Sigma", "Σ"),
-        ("\\varphi", "φ"),
-        ("\\phi", "ϕ"),
-        ("\\Phi", "Φ"),
-        ("\\alpha", "α"),
-        ("\\beta", "β"),
-        ("\\gamma", "γ"),
-        ("\\Gamma", "Γ"),
-        ("\\delta", "δ"),
-        ("\\Delta", "Δ"),
-        ("\\zeta", "ζ"),
-        ("\\eta", "η"),
-        ("\\iota", "ι"),
-        ("\\kappa", "κ"),
-        ("\\lambda", "λ"),
-        ("\\Lambda", "Λ"),
-        ("\\mu", "μ"),
-        ("\\nu", "ν"),
-        ("\\xi", "ξ"),
-        ("\\Xi", "Ξ"),
-        ("\\tau", "τ"),
-        ("\\upsilon", "υ"),
-        ("\\Upsilon", "Υ"),
-        ("\\chi", "χ"),
-        ("\\psi", "ψ"),
-        ("\\Psi", "Ψ"),
-        ("\\omega", "ω"),
-        ("\\Omega", "Ω"),
-        ("\\left(", "("),
-        ("\\right)", ")"),
-        ("\\left[", "["),
-        ("\\right]", "]"),
-        ("\\left\\{", "{"),
-        ("\\right\\}", "}"),
-        ("\\left|", "|"),
-        ("\\right|", "|"),
-        ("\\,", " "),
-        ("\\;", " "),
-        ("\\quad", "  "),
-        ("\\qquad", "    "),
-    ];
-
-    for &(cmd, sym) in LATEX_SYMBOLS {
-        s = s.replace(cmd, sym);
-    }
-
-    // Converte ^ e _ in apici e pedici Unicode
-    let chars: Vec<char> = s.chars().collect();
-    let mut out = String::with_capacity(s.len());
-    let mut i = 0;
-
-    let to_super = |c: char| -> Option<char> {
-        match c {
-            '0' => Some('⁰'),
-            '1' => Some('¹'),
-            '2' => Some('²'),
-            '3' => Some('³'),
-            '4' => Some('⁴'),
-            '5' => Some('⁵'),
-            '6' => Some('⁶'),
-            '7' => Some('⁷'),
-            '8' => Some('⁸'),
-            '9' => Some('⁹'),
-            '+' => Some('⁺'),
-            '-' => Some('⁻'),
-            '=' => Some('⁼'),
-            '(' => Some('⁽'),
-            ')' => Some('⁾'),
-            'n' => Some('ⁿ'),
-            'i' => Some('ⁱ'),
-            'T' => Some('ᵀ'),
-            _ => None,
-        }
-    };
-
-    let to_sub = |c: char| -> Option<char> {
-        match c {
-            '0' => Some('₀'),
-            '1' => Some('₁'),
-            '2' => Some('₂'),
-            '3' => Some('₃'),
-            '4' => Some('₄'),
-            '5' => Some('₅'),
-            '6' => Some('₆'),
-            '7' => Some('₇'),
-            '8' => Some('₈'),
-            '9' => Some('₉'),
-            '+' => Some('₊'),
-            '-' => Some('₋'),
-            '=' => Some('₌'),
-            '(' => Some('₍'),
-            ')' => Some('₎'),
-            'a' => Some('ₐ'),
-            'e' => Some('ₑ'),
-            'i' => Some('ᵢ'),
-            'j' => Some('ⱼ'),
-            'k' => Some('ₖ'),
-            'm' => Some('ₘ'),
-            'n' => Some('ₙ'),
-            'o' => Some('ₒ'),
-            'p' => Some('ₚ'),
-            'r' => Some('ᵣ'),
-            's' => Some('ₛ'),
-            't' => Some('ₜ'),
-            'u' => Some('ᵤ'),
-            'v' => Some('ᵥ'),
-            'x' => Some('ₓ'),
-            _ => None,
-        }
-    };
-
-    while i < chars.len() {
-        if (chars[i] == '^' || chars[i] == '_') && i + 1 < chars.len() {
-            let is_sup = chars[i] == '^';
-            if chars[i + 1] == '{' {
-                if let Some(close_offset) = chars[i + 2..].iter().position(|&c| c == '}') {
-                    let slice = &chars[i + 2..i + 2 + close_offset];
-                    let mapped: Option<String> = slice
-                        .iter()
-                        .copied()
-                        .map(|c| if is_sup { to_super(c) } else { to_sub(c) })
-                        .collect();
-                    if let Some(conv) = mapped {
-                        out.push_str(&conv);
-                    } else {
-                        out.push(chars[i]);
-                        out.push('(');
-                        for &c in slice {
-                            out.push(c);
-                        }
-                        out.push(')');
-                    }
-                    i += 2 + close_offset + 1;
-                    continue;
-                }
-            } else {
-                let next_c = chars[i + 1];
-                if let Some(conv) = if is_sup {
-                    to_super(next_c)
-                } else {
-                    to_sub(next_c)
-                } {
-                    out.push(conv);
-                    i += 2;
-                    continue;
-                }
-            }
-        }
-        out.push(chars[i]);
-        i += 1;
-    }
-
-    out.replace(['{', '}'], "").replace(':', "∶")
-}
-
-/// Prepare notes for Preview, using the same card boundaries as the trainer.
-pub fn preprocess_notes_preview(markdown: &str) -> String {
-    fn quote(out: &mut String, text: &str) {
-        for line in text.trim_matches('\n').lines() {
-            out.push_str("> ");
-            out.push_str(line);
-            out.push('\n');
-        }
-    }
-
-    if !markdown.contains("::") && !markdown.contains("Q:") && !markdown.contains("D:") {
-        return preprocess_markdown_view(markdown);
-    }
-    let cards = flashcard_spans(0, markdown);
-    if cards.is_empty() {
-        return preprocess_markdown_view(markdown);
-    }
-    let mut out = String::with_capacity(markdown.len() + 128);
-    let mut pos = 0;
-    for (span, card, inline) in cards {
-        out.push_str(&preprocess_markdown_view(&markdown[pos..span.start]));
-        out.push('\n');
-        // Prepare math and code before adding the blockquote prefix.
-        let front = preprocess_markdown_view(&card.front);
-        let back = preprocess_markdown_view(&card.back);
-        if inline {
-            // Avoid nesting emphasis around an already formatted title.
-            let front = front.trim();
-            if !front.contains(['*', '_', '\n']) {
-                quote(&mut out, &format!("**{front}**  "));
-            } else {
-                quote(&mut out, &format!("{front}  "));
-            }
-        } else {
-            out.push_str("> **Domanda**  \n");
-            quote(&mut out, &front);
-            out.push_str(">\n> **Risposta**  \n");
-        }
-        // Separate the answer from the title, including fenced code and display math.
-        out.push_str(">\n");
-        quote(&mut out, &back);
-        out.push('\n');
-        pos = span.end;
-    }
-    out.push_str(&preprocess_markdown_view(&markdown[pos..]));
-    out
-}
-
-/// Fence language names unknown to the bundled syntax set, mapped to the closest syntax it has
-/// (e.g. TypeScript -> JavaScript). Only used for on-screen rendering, never for exports.
-fn code_fence_alias(lang: &str) -> Option<&'static str> {
-    Some(match lang.to_ascii_lowercase().as_str() {
-        "ts" | "typescript" | "tsx" | "jsx" | "mjs" | "cjs" | "node" | "vue" | "svelte" => "js",
-        "json5" | "jsonc" => "json",
-        "kt" | "kts" | "kotlin" => "java",
-        "csharp" | "c#" => "cs",
-        "golang" => "go",
-        "python3" | "py3" => "py",
-        "c++" | "cc" | "cxx" | "hpp" | "hxx" | "cuda" | "cu" => "cpp",
-        "shell" | "console" | "zsh" | "fish" | "ksh" | "dockerfile" => "sh",
-        "scss" | "sass" | "less" => "css",
-        "svg" | "xhtml" | "xaml" => "xml",
-        "postgres" | "postgresql" | "mysql" | "sqlite" | "plsql" | "tsql" => "sql",
-        "octave" => "matlab",
-        _ => return None,
-    })
-}
-
-/// Rewrites the language of fenced code blocks through [`code_fence_alias`].
-fn alias_code_fences(markdown: &str) -> String {
-    let mut out = String::with_capacity(markdown.len());
-    let mut in_code_block = false;
-    for line in markdown.split_inclusive('\n') {
-        let body = line.trim_end_matches(['\r', '\n']);
-        let eol = &line[body.len()..];
-        let rest = body.trim_start();
-        if rest.starts_with("```") && (in_code_block || !rest.trim_start_matches('`').contains('`')) {
-            in_code_block = !in_code_block;
-            if in_code_block {
-                let indent = &body[..body.len() - rest.len()];
-                let ticks = rest.chars().take_while(|&c| c == '`').count();
-                let lang = rest[ticks..]
-                    .trim()
-                    .split(|c: char| c.is_whitespace() || c == ',' || c == '{')
-                    .next()
-                    .unwrap_or("");
-                if let Some(alias) = code_fence_alias(lang) {
-                    out.push_str(indent);
-                    out.push_str(&"`".repeat(ticks));
-                    out.push_str(alias);
-                    out.push_str(eol);
-                    continue;
-                }
-            }
-        }
-        out.push_str(line);
-    }
-    out
-}
-
-/// Markdown preparation for on-screen rendering: math preprocessing plus code-fence language
-/// aliases, so more programming languages get syntax highlighting.
-pub fn preprocess_markdown_view(markdown: &str) -> String {
-    alias_code_fences(&preprocess_markdown_math_impl(markdown, true))
-}
-
-// Convert display and inline math into styled Markdown for egui_commonmark.
-
-pub fn preprocess_markdown_math(markdown: &str) -> String {
-    preprocess_markdown_math_impl(markdown, false)
-}
-
-fn preprocess_markdown_math_impl(markdown: &str, escape_shell: bool) -> String {
-    fn push_literal(out: &mut String, text: &str, escape_shell: bool) {
-        if !escape_shell {
-            out.push_str(text);
-            return;
-        }
-        for (i, ch) in text.char_indices() {
-            if ch == '$' && text[i..].starts_with("$@") {
-                let escapes = text.as_bytes()[..i].iter().rev().take_while(|&&b| b == b'\\').count();
-                if escapes % 2 == 0 {
-                    out.push('\\');
-                }
-            }
-            out.push(ch);
-        }
-    }
-
-    let mut result = String::with_capacity(markdown.len() + 64);
-    let mut pos = 0;
-    for range in code_and_math_ranges(markdown) {
-        push_literal(&mut result, &markdown[pos..range.start], escape_shell);
-        let span = &markdown[range.clone()];
-        if span.starts_with("$$") {
-            let formatted = format_latex_expr(&span[2..span.len() - 2]);
-            result.push_str(&format!("\n\n**`{}`**\n\n", formatted));
-        } else if span.starts_with('$') {
-            let formatted = format_latex_expr(&span[1..span.len() - 1]);
-            result.push_str(&format!("`{}`", formatted));
-        } else {
-            result.push_str(span);
-        }
-        pos = range.end;
-    }
-    push_literal(&mut result, &markdown[pos..], escape_shell);
-
-    let mut final_out = String::with_capacity(result.len());
-    let mut fence: Option<(char, usize)> = None;
-    let lines: Vec<&str> = result.lines().collect();
-    for (line_idx, &line) in lines.iter().enumerate() {
-        let trimmed = line.trim();
-        if let Some(marker) = trimmed.chars().next().filter(|c| *c == '`' || *c == '~') {
-            let run = trimmed.chars().take_while(|&c| c == marker).count();
-            if let Some((open, len)) = fence {
-                if marker == open && run >= len && trimmed[run..].trim().is_empty() {
-                    fence = None;
-                    final_out.push_str(line);
-                    final_out.push('\n');
-                    continue;
-                }
-            } else if run >= 3 && (marker != '`' || !trimmed[run..].contains('`')) {
-                fence = Some((marker, run));
-            }
-        }
-        final_out.push_str(line);
-        if fence.is_some() {
-            final_out.push('\n');
-            continue;
-        }
-
-        let is_blockquote = trimmed.starts_with('>');
-        let next_is_blockquote = lines
-            .get(line_idx + 1)
-            .is_some_and(|next| next.trim().starts_with('>'));
-
-        if is_blockquote && !next_is_blockquote {
-            final_out.push_str("\n\n");
-        } else if !trimmed.is_empty() && !is_blockquote {
-            final_out.push_str("  \n");
-        } else {
-            final_out.push('\n');
-        }
-    }
-
-    final_out
 }
 
 /// Shifts all page-indexed maps (`notes`, `annotations`, `blank_pages`) when a blank page
@@ -3175,463 +3235,6 @@ pub fn shift_doc_data_on_insert(
     }
     new_blanks.insert(inserted_page);
     *blank_pages = new_blanks;
-}
-
-/// Decimates jittery micro-points and applies one iteration of Chaikin's corner-cutting
-/// B-spline smoothing so trackpad/mouse freehand strokes look crisp and calligraphic.
-pub fn smooth_freehand_points(raw: &[(f32, f32)]) -> Vec<(f32, f32)> {
-    if raw.len() <= 2 {
-        return raw.to_vec();
-    }
-
-    // 1. Radial distance decimation (removes stationary trackpad jitter)
-    let mut filtered = Vec::with_capacity(raw.len());
-    filtered.push(raw[0]);
-    for &pt in &raw[1..] {
-        let &(lx, ly) = filtered.last().unwrap();
-        if (pt.0 - lx).hypot(pt.1 - ly) >= 0.0022 {
-            filtered.push(pt);
-        }
-    }
-    if let Some(&last) = raw.last()
-        && filtered.last() != Some(&last)
-    {
-        filtered.push(last);
-    }
-    if filtered.len() <= 2 {
-        return filtered;
-    }
-
-    // 2. Chaikin 1/4 - 3/4 corner cutting
-    let mut smoothed = Vec::with_capacity(filtered.len() * 2);
-    smoothed.push(filtered[0]);
-    for pair in filtered.windows(2) {
-        let (x0, y0) = pair[0];
-        let (x1, y1) = pair[1];
-        let q = (0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1);
-        let r = (0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1);
-        smoothed.push(q);
-        smoothed.push(r);
-    }
-    smoothed.push(*filtered.last().unwrap());
-    smoothed
-}
-#[derive(Debug, Clone)]
-pub struct Flashcard {
-    pub page: u32,
-    pub front: String,
-    pub back: String,
-}
-
-/// Parses all slide notes to extract flashcards using either:
-/// 1. Inline syntax: `Concept :: Definition`
-/// 2. Multi-line block syntax: `Q: Question...` followed by `A: Answer...`
-pub fn extract_flashcards_from_notes(notes: &HashMap<u32, String>) -> Vec<Flashcard> {
-    let mut cards = Vec::new();
-    let mut sorted_pages: Vec<u32> = notes.keys().copied().collect();
-    sorted_pages.sort_unstable();
-
-    for page in sorted_pages {
-        if let Some(content) = notes.get(&page) {
-            cards.extend(extract_flashcards_from_page(page, content));
-        }
-    }
-
-    cards
-}
-
-/// Removes a Markdown list marker (`- `, `* `, `+ `) at the start of a line. A `*` that is part of
-/// the text (`*args`, `**Term**`, `A*`) is never touched.
-fn strip_list_marker(line: &str) -> &str {
-    let mut t = line.trim();
-    while let Some(rest) = ["- ", "* ", "+ "].iter().find_map(|m| t.strip_prefix(m)) {
-        t = rest.trim_start();
-    }
-    t
-}
-
-/// `**Term**` / `*Term*` -> `Term`, only when the emphasis wraps the whole title and nothing inside
-/// it uses `*`; any other asterisk belongs to the title and is kept.
-fn strip_title_emphasis(title: &str) -> &str {
-    let t = title.trim();
-    for m in ["***", "**", "*"] {
-        if t.len() > 2 * m.len() && t.starts_with(m) && t.ends_with(m) {
-            let inner = t[m.len()..t.len() - m.len()].trim();
-            if !inner.is_empty() && !inner.contains('*') {
-                return inner;
-            }
-        }
-    }
-    t
-}
-
-/// Byte ranges of `text` that hold code (fenced blocks, inline code) or LaTeX (`$$…$$`, `$…$`).
-/// Sorted and disjoint. Inline math follows the rules of [`preprocess_markdown_math`]; an
-/// unclosed fence runs to the end, as in Markdown, while unclosed math is plain text.
-pub fn code_and_math_ranges(text: &str) -> Vec<std::ops::Range<usize>> {
-    fn line_end(text: &str, pos: usize) -> usize {
-        text[pos..].find('\n').map_or(text.len(), |p| pos + p + 1)
-    }
-    /// End of the fenced block opening at the line starting at `start`, if there is one.
-    fn fence_end(text: &str, start: usize) -> Option<usize> {
-        let first_end = line_end(text, start);
-        let opening = text[start..first_end].trim_start();
-        let marker = opening.chars().next().filter(|c| *c == '`' || *c == '~')?;
-        let run = opening.chars().take_while(|&c| c == marker).count();
-        if run < 3 || (marker == '`' && opening[run..].contains('`')) {
-            return None;
-        }
-        let mut pos = first_end;
-        while pos < text.len() {
-            let end = line_end(text, pos);
-            let closing = text[pos..end].trim_start();
-            let len = closing.chars().take_while(|&c| c == marker).count();
-            if len >= run && closing[len..].trim().is_empty() {
-                return Some(end);
-            }
-            pos = end;
-        }
-        Some(text.len())
-    }
-    /// End of the first run of exactly `run` backticks in `from..limit`.
-    fn closing_backticks(bytes: &[u8], from: usize, limit: usize, run: usize) -> Option<usize> {
-        let mut j = from;
-        while j < limit {
-            if bytes[j] == b'`' {
-                let mut k = j;
-                while k < limit && bytes[k] == b'`' {
-                    k += 1;
-                }
-                if k - j == run {
-                    return Some(k);
-                }
-                j = k;
-            } else {
-                j += 1;
-            }
-        }
-        None
-    }
-
-    let bytes = text.as_bytes();
-    let mut ranges = Vec::new();
-    let mut i = 0;
-    let mut at_line_start = true;
-    while i < bytes.len() {
-        if at_line_start {
-            at_line_start = false;
-            if let Some(end) = fence_end(text, i) {
-                ranges.push(i..end);
-                i = end;
-                at_line_start = true;
-                continue;
-            }
-        }
-        match bytes[i] {
-            b'\n' => {
-                at_line_start = true;
-                i += 1;
-            }
-            b'\\' if matches!(bytes.get(i + 1), Some(b'$' | b'\\' | b'`')) => i += 2,
-            b'`' => {
-                let run = bytes[i..].iter().take_while(|&&b| b == b'`').count();
-                match closing_backticks(bytes, i + run, line_end(text, i), run) {
-                    Some(end) => {
-                        ranges.push(i..end);
-                        i = end;
-                    }
-                    None => i += run,
-                }
-            }
-            b'$' if text[i..].starts_with("$@") => i += 2,
-            b'$' if text[i..].starts_with("$$") => match text[i + 2..].find("$$") {
-                Some(p) => {
-                    let end = i + 2 + p + 2;
-                    ranges.push(i..end);
-                    i = end;
-                }
-                None => i += 2,
-            },
-            b'$' => {
-                let after = i + 1;
-                let closing = text[after..line_end(text, i)]
-                    .find(['$', '`']).map(|p| after + p)
-                    .filter(|&p| bytes[p] == b'$' && !text[p..].starts_with("$@")
-                        && bytes[..p].iter().rev().take_while(|&&b| b == b'\\').count() % 2 == 0);
-                match closing {
-                    Some(close)
-                        if close > after
-                            && !text[after..close].starts_with(' ')
-                            && !text[after..close].ends_with(' ') =>
-                    {
-                        ranges.push(i..close + 1);
-                        i = close + 1;
-                    }
-                    _ => i += 1,
-                }
-            }
-            _ => i += 1,
-        }
-    }
-    ranges
-}
-
-/// Whether byte offset `byte` lies inside one of the sorted, disjoint `ranges`.
-pub fn in_ranges(ranges: &[std::ops::Range<usize>], byte: usize) -> bool {
-    let idx = ranges.partition_point(|r| r.end <= byte);
-    ranges.get(idx).is_some_and(|r| r.start <= byte)
-}
-
-/// Offset in `hay` of the first `needle` outside code and math. `base` is `hay`'s offset in the note.
-fn find_outside(
-    hay: &str,
-    base: usize,
-    needle: &str,
-    skip: &[std::ops::Range<usize>],
-) -> Option<usize> {
-    hay.match_indices(needle)
-        .map(|(i, _)| i)
-        .find(|&i| !in_ranges(skip, base + i))
-}
-
-/// Whether a note contains at least one flashcard (cheap pre-check; runs every frame).
-pub fn page_has_flashcards(content: &str) -> bool {
-    (content.contains("::") || content.contains("Q:") || content.contains("D:"))
-        && !extract_flashcards_from_page(0, content).is_empty()
-}
-
-fn extract_flashcards_from_page(page: u32, content: &str) -> Vec<Flashcard> {
-    flashcard_spans(page, content)
-        .into_iter()
-        .map(|(_, card, _)| card)
-        .collect()
-}
-
-// The span covers the original source; the bool distinguishes inline and Q/A cards.
-fn flashcard_spans(page: u32, content: &str) -> Vec<(std::ops::Range<usize>, Flashcard, bool)> {
-    let mut cards = Vec::new();
-    // Code and math never produce cards; offsets let us tell where a marker sits.
-    let skip = code_and_math_ranges(content);
-    let mut offset = 0;
-    let mut lines = content
-        .split_inclusive('\n')
-        .map(|l| {
-            let start = offset;
-            offset += l.len();
-            (start, l)
-        })
-        .peekable();
-    while let Some((line_off, raw_line)) = lines.next() {
-        let trimmed = strip_list_marker(raw_line);
-        // `trimmed` is a subslice of `raw_line`.
-        let base = line_off + (trimmed.as_ptr() as usize - raw_line.as_ptr() as usize);
-
-        let question_start = if !in_ranges(&skip, base) {
-            trimmed.strip_prefix("Q:")
-                .or_else(|| trimmed.strip_prefix("**Q:**"))
-                .or_else(|| trimmed.strip_prefix("D:"))
-        } else {
-            None
-        };
-        // Inline cards must not split a multiline math or code span.
-        let line_end = line_off + raw_line.len();
-        let first = skip.partition_point(|r| r.end <= line_off);
-        let crosses_line = skip[first..]
-            .iter()
-            .take_while(|r| r.start < line_end)
-            .any(|r| r.start < line_off || r.end > line_end);
-        if !crosses_line && let Some(p) = find_outside(trimmed, base, "::", &skip) {
-            let f = strip_title_emphasis(&trimmed[..p]);
-            let b = trimmed[p + 2..].trim();
-            if !f.is_empty() && !b.is_empty() {
-                cards.push((
-                    line_off..line_end,
-                    Flashcard { page, front: f.to_string(), back: b.to_string() },
-                    true,
-                ));
-                continue;
-            }
-        }
-
-        // 2. Check `Q: ...` / `A: ...` block syntax
-        if let Some(q_start) = question_start {
-            let mut end = line_off + raw_line.len();
-            let mut question = q_start.trim().to_string();
-            let mut answer = String::new();
-            let mut in_answer = false;
-
-            while let Some(&(next_off, next_raw)) = lines.peek() {
-                let next_trim = next_raw.trim();
-                let lead = next_raw.len() - next_raw.trim_start().len();
-                // Markers inside a code block or math are content, not syntax.
-                let is_syntax = !in_ranges(&skip, next_off + lead);
-                if next_trim.is_empty() && in_answer && !in_ranges(&skip, next_off) {
-                    break;
-                }
-                let a_start = if is_syntax {
-                    next_trim.strip_prefix("A:")
-                        .or_else(|| next_trim.strip_prefix("**A:**"))
-                        .or_else(|| next_trim.strip_prefix("R:"))
-                } else {
-                    None
-                };
-                if (is_syntax && (next_trim.starts_with("Q:")
-                    || next_trim.starts_with("**Q:**") || next_trim.starts_with("D:")))
-                    || (a_start.is_none() && find_outside(next_raw, next_off, "::", &skip).is_some())
-                {
-                    break;
-                }
-
-                let consumed = lines.next().unwrap().1.trim_end_matches(['\r', '\n']);
-                end = next_off + next_raw.len();
-                if let Some(a_start) = a_start {
-                    in_answer = true;
-                    answer.push_str(a_start.trim());
-                } else if in_answer {
-                    if !answer.is_empty() {
-                        answer.push('\n');
-                    }
-                    answer.push_str(consumed);
-                } else if !consumed.is_empty() {
-                    if !question.is_empty() {
-                        question.push('\n');
-                    }
-                    question.push_str(consumed);
-                }
-            }
-
-            if !question.is_empty() && !answer.is_empty() {
-                cards.push((
-                    line_off..end,
-                    Flashcard { page, front: question, back: answer },
-                    false,
-                ));
-            }
-        }
-    }
-
-    cards
-}
-
-/// Escapes the `*` of a flashcard question that Markdown would swallow because they do not form a
-/// valid emphasis (`*args`, `A*`, `a * b`, `**kwargs`), so they are shown as typed. Asterisks that
-/// do open and close an emphasis (`**bold**`, `*italic*`), list markers and code spans are kept.
-pub fn escape_stray_asterisks(markdown: &str) -> String {
-    let mut out = String::with_capacity(markdown.len() + 8);
-    for (i, line) in markdown.split('\n').enumerate() {
-        if i > 0 {
-            out.push('\n');
-        }
-        let indent = line.len() - line.trim_start().len();
-        let body = &line[indent..];
-        out.push_str(&line[..indent]);
-        let body = match body.strip_prefix("* ") {
-            Some(rest) => {
-                out.push_str("* ");
-                rest
-            }
-            None => body,
-        };
-        // Even segments are text, odd ones are inside `code spans`.
-        let segs: Vec<&str> = body.split('`').collect();
-        let closed = segs.len() % 2 == 1;
-        for (n, seg) in segs.iter().enumerate() {
-            if n > 0 {
-                out.push('`');
-            }
-            if n % 2 == 0 || !closed {
-                out.push_str(&escape_stray_in_text(seg));
-            } else {
-                out.push_str(seg);
-            }
-        }
-    }
-    out
-}
-
-fn escape_stray_in_text(text: &str) -> String {
-    let chars: Vec<char> = text.chars().collect();
-    // Runs of `*`: (start, len, can_open, can_close)
-    let mut runs: Vec<(usize, usize, bool, bool)> = Vec::new();
-    let mut i = 0;
-    while i < chars.len() {
-        if chars[i] == '*' && (i == 0 || chars[i - 1] != '\\') {
-            let start = i;
-            while i < chars.len() && chars[i] == '*' {
-                i += 1;
-            }
-            let before = start.checked_sub(1).map(|j| chars[j]);
-            let after = chars.get(i).copied();
-            let can_open = after.is_some_and(|c| !c.is_whitespace());
-            let can_close = before.is_some_and(|c| !c.is_whitespace());
-            runs.push((start, i - start, can_open, can_close));
-        } else {
-            i += 1;
-        }
-    }
-    // Pair closers with the nearest opener of the same length.
-    let mut matched = vec![false; runs.len()];
-    let mut stack: Vec<usize> = Vec::new();
-    for (ri, &(_, len, can_open, can_close)) in runs.iter().enumerate() {
-        if can_close && let Some(pos) = stack.iter().rposition(|&o| runs[o].1 == len) {
-            let o = stack.remove(pos);
-            matched[o] = true;
-            matched[ri] = true;
-            continue;
-        }
-        if can_open {
-            stack.push(ri);
-        }
-    }
-    let mut out = String::with_capacity(text.len() + 4);
-    let mut next_run = 0;
-    let mut i = 0;
-    while i < chars.len() {
-        if next_run < runs.len() && runs[next_run].0 == i {
-            let (_, len, _, _) = runs[next_run];
-            for _ in 0..len {
-                if !matched[next_run] {
-                    out.push('\\');
-                }
-                out.push('*');
-            }
-            i += len;
-            next_run += 1;
-        } else {
-            out.push(chars[i]);
-            i += 1;
-        }
-    }
-    out
-}
-
-/// Exports extracted flashcards into an Anki-ready `.tsv` file with automatic slide tags.
-pub fn export_flashcards_anki_tsv(
-    out_path: &Path,
-    pdf_name: &str,
-    cards: &[Flashcard],
-) -> io::Result<()> {
-    let mut out = String::from("#separator:tab\n#html:true\n#tags column:3\n");
-    let clean_deck_tag: String = pdf_name
-        .trim_end_matches(".pdf")
-        .chars()
-        .map(|c| if c.is_alphanumeric() { c } else { '_' })
-        .collect();
-
-    for c in cards {
-        let front_fmt = preprocess_markdown_math(&c.front)
-            .replace('\t', " ")
-            .replace("  \n", "<br>")
-            .replace('\n', "<br>");
-        let back_fmt = preprocess_markdown_math(&c.back)
-            .replace('\t', " ")
-            .replace("  \n", "<br>")
-            .replace('\n', "<br>");
-        let tag = format!("{} slide_{}", clean_deck_tag, c.page);
-        out.push_str(&format!("{}\t{}\t{}\n", front_fmt, back_fmt, tag));
-    }
-
-    fs::write(out_path, out)
 }
 
 pub fn create_blank_study_notebook(dest_path: &Path) -> io::Result<()> {
@@ -3694,6 +3297,9 @@ pub fn original_backup_lookup(pdf_path: &Path) -> PathBuf {
 }
 
 fn original_backup_path_for(pdf_path: &Path, key: &str) -> PathBuf {
+    if let Some(dir) = crate::tutorial::session_dir_for(pdf_path) {
+        return dir.join("original.pdf");
+    }
     let fname = pdf_path
         .file_name()
         .and_then(|n| n.to_str())
@@ -3932,7 +3538,8 @@ pub fn prepare_image_xobjects(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
+    use crate::test_support::{check_pdf_with_qpdf, isolated_dir};
     use std::fs::OpenOptions;
 
     fn append_test_custom_data(path: &Path, data: &DocData) {
@@ -3992,6 +3599,7 @@ mod tests {
             kind: AnnotationKind::TextBox, color: [0, 0, 0],
             points: vec![(0.1, 0.1), (0.4, 0.3)], text: "Edge text".to_owned(),
             font_size: 16.0, bold: false, italic: false, stroke_width: 2.5,
+            native_source: None,
         };
         let signature = annotation_signature(&sample);
         let annotation_id = doc.add_object(dictionary! {
@@ -4017,10 +3625,11 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    fn sample_textbox(text: &str, points: Vec<(f32, f32)>) -> PageAnnotation {
+    pub(crate) fn sample_textbox(text: &str, points: Vec<(f32, f32)>) -> PageAnnotation {
         PageAnnotation {
             kind: AnnotationKind::TextBox, color: [10, 20, 30], points,
             text: text.to_owned(), font_size: 20.0, bold: true, italic: true, stroke_width: 3.0,
+            native_source: None,
         }
     }
 
@@ -4119,6 +3728,7 @@ mod tests {
             kind: AnnotationKind::Circle, color: [0, 0, 0],
             points: vec![(0.1, 0.1), (0.5, 0.2)], text: String::new(),
             font_size: 16.0, bold: false, italic: false, stroke_width: 2.5,
+            native_source: None,
         };
         let objects = annotation_to_pdf_objects(&ann, [0.0, 0.0, 612.0, 792.0], 0);
         let rect = objects[0].object.as_dict().unwrap().get(b"Rect").unwrap().as_array().unwrap();
@@ -4219,9 +3829,8 @@ mod tests {
         serde_json::to_writer(&mut payload, &data).unwrap();
         payload.extend_from_slice(NOTES_END_TAG);
 
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("embedded_payload");
-        let path = fixture.root.join("embedded_payload.pdf");
+        let root = isolated_dir!(embedded_payload_is_rewritten_for_a_page_change);
+        let path = root.join("embedded_payload.pdf");
         let updated = rebase_embedded_notes(&path, &payload, |d| {
             shift_doc_data_on_insert(&mut d.notes, &mut d.annotations, &mut d.blank_pages, &mut d.sketches, 2);
         });
@@ -4235,63 +3844,52 @@ mod tests {
         assert_eq!(rebase_embedded_notes(&path, b"garbage", |_| {}), b"garbage".to_vec());
     }
 
-    // Isolate document IDs and backups from the user's installation.
-    struct SaveTestDir {
-        root: PathBuf,
-        env: Vec<(&'static str, Option<std::ffi::OsString>)>,
-    }
-
-    impl SaveTestDir {
-        fn new(name: &str) -> Self {
-            let root = std::env::temp_dir().join(format!("lapis_save_pipeline_{name}_{}", std::process::id()));
-            fs::create_dir_all(&root).unwrap();
-            let env = ["XDG_DATA_HOME", "XDG_CONFIG_HOME", "LOCALAPPDATA", "APPDATA"]
-                .into_iter().map(|key| (key, std::env::var_os(key))).collect();
-            // SAFETY: callers hold the docid test lock; run the suite with one test thread.
-            unsafe {
-                std::env::set_var("XDG_DATA_HOME", root.join("data"));
-                std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
-                std::env::set_var("LOCALAPPDATA", root.join("data"));
-                std::env::set_var("APPDATA", root.join("config"));
-            }
-            Self { root, env }
-        }
-    }
-
-    impl Drop for SaveTestDir {
-        fn drop(&mut self) {
-            for (key, value) in &self.env {
-                // SAFETY: the test lock remains held until after this fixture is dropped.
-                unsafe {
-                    if let Some(value) = value { std::env::set_var(key, value); }
-                    else { std::env::remove_var(key); }
-                }
-            }
-            let _ = fs::remove_dir_all(&self.root);
-        }
-    }
-
     fn save_test_pdf(path: &Path, count: u32) {
-        use lopdf::{dictionary, Object, Stream};
+        write_save_fixture_pdf(path, count, 320, false);
+    }
+
+    pub(crate) fn write_save_fixture_pdf(
+        path: &Path,
+        count: u32,
+        payload_repeats: usize,
+        mixed_sizes: bool,
+    ) {
+        use lopdf::{Object, Stream, dictionary};
         let mut doc = lopdf::Document::with_version("1.5");
         let pages_id = doc.new_object_id();
         let mut kids = Vec::new();
+        let padding = "% synthetic page payload for save performance\n".repeat(payload_repeats);
         for page in 1..=count {
             let mut content = format!("q\n0 0 m\n1 1 l\nS\nQ\n% page {page}\n").into_bytes();
             // Valid uncompressed page content; exercise a multi-megabyte PDF.
-            content.extend_from_slice("% synthetic page payload for save performance\n".repeat(320).as_bytes());
+            content.extend_from_slice(padding.as_bytes());
             let content_id = doc.add_object(Stream::new(dictionary! {}, content));
+            let (width, height, rotation) = match (mixed_sizes, page % 3) {
+                (true, 1) => (960, 540, 0),
+                (true, 2) => (612, 792, 90),
+                _ => (612, 792, 0),
+            };
             let page_id = doc.add_object(dictionary! {
                 "Type" => "Page", "Parent" => Object::Reference(pages_id),
-                "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+                "MediaBox" => vec![0.into(), 0.into(), width.into(), height.into()],
                 "Resources" => dictionary! {}, "Contents" => Object::Reference(content_id),
             });
+            if rotation != 0 {
+                doc.get_dictionary_mut(page_id)
+                    .unwrap()
+                    .set("Rotate", rotation);
+            }
             kids.push(Object::Reference(page_id));
         }
-        doc.objects.insert(pages_id, Object::Dictionary(dictionary! {
-            "Type" => "Pages", "Kids" => kids, "Count" => Object::Integer(count as i64),
-        }));
-        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => Object::Reference(pages_id) });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => kids, "Count" => Object::Integer(count as i64),
+            }),
+        );
+        let catalog = doc.add_object(
+            dictionary! { "Type" => "Catalog", "Pages" => Object::Reference(pages_id) },
+        );
         doc.trailer.set("Root", catalog);
         doc.save(path).unwrap();
     }
@@ -4313,9 +3911,8 @@ mod tests {
 
     #[test]
     fn save_pipeline_large_document() {
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("large");
-        let path = fixture.root.join("large.pdf");
+        let root = isolated_dir!(save_pipeline_large_document);
+        let path = root.join("large.pdf");
         save_test_pdf(&path, 180);
         let mut data = load_doc_data(&path);
         for page in (1..=180).step_by(3) {
@@ -4370,19 +3967,102 @@ mod tests {
         assert_eq!(updated.windows(LAPIS_INCREMENTAL_MARKER.len()).filter(|w| *w == LAPIS_INCREMENTAL_MARKER).count(), 1);
         assert!(same_content(&load_doc_data(&path), &data));
 
-        if let Ok(output) = std::process::Command::new("qpdf").arg("--check").arg(&path).output() {
-            assert!(output.status.success(), "qpdf: {}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
-            println!("qpdf --check: passed");
-        } else {
-            println!("qpdf not installed; lopdf validation passed");
+        check_pdf_with_qpdf(&path);
+    }
+
+    #[test]
+    #[ignore = "manual benchmark using synthetic PDFs"]
+    fn persistence_benchmark_fixtures() {
+        let root = isolated_dir!(persistence_benchmark_fixtures);
+        fn timed<T>(case: &str, operation: &str, work: impl FnOnce() -> T) -> T {
+            let start = std::time::Instant::now();
+            let result = work();
+            println!(
+                "{case},{operation},{:.3}",
+                start.elapsed().as_secs_f64() * 1000.0
+            );
+            result
+        }
+
+        println!("case,operation,milliseconds");
+        for (name, pages, padding, mixed_sizes, study_step, strokes_per_page) in [
+            ("small", 12, 6, false, 3, 1),
+            ("medium", 180, 320, true, 3, 4),
+            ("dense", 420, 1500, true, 1, 20),
+        ] {
+            let pdf = root.join(format!("{name}.pdf"));
+            write_save_fixture_pdf(&pdf, pages, padding, mixed_sizes);
+            println!(
+                "{name}: {pages} pages, {} PDF bytes",
+                fs::metadata(&pdf).unwrap().len()
+            );
+            let mut data = timed(name, "open PDF and load study data", || {
+                assert_eq!(crate::viewer::inspect_pdf(&pdf).unwrap().0, pages);
+                load_doc_data(&pdf)
+            });
+            timed(name, "first page CPU raster", || {
+                let doc = mupdf::Document::open(pdf.to_str().unwrap()).unwrap();
+                assert!(crate::viewer::render_to_image(&doc, 0, 1.0, false).is_some());
+            });
+
+            let points = (0..40)
+                .map(|i| (0.05 + i as f32 * 0.02, 0.4 + (i % 5) as f32 * 0.02))
+                .collect();
+            let mut pen = sample_textbox("", points);
+            pen.kind = AnnotationKind::Freehand;
+            for page in (1..=pages).step_by(study_step) {
+                data.notes.insert(
+                    page,
+                    format!("# Slide {page}\n\n{}", "Example study notes.\n".repeat(48)),
+                );
+                let strokes = (0..strokes_per_page)
+                    .map(|line| {
+                        let mut stroke = pen.clone();
+                        for (_, y) in &mut stroke.points {
+                            *y += line as f32 * 0.02;
+                        }
+                        stroke
+                    })
+                    .collect();
+                data.annotations.insert(page, strokes);
+                if page % 7 == 1 {
+                    let mut sketch = SketchPage::new(BlankPageStyle::Grid);
+                    let mut stroke = pen.clone();
+                    for (x, y) in &mut stroke.points {
+                        *x *= 400.0;
+                        *y *= 300.0;
+                    }
+                    sketch.strokes.push(stroke);
+                    data.sketches.insert(page, sketch);
+                }
+            }
+
+            timed(name, "changed local checkpoint", || save_model(&pdf, &data));
+            timed(name, "unchanged local checkpoint", || {
+                save_model(&pdf, &data)
+            });
+            println!(
+                "{name}: {} local backup bytes",
+                fs::metadata(get_backup_path(&pdf)).unwrap().len()
+            );
+            timed(name, "changed PDF commit", || save_fixture(&pdf, &data));
+            let stamp = pdf_stamp(&pdf).unwrap();
+            timed(name, "unchanged PDF commit", || save_fixture(&pdf, &data));
+            assert_eq!(pdf_stamp(&pdf).unwrap(), stamp);
+            let reopened = timed(name, "reopen with study data", || {
+                assert_eq!(crate::viewer::inspect_pdf(&pdf).unwrap().0, pages);
+                load_doc_data(&pdf)
+            });
+            assert!(same_content(&reopened, &data));
+            verify_save_fixture(&pdf, &data, pages as usize);
+            check_pdf_with_qpdf(&pdf);
         }
     }
 
     #[test]
     fn save_pipeline_newer_edits_survive_worker_and_reopen() {
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("worker");
-        let path = fixture.root.join("worker.pdf");
+        let root = isolated_dir!(save_pipeline_newer_edits_survive_worker_and_reopen);
+        let path = root.join("worker.pdf");
         save_test_pdf(&path, 3);
         let mut old = load_doc_data(&path);
         old.notes.insert(1, "Before background save".into());
@@ -4427,9 +4107,8 @@ mod tests {
 
     #[test]
     fn save_pipeline_failed_replacement_preserves_backup_and_pdf() {
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("failure");
-        let path = fixture.root.join("failure.pdf");
+        let root = isolated_dir!(save_pipeline_failed_replacement_preserves_backup_and_pdf);
+        let path = root.join("failure.pdf");
         save_test_pdf(&path, 2);
         let mut data = load_doc_data(&path);
         save_fixture(&path, &data);
@@ -4453,9 +4132,8 @@ mod tests {
     #[test]
     fn save_pipeline_external_revision_is_retained() {
         use lopdf::{dictionary, Object};
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("external");
-        let path = fixture.root.join("external.pdf");
+        let root = isolated_dir!(save_pipeline_external_revision_is_retained);
+        let path = root.join("external.pdf");
         save_test_pdf(&path, 3);
         let mut data = load_doc_data(&path);
         data.notes.insert(1, "Original note".into());
@@ -4488,26 +4166,28 @@ mod tests {
 
     #[test]
     fn save_pipeline_page_structure_roundtrip() {
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("structure");
-        let path = fixture.root.join("structure.pdf");
+        let root = isolated_dir!(save_pipeline_page_structure_roundtrip);
+        let path = root.join("structure.pdf");
         save_test_pdf(&path, 4);
         let mut data = load_doc_data(&path);
         data.notes.insert(2, "Move with page".into());
         data.sketches.insert(2, SketchPage::new(BlankPageStyle::Dotted));
         data.annotations.insert(2, vec![sample_textbox("Move too", vec![(0.1, 0.1), (0.5, 0.3)])]);
         save_fixture(&path, &data);
-        let inserted = insert_blank_page_with_style_into_pdf(&path, 1, BlankPageStyle::Blank, false).unwrap();
+        let inserted = insert_blank_page_with_style_into_pdf(&path, 1, BlankPageStyle::Blank, false, None).unwrap();
         assert_eq!(inserted, 2);
+        check_pdf_with_qpdf(&path);
         shift_doc_data_on_insert(&mut data.notes, &mut data.annotations, &mut data.blank_pages, &mut data.sketches, inserted);
         save_fixture(&path, &data);
         verify_save_fixture(&path, &data, 5);
         assert_eq!(data.notes[&3], "Move with page");
-        reorder_pages_in_pdf(&path, 3, 1, false).unwrap();
+        reorder_pages_in_pdf(&path, 3, 1, false, None).unwrap();
+        check_pdf_with_qpdf(&path);
         remap_doc_data_pages(&mut data, &|p| Some(match p { 3 => 1, 1 | 2 => p + 1, _ => p }));
         save_fixture(&path, &data);
         verify_save_fixture(&path, &data, 5);
-        delete_page_from_pdf(&path, 1, false).unwrap();
+        delete_page_from_pdf(&path, 1, false, None).unwrap();
+        check_pdf_with_qpdf(&path);
         remap_doc_data_pages(&mut data, &|p| p.checked_sub(1).filter(|p| *p > 0));
         save_fixture(&path, &data);
         verify_save_fixture(&path, &data, 4);
@@ -4516,19 +4196,38 @@ mod tests {
     }
 
     fn append_external_freetext(path: &Path, page: u32, text: &str) {
-        use lopdf::{dictionary, Object};
+        use lopdf::{Object, dictionary};
+        append_external_annotation(
+            path,
+            page,
+            dictionary! {
+                "Type" => "Annot", "Subtype" => "FreeText",
+                "Rect" => vec![10.into(), 20.into(), 100.into(), 60.into()],
+                "Contents" => Object::string_literal(text.as_bytes().to_vec()),
+                "DA" => Object::string_literal(b"/Helv 12 Tf 0 0 0 rg".to_vec()), "F" => 4,
+            },
+        );
+    }
+
+    fn append_external_annotation(path: &Path, page: u32, annotation: lopdf::Dictionary) {
         let saved = fs::read(path).unwrap();
-        let mut incremental = lopdf::IncrementalDocument::load_from(std::io::Cursor::new(saved)).unwrap();
+        let mut incremental =
+            lopdf::IncrementalDocument::load_from(std::io::Cursor::new(saved)).unwrap();
         let page_id = incremental.get_prev_documents().get_pages()[&page];
-        incremental.opt_clone_object_to_new_document(page_id).unwrap();
-        let annotation_id = incremental.new_document.add_object(dictionary! {
-            "Type" => "Annot", "Subtype" => "FreeText",
-            "Rect" => vec![10.into(), 20.into(), 100.into(), 60.into()],
-            "Contents" => Object::string_literal(text.as_bytes().to_vec()),
-            "DA" => Object::string_literal(b"/Helv 12 Tf 0 0 0 rg".to_vec()), "F" => 4,
-        });
-        incremental.new_document.get_object_mut(page_id).unwrap().as_dict_mut().unwrap()
-            .set("Annots", vec![Object::Reference(annotation_id)]);
+        incremental
+            .opt_clone_object_to_new_document(page_id)
+            .unwrap();
+        let annotation_id = incremental.new_document.add_object(annotation);
+        let page_dict = incremental
+            .new_document
+            .get_dictionary_mut(page_id)
+            .unwrap();
+        let mut annotations = page_dict
+            .get(b"Annots")
+            .map(|items| items.as_array().unwrap().clone())
+            .unwrap_or_default();
+        annotations.push(lopdf::Object::Reference(annotation_id));
+        page_dict.set("Annots", annotations);
         let mut output = Vec::new();
         incremental.save_to(&mut output).unwrap();
         fs::write(path, &output).unwrap();
@@ -4539,10 +4238,245 @@ mod tests {
     }
 
     #[test]
+    fn importing_external_annotations_can_read_an_equal_length_edit() {
+        let root = isolated_dir!(importing_external_annotations_can_read_an_equal_length_edit);
+        let path = root.join("same-length.pdf");
+        save_test_pdf(&path, 2);
+        append_external_freetext(&path, 2, "original external text");
+        let mut annotations = HashMap::new();
+        merge_external_annotations(&path, &mut annotations).unwrap();
+        assert_eq!(annotations[&2][0].text, "original external text");
+
+        let mut bytes = fs::read(&path).unwrap();
+        let before = b"original external text";
+        let after = b"modified external text";
+        let offset = memchr::memmem::find(&bytes, before).expect("annotation text in fixture");
+        bytes[offset..offset + before.len()].copy_from_slice(after);
+        fs::write(&path, &bytes).unwrap();
+        let mut annotations = HashMap::new();
+        merge_external_annotations(&path, &mut annotations).unwrap();
+        assert_eq!(annotations[&2][0].text, "modified external text");
+        check_pdf_with_qpdf(&path);
+    }
+
+    #[test]
+    fn commit_keeps_unconverted_native_annotation_on_an_edited_page() {
+        use lopdf::{Object, dictionary};
+
+        let root = isolated_dir!(commit_keeps_unconverted_native_annotation_on_an_edited_page);
+        let path = root.join("native.pdf");
+        save_test_pdf(&path, 2);
+        let square = dictionary! {
+            "Type" => "Annot", "Subtype" => "Square",
+            "Rect" => vec![10.into(), 20.into(), 100.into(), 60.into()],
+            "NM" => Object::string_literal("external-square"),
+            "T" => Object::string_literal("External author"),
+            "Contents" => Object::string_literal("External annotation"),
+            "F" => 4,
+        };
+        append_external_annotation(&path, 2, square.clone());
+        let mut data = load_doc_data(&path);
+        data.annotations.insert(
+            2,
+            vec![sample_textbox(
+                "New Lapis annotation",
+                vec![(0.1, 0.1), (0.5, 0.3)],
+            )],
+        );
+        save_fixture(&path, &data);
+
+        let output = lopdf::Document::load(&path).unwrap();
+        let page = output.get_dictionary(output.get_pages()[&2]).unwrap();
+        let annotations = page.get(b"Annots").unwrap().as_array().unwrap();
+        assert_eq!(annotations.len(), 2);
+        assert!(annotations.iter().any(|item| {
+            output.get_dictionary(item.as_reference().unwrap()).unwrap() == &square
+        }));
+        check_pdf_with_qpdf(&path);
+    }
+
+    #[test]
+    fn same_length_native_edit_is_detected_and_merged_without_replacing_the_native_object() {
+        use lopdf::{Object, dictionary};
+
+        let root = isolated_dir!(
+            same_length_native_edit_is_detected_and_merged_without_replacing_the_native_object
+        );
+        let path = root.join("native-edit.pdf");
+        save_test_pdf(&path, 2);
+        append_external_annotation(
+            &path,
+            2,
+            dictionary! {
+                "Type" => "Annot", "Subtype" => "Text",
+                "Rect" => vec![10.into(), 20.into(), 40.into(), 60.into()],
+                "NM" => Object::string_literal("university-note"),
+                "T" => Object::string_literal("Original author"),
+                "Contents" => Object::string_literal("external before"),
+            },
+        );
+        let mut data = load_doc_data(&path);
+        data.notes.insert(1, "First study note".into());
+        save_fixture(&path, &data);
+        let mut changed = fs::read(&path).unwrap();
+        let before = b"external before";
+        let after = b"external update";
+        let offset = memchr::memmem::find(&changed, before).unwrap();
+        changed[offset..offset + before.len()].copy_from_slice(after);
+        fs::write(&path, &changed).unwrap();
+
+        data.notes.insert(1, "New local study note".into());
+        let snapshot = prepare_pdf_commit(
+            &path,
+            &data.notes,
+            &data.annotations,
+            HashSet::new(),
+            &data.sketches,
+        )
+        .unwrap();
+        let err = commit_pdf_snapshot(&path, snapshot).unwrap_err();
+        assert!(is_external_modification(&err), "{err}");
+        assert_eq!(fs::read(&path).unwrap(), changed);
+
+        // Reopening also compares against the recorded content, even while the length agrees.
+        let reopened = load_doc_data(&path);
+        assert_eq!(reopened.notes[&1], "New local study note");
+        assert_eq!(reopened.annotations[&2].len(), 1);
+        assert_eq!(reopened.annotations[&2][0].text, "external update");
+        save_fixture(&path, &reopened);
+        assert!(fs::read(&path).unwrap().starts_with(&changed));
+        let pdf = lopdf::Document::load(&path).unwrap();
+        let page = pdf.get_dictionary(pdf.get_pages()[&2]).unwrap();
+        let native = page.get(b"Annots").unwrap().as_array().unwrap();
+        assert_eq!(native.len(), 1);
+        let dict = pdf
+            .get_dictionary(native[0].as_reference().unwrap())
+            .unwrap();
+        assert_eq!(dict.get(b"Subtype").unwrap().as_name().unwrap(), b"Text");
+        assert_eq!(pdf_text(dict, b"T"), "Original author");
+        assert_eq!(pdf_text(dict, b"Contents"), "external update");
+        check_pdf_with_qpdf(&path);
+    }
+
+    #[test]
+    fn only_the_imported_and_checkpointed_revision_can_be_acknowledged() {
+        let root = isolated_dir!(only_the_imported_and_checkpointed_revision_can_be_acknowledged);
+        let path = root.join("acknowledgement.pdf");
+        save_test_pdf(&path, 2);
+        let mut data = load_doc_data(&path);
+        let previous = data.pdf_digest.clone();
+        append_external_freetext(&path, 2, "First external change");
+        let observed = merge_external_annotations(&path, &mut data.annotations).unwrap();
+        save_model(&path, &data);
+        append_external_freetext(&path, 1, "Second external change");
+
+        assert!(is_external_modification(
+            &mark_pdf_observed(&path, observed).unwrap_err()
+        ));
+        assert_eq!(load_local_backup(&path).unwrap().pdf_digest, previous);
+        fs::write(&path, b"corrupted PDF").unwrap();
+        assert!(merge_external_annotations(&path, &mut data.annotations).is_err());
+        assert_eq!(load_local_backup(&path).unwrap().pdf_digest, previous);
+    }
+
+    #[test]
+    fn structural_rewrite_stops_when_the_source_changes_before_publication() {
+        use crate::audio::AudioDocIndex;
+
+        let root =
+            isolated_dir!(structural_rewrite_stops_when_the_source_changes_before_publication);
+        let path = root.join("competing-edit.pdf");
+        save_test_pdf(&path, 3);
+        let data = load_doc_data(&path);
+        let index = AudioDocIndex {
+            timeline: vec![(0, 1)],
+            ..Default::default()
+        };
+        index.save_checked(&path).unwrap();
+        let before = fs::read(&path).unwrap();
+        let competing = path.clone();
+        *BEFORE_PAGE_REPLACE_HOOK.lock().unwrap() = Some(Box::new(move || {
+            append_external_freetext(&competing, 2, "Late annotation");
+        }));
+        let err = reorder_pages_in_pdf(&path, 1, 3, false, Some(&index)).unwrap_err();
+        assert!(is_external_modification(&err), "{err}");
+        assert!(fs::read(&path).unwrap().starts_with(&before));
+        assert_eq!(
+            load_local_backup(&path).unwrap().pdf_digest,
+            data.pdf_digest
+        );
+        assert!(!path.with_extension("reorder_tmp.pdf").exists());
+        AudioDocIndex::recover_page_change(&path).unwrap();
+        assert_eq!(AudioDocIndex::load(&path).timeline, [(0, 1)]);
+        assert_eq!(
+            load_doc_data(&path).annotations[&2][0].text,
+            "Late annotation"
+        );
+    }
+
+    #[test]
+    fn staged_audio_mapping_can_be_recovered_after_pdf_replacement() {
+        use crate::audio::{AudioDocIndex, LectureSlot, TranscriptSegment, VoiceMemoEntry};
+
+        let root = isolated_dir!(staged_audio_mapping_can_be_recovered_after_pdf_replacement);
+        let path = root.join("recover-audio.pdf");
+        save_test_pdf(&path, 3);
+        let _ = load_doc_data(&path);
+        let index = AudioDocIndex {
+            page_range: Some((1, 3)),
+            timeline: vec![(0, 1), (500, 2), (1000, 3)],
+            segments: vec![TranscriptSegment {
+                start_ms: 1000,
+                end_ms: 1500,
+                text: "Last page".into(),
+                page: 3,
+            }],
+            page_memos: HashMap::from([(
+                2,
+                vec![VoiceMemoEntry {
+                    id: "memo".into(),
+                    filename: "saved.wav".into(),
+                    duration_ms: 100,
+                    transcript: None,
+                    title: None,
+                }],
+            )]),
+            other_lectures: vec![LectureSlot {
+                page_range: Some((2, 3)),
+                timeline: vec![(0, 3)],
+                ..Default::default()
+            }],
+            ..Default::default()
+        };
+        index.save_checked(&path).unwrap();
+        // A stop here leaves the old index in place, with the new one staged.
+        delete_page_from_pdf(&path, 3, false, Some(&index)).unwrap();
+        assert_eq!(AudioDocIndex::load(&path).segments[0].page, 3);
+        let index_path = AudioDocIndex::media_dir_for_pdf(&path).join("audio_index.json");
+        let original = fs::read(&index_path).unwrap();
+        fs::remove_file(&index_path).unwrap();
+        fs::create_dir(&index_path).unwrap();
+        assert!(AudioDocIndex::recover_page_change(&path).is_err());
+        fs::remove_dir(&index_path).unwrap();
+        fs::write(&index_path, original).unwrap();
+
+        AudioDocIndex::recover_page_change(&path).unwrap();
+        AudioDocIndex::recover_page_change(&path).unwrap();
+        let index = AudioDocIndex::load(&path);
+        assert_eq!(index.timeline, [(0, 1), (500, 2)]);
+        assert_eq!(index.page_range, Some((1, 2)));
+        assert_eq!(index.segments[0].page, 0);
+        assert_eq!(index.segments[0].text, "Last page");
+        assert_eq!(index.page_memos[&2][0].filename, "saved.wav");
+        assert_eq!(index.other_lectures[0].page_range, Some((2, 2)));
+        assert!(index.other_lectures[0].timeline.is_empty());
+        check_pdf_with_qpdf(&path);
+    }
+
+    #[test]
     fn save_pipeline_external_annotation_is_merged_never_dropped() {
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("external_merge");
-        let path = fixture.root.join("external_merge.pdf");
+        let root = isolated_dir!(save_pipeline_external_annotation_is_merged_never_dropped);
+        let path = root.join("external_merge.pdf");
         save_test_pdf(&path, 3);
         let mut data = load_doc_data(&path);
         data.notes.insert(1, "Original note".into());
@@ -4560,9 +4494,9 @@ mod tests {
         assert_eq!(load_local_backup(&path).unwrap().notes[&1], "Edited note", "local edit lost");
 
         // Merge, checkpoint, acknowledge, retry.
-        merge_external_annotations(&path, &mut data.annotations);
+        let observed = merge_external_annotations(&path, &mut data.annotations).unwrap();
         save_model(&path, &data);
-        mark_pdf_observed(&path).unwrap();
+        mark_pdf_observed(&path, observed).unwrap();
         save_fixture(&path, &data);
         verify_save_fixture(&path, &data, 3);
         assert!(data.annotations[&2].iter().any(|a| a.text == "External edit"));
@@ -4578,9 +4512,8 @@ mod tests {
 
     #[test]
     fn save_pipeline_own_tail_after_interrupted_checkpoint_is_not_external() {
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("own_tail");
-        let path = fixture.root.join("own_tail.pdf");
+        let root = isolated_dir!(save_pipeline_own_tail_after_interrupted_checkpoint_is_not_external);
+        let path = root.join("own_tail.pdf");
         save_test_pdf(&path, 2);
         let mut data = load_doc_data(&path);
         data.notes.insert(1, "One".into());
@@ -4596,9 +4529,8 @@ mod tests {
 
     #[test]
     fn save_pipeline_compaction_refuses_unmerged_external_revision() {
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("compact_external");
-        let path = fixture.root.join("compact_external.pdf");
+        let root = isolated_dir!(save_pipeline_compaction_refuses_unmerged_external_revision);
+        let path = root.join("compact_external.pdf");
         save_test_pdf(&path, 3);
         let data = load_doc_data(&path);
         save_fixture(&path, &data);
@@ -4613,9 +4545,8 @@ mod tests {
 
     #[test]
     fn save_pipeline_stale_commit_tmp_does_not_block_a_commit() {
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("stale_tmp");
-        let path = fixture.root.join("stale_tmp.pdf");
+        let root = isolated_dir!(save_pipeline_stale_commit_tmp_does_not_block_a_commit);
+        let path = root.join("stale_tmp.pdf");
         save_test_pdf(&path, 2);
         let mut data = load_doc_data(&path);
         fs::write(path.with_extension("lapis_commit_tmp.pdf"), b"killed mid-write").unwrap();
@@ -4627,9 +4558,8 @@ mod tests {
 
     #[test]
     fn page_structure_rewrite_survives_a_lost_backup_update() {
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("structure_crash");
-        let path = fixture.root.join("structure_crash.pdf");
+        let root = isolated_dir!(page_structure_rewrite_survives_a_lost_backup_update);
+        let path = root.join("structure_crash.pdf");
         save_test_pdf(&path, 4);
         let mut data = load_doc_data(&path);
         data.notes.insert(2, "Move with page".into());
@@ -4640,7 +4570,7 @@ mod tests {
         let before = fs::read(get_backup_path(&path)).unwrap();
         let rev_before = load_local_backup(&path).unwrap().rev;
 
-        let inserted = insert_blank_page_with_style_into_pdf(&path, 1, BlankPageStyle::Blank, false).unwrap();
+        let inserted = insert_blank_page_with_style_into_pdf(&path, 1, BlankPageStyle::Blank, false, None).unwrap();
         assert_eq!(inserted, 2);
         let after = load_local_backup(&path).unwrap();
         assert!(after.rev > rev_before, "backup revision must advance");
@@ -4667,49 +4597,46 @@ mod tests {
     #[test]
     fn page_structure_ops_ask_before_invalidating_a_signature() {
         use lopdf::dictionary;
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("structure_signed");
-        let path = fixture.root.join("structure_signed.pdf");
+        let root = isolated_dir!(page_structure_ops_ask_before_invalidating_a_signature);
+        let path = root.join("structure_signed.pdf");
         save_test_pdf(&path, 3);
         add_test_object(&path, dictionary! {
             "Type" => "Sig", "Filter" => "Adobe.PPKLite",
             "ByteRange" => vec![0.into(), 1.into(), 2.into(), 3.into()],
         });
         let original = fs::read(&path).unwrap();
-        let insert = insert_blank_page_with_style_into_pdf(&path, 1, BlankPageStyle::Blank, false).unwrap_err();
-        let delete = delete_page_from_pdf(&path, 1, false).unwrap_err();
-        let reorder = reorder_pages_in_pdf(&path, 1, 2, false).unwrap_err();
+        let insert = insert_blank_page_with_style_into_pdf(&path, 1, BlankPageStyle::Blank, false, None).unwrap_err();
+        let delete = delete_page_from_pdf(&path, 1, false, None).unwrap_err();
+        let reorder = reorder_pages_in_pdf(&path, 1, 2, false, None).unwrap_err();
         assert!(is_signed_pdf_error(&insert) && is_signed_pdf_error(&delete) && is_signed_pdf_error(&reorder));
         assert_eq!(fs::read(&path).unwrap(), original, "a refused edit modified the PDF");
         assert!(!path.with_extension("ins_tmp.pdf").exists());
 
         // Once the user has confirmed, the edit proceeds and the file stays valid.
-        let inserted = insert_blank_page_with_style_into_pdf(&path, 1, BlankPageStyle::Blank, true).unwrap();
+        let inserted = insert_blank_page_with_style_into_pdf(&path, 1, BlankPageStyle::Blank, true, None).unwrap();
         assert_eq!(inserted, 2);
         assert_eq!(lopdf::Document::load(&path).unwrap().get_pages().len(), 4);
-        delete_page_from_pdf(&path, 1, true).unwrap();
-        reorder_pages_in_pdf(&path, 1, 2, true).unwrap();
+        delete_page_from_pdf(&path, 1, true, None).unwrap();
+        reorder_pages_in_pdf(&path, 1, 2, true, None).unwrap();
         assert_eq!(lopdf::Document::load(&path).unwrap().get_pages().len(), 3);
     }
 
     #[test]
     fn an_empty_signature_field_does_not_block_page_edits() {
         use lopdf::dictionary;
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("structure_sigfield");
-        let path = fixture.root.join("structure_sigfield.pdf");
+        let root = isolated_dir!(an_empty_signature_field_does_not_block_page_edits);
+        let path = root.join("structure_sigfield.pdf");
         save_test_pdf(&path, 3);
         add_test_object(&path, dictionary! { "FT" => "Sig", "T" => lopdf::Object::string_literal("Signature1") });
-        insert_blank_page_with_style_into_pdf(&path, 1, BlankPageStyle::Blank, false).unwrap();
-        delete_page_from_pdf(&path, 1, false).unwrap();
-        reorder_pages_in_pdf(&path, 1, 2, false).unwrap();
+        insert_blank_page_with_style_into_pdf(&path, 1, BlankPageStyle::Blank, false, None).unwrap();
+        delete_page_from_pdf(&path, 1, false, None).unwrap();
+        reorder_pages_in_pdf(&path, 1, 2, false, None).unwrap();
     }
 
     #[test]
     fn backup_cache_never_hides_an_outside_change() {
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("backup_cache");
-        let path = fixture.root.join("backup_cache.pdf");
+        let root = isolated_dir!(backup_cache_never_hides_an_outside_change);
+        let path = root.join("backup_cache.pdf");
         save_test_pdf(&path, 2);
         let mut data = load_doc_data(&path);
         data.notes.insert(1, "alpha".into());
@@ -4728,14 +4655,13 @@ mod tests {
 
     #[test]
     fn structural_rewrite_embeds_the_final_length_after_one_serialization() {
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("structure_len");
-        let path = fixture.root.join("structure_len.pdf");
+        let root = isolated_dir!(structural_rewrite_embeds_the_final_length_after_one_serialization);
+        let path = root.join("structure_len.pdf");
         save_test_pdf(&path, 3);
         let mut data = load_doc_data(&path);
         data.notes.insert(2, "keep".into());
         save_fixture(&path, &data);
-        delete_page_from_pdf(&path, 1, false).unwrap();
+        delete_page_from_pdf(&path, 1, false, None).unwrap();
         let bytes = fs::read(&path).unwrap();
         let embedded = embedded_doc_data(&bytes).unwrap();
         assert_eq!(embedded.pdf_annots_file_len, bytes.len() as u64);
@@ -4799,9 +4725,8 @@ mod tests {
 
     #[test]
     fn save_pipeline_edit_between_pdf_replace_and_reconcile_is_never_lost() {
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("mid_commit_edit");
-        let path = fixture.root.join("mid_commit_edit.pdf");
+        let root = isolated_dir!(save_pipeline_edit_between_pdf_replace_and_reconcile_is_never_lost);
+        let path = root.join("mid_commit_edit.pdf");
         save_test_pdf(&path, 3);
         let mut data = load_doc_data(&path);
         data.notes.insert(1, "snapshot note".into());
@@ -4844,21 +4769,20 @@ mod tests {
     #[test]
     fn compaction_is_blocked_only_by_real_signature_values() {
         use lopdf::dictionary;
-        let _guard = crate::docid::test_lock();
-        let fixture = SaveTestDir::new("compact_signature");
-        let path = fixture.root.join("compact_signature.pdf");
+        let root = isolated_dir!(compaction_is_blocked_only_by_real_signature_values);
+        let path = root.join("compact_signature.pdf");
         save_test_pdf(&path, 3);
         let data = load_doc_data(&path);
         save_fixture(&path, &data);
         // An empty signature field does not block compaction.
         add_test_object(&path, dictionary! { "FT" => "Sig", "T" => lopdf::Object::string_literal("Signature1") });
-        mark_pdf_observed(&path).unwrap();
+        mark_pdf_observed(&path, read_observed_pdf(&path).unwrap().1).unwrap();
         compact_doc_data(&path, &data.notes, &data.annotations, data.blank_pages.clone(), &data.sketches).unwrap();
         // A signed value does, and the file is left alone.
         add_test_object(&path, dictionary! {
             "Type" => "Sig", "ByteRange" => vec![0.into(), 1.into(), 2.into(), 3.into()],
         });
-        mark_pdf_observed(&path).unwrap();
+        mark_pdf_observed(&path, read_observed_pdf(&path).unwrap().1).unwrap();
         let before = fs::read(&path).unwrap();
         let err = compact_doc_data(&path, &data.notes, &data.annotations, data.blank_pages.clone(), &data.sketches).unwrap_err();
         assert!(err.to_string().contains("signed"), "unexpected error: {err}");
@@ -4867,15 +4791,7 @@ mod tests {
 
     #[test]
     fn repeated_commits_keep_one_custom_block_and_one_rollback_marker() {
-        let _guard = crate::docid::test_lock();
-        let root = std::env::temp_dir().join(format!("lapis_commit_bloat_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        // SAFETY: serialized with the docid test lock.
-        unsafe {
-            std::env::set_var("XDG_DATA_HOME", root.join("data"));
-            std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
-        }
+        let root = isolated_dir!(repeated_commits_keep_one_custom_block_and_one_rollback_marker);
         let path = root.join("example.pdf");
         valid_test_pdf(&path);
         let mut notes = HashMap::new();
@@ -4911,7 +4827,6 @@ mod tests {
             .filter(|w| *w == LAPIS_INCREMENTAL_MARKER).count(), 1);
         assert_eq!(read_trailing_doc_data(&path).unwrap().notes[&1], "updated");
         assert!(lopdf::Document::load_mem(&updated).is_ok());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -4928,15 +4843,7 @@ mod tests {
 
     #[test]
     fn compaction_after_lapis_last_revision_keeps_one_metadata_stream() {
-        let _guard = crate::docid::test_lock();
-        let root = std::env::temp_dir().join(format!("lapis_compact_own_tail_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        // SAFETY: serialized with the docid test lock.
-        unsafe {
-            std::env::set_var("XDG_DATA_HOME", root.join("data"));
-            std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
-        }
+        let root = isolated_dir!(compaction_after_lapis_last_revision_keeps_one_metadata_stream);
         let path = root.join("example.pdf");
         valid_test_pdf(&path);
         let mut notes = HashMap::new();
@@ -4954,20 +4861,11 @@ mod tests {
         assert_eq!(read_trailing_doc_data(&path).unwrap().notes[&1], "latest locally");
         assert_eq!(lopdf::Document::load_mem(&output).unwrap().get_pages().len(), 1);
         assert!(path.with_extension("lapis_before_compaction.pdf").exists());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn local_checkpoints_survive_without_a_pdf_commit() {
-        let _guard = crate::docid::test_lock();
-        let root = std::env::temp_dir().join(format!("lapis_local_checkpoint_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        // SAFETY: serialized with the docid test lock.
-        unsafe {
-            std::env::set_var("XDG_DATA_HOME", root.join("data"));
-            std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
-        }
+        let root = isolated_dir!(local_checkpoints_survive_without_a_pdf_commit);
         let path = root.join("example.pdf");
         valid_test_pdf(&path);
         let original = fs::read(&path).unwrap();
@@ -4980,20 +4878,11 @@ mod tests {
         assert_eq!(fs::read(&path).unwrap(), original, "autosave must leave PDF untouched");
         assert_eq!(load_local_backup(&path).unwrap().notes[&1], "second edit");
         assert_eq!(load_doc_data(&path).notes[&1], "second edit");
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
     fn compaction_removes_historical_lapis_sections_and_preserves_latest_notes() {
-        let _guard = crate::docid::test_lock();
-        let root = std::env::temp_dir().join(format!("lapis_compact_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        // SAFETY: serialized with the docid test lock.
-        unsafe {
-            std::env::set_var("XDG_DATA_HOME", root.join("data"));
-            std::env::set_var("XDG_CONFIG_HOME", root.join("config"));
-        }
+        let root = isolated_dir!(compaction_removes_historical_lapis_sections_and_preserves_latest_notes);
         let path = root.join("example.pdf");
         valid_test_pdf(&path);
         let mut notes = HashMap::new();
@@ -5008,7 +4897,7 @@ mod tests {
         doc.save(&path).unwrap();
         assert_eq!(count_custom_sections(&fs::read(&path).unwrap()), 2);
         // The rewrite changed the length; the app acknowledges it after merging.
-        mark_pdf_observed(&path).unwrap();
+        mark_pdf_observed(&path, read_observed_pdf(&path).unwrap().1).unwrap();
         notes.insert(1, "after".to_owned());
         compact_doc_data(&path, &notes, &HashMap::new(), HashSet::new(), &HashMap::new()).unwrap();
         let output = fs::read(&path).unwrap();
@@ -5016,7 +4905,6 @@ mod tests {
         assert_eq!(lopdf::Document::load_mem(&output).unwrap().get_pages().len(), 1);
         assert_eq!(read_trailing_doc_data(&path).unwrap().notes[&1], "after");
         assert!(path.with_extension("lapis_before_compaction.pdf").exists());
-        let _ = fs::remove_dir_all(&root);
     }
 
     #[test]
@@ -5028,6 +4916,7 @@ mod tests {
             color: [11, 22, 33],
             points: vec![(0.1, 0.2), (0.3, 0.4)],
             text: String::new(), font_size: 18.0, bold: false, italic: false, stroke_width: 2.5,
+            native_source: None,
         }]);
         old.blank_pages.insert(3);
         old.sketches.insert(4, SketchPage::new(BlankPageStyle::Grid));
@@ -5052,155 +4941,6 @@ mod tests {
         assert_eq!(restored.rev, 123);
         assert!(!restored.pdf_annots_imported);
         assert_eq!(restored.pdf_annots_file_len, 0);
-    }
-
-    fn card_fronts(note: &str) -> Vec<String> {
-        let mut m = HashMap::new();
-        m.insert(1u32, note.to_string());
-        extract_flashcards_from_notes(&m)
-            .into_iter()
-            .map(|c| c.front)
-            .collect()
-    }
-
-    #[test]
-    fn asterisks_in_flashcard_titles_are_kept() {
-        assert_eq!(card_fronts("*args :: positional arguments"), ["*args"]);
-        assert_eq!(card_fronts("**kwargs :: keyword arguments"), ["**kwargs"]);
-        assert_eq!(card_fronts("A* :: a search algorithm"), ["A*"]);
-        assert_eq!(card_fronts("a * b :: product"), ["a * b"]);
-        assert_eq!(card_fronts("- A* :: search"), ["A*"]);
-        // A wrapping emphasis is still removed, a list marker too.
-        assert_eq!(card_fronts("**Mitosis** :: division"), ["Mitosis"]);
-        assert_eq!(card_fronts("* *Mitosis* :: division"), ["Mitosis"]);
-        // Q/A blocks written in bold keep their text clean.
-        let mut m = HashMap::new();
-        m.insert(1u32, "**Q:** What is *p?\n**A:** a pointer".to_string());
-        let c = extract_flashcards_from_notes(&m);
-        assert_eq!(
-            (c[0].front.as_str(), c[0].back.as_str()),
-            ("What is *p?", "a pointer")
-        );
-    }
-
-    fn skipped(text: &str) -> Vec<&str> {
-        code_and_math_ranges(text)
-            .into_iter()
-            .map(|r| &text[r])
-            .collect()
-    }
-
-    #[test]
-    fn code_and_math_ranges_cover_code_and_latex_only() {
-        assert_eq!(
-            skipped("a `x y` b $m n$ c\n```\ncode\n```\nd $$\nz\n$$ e"),
-            ["`x y`", "$m n$", "```\ncode\n```\n", "$$\nz\n$$"]
-        );
-        // Currency and unmatched markers are ordinary text.
-        assert!(skipped("costs $5 and $6 total, `open and $$ open").is_empty());
-        assert_eq!(skipped("``a ` b`` and `c"), ["``a ` b``"]);
-        assert_eq!(skipped("```\nunclosed"), ["```\nunclosed"]);
-        assert_eq!(skipped("é `ü` $α$ ok"), ["`ü`", "$α$"]);
-        let r = code_and_math_ranges("a `b` c");
-        assert!(in_ranges(&r, 2) && in_ranges(&r, 4) && !in_ranges(&r, 1) && !in_ranges(&r, 5));
-    }
-
-    #[test]
-    fn markdown_math_preserves_shell_arguments_and_code() {
-        let input = "Use `$@` and `$1` with $x$.\n```sh\necho \"$@\" $$ $1\n```\n~~~sh\necho $$ $@\n~~~\n$@ and $@; $y$";
-        let rendered = preprocess_markdown_view(input);
-        assert!(rendered.contains("`$@` and `$1` with `x`."));
-        assert!(rendered.contains("```sh\necho \"$@\" $$ $1\n```"));
-        assert!(rendered.contains("~~~sh\necho $$ $@\n~~~"));
-        assert!(rendered.contains("\\$@ and \\$@; `y`"));
-        assert!(preprocess_markdown_math("$$x$$").contains("**`x`**"));
-        assert!(preprocess_markdown_math("$@ and $@").starts_with("$@ and $@"));
-        assert_eq!(skipped("$@ and $@; $x$"), ["$x$"]);
-    }
-
-    #[test]
-    fn flashcards_ignore_code_and_math() {
-        assert!(card_fronts("```cpp\nstd::cout :: x\n```").is_empty());
-        assert!(card_fronts("~~~\na :: b\n~~~").is_empty());
-        assert!(card_fronts("Use `std::vector` for arrays").is_empty());
-        assert!(card_fronts("Inline $a :: b$ math").is_empty());
-        assert!(card_fronts("$$\nx :: y\n$$").is_empty());
-        assert!(card_fronts("$$\nx\n$$ :: not an inline card").is_empty());
-        assert!(card_fronts("```\nQ: not a card\nA: still not\n```").is_empty());
-        // A real marker next to code still works.
-        assert_eq!(
-            card_fronts("`std::vector` :: dynamic array"),
-            ["`std::vector`"]
-        );
-        assert_eq!(card_fronts("Vector :: uses `a::b` inside"), ["Vector"]);
-    }
-
-    #[test]
-    fn preview_recognizes_inline_code_and_math_cards() {
-        let note = "`word` :: something\n$a::b$ :: relation\n**Term** :: `x::y`\n```a ` b``` :: code";
-        let cards = extract_flashcards_from_page(1, note);
-        assert_eq!(cards.len(), 4);
-        let preview = preprocess_notes_preview(note);
-        assert!(preview.contains("> **`word`**"));
-        assert!(preview.contains("> something"));
-        assert!(preview.contains("> **Term**"));
-        assert!(preview.contains("> `x::y`"));
-        assert!(preview.contains("> **```a ` b```**"));
-        assert!(!preview.contains(" :: relation"));
-        assert!(preview.contains("> relation"));
-    }
-
-    #[test]
-    fn preview_preserves_non_cards_and_formatted_answers() {
-        let note = "`a::b`\n$$\nx :: y\n$$\n~~~rust\nQ: a :: b\n~~~\nQ: incomplete";
-        assert!(extract_flashcards_from_page(1, note).is_empty());
-        assert_eq!(preprocess_notes_preview(note), preprocess_markdown_view(note));
-
-        let note = "Q: What is `$@`?\nA: Example $x^2$:\n```sh\n  echo \"$@\"\n\nQ: not a card\n```\n$$\ny^2\n$$\n\nD: Next\nR: Answer";
-        let cards = extract_flashcards_from_page(1, note);
-        assert_eq!(cards.len(), 2);
-        assert!(cards[0].back.contains("  echo \"$@\""));
-        let preview = preprocess_notes_preview(note);
-        assert!(preview.contains("> ```sh\n>   echo \"$@\"\n> \n> Q: not a card\n> ```"));
-        assert!(preview.contains("> **`y²`**"));
-        assert!(preview.contains("> Next"));
-        assert!(preview.contains("> Answer"));
-    }
-
-    #[test]
-    fn flashcard_answers_may_contain_code() {
-        let mut m = HashMap::new();
-        m.insert(
-            1u32,
-            "Q: Print?\nA: Use:\n```cpp\nstd::cout << 1;\n\nQ: x\n```\ndone".to_string(),
-        );
-        let c = extract_flashcards_from_notes(&m);
-        assert_eq!(c.len(), 1);
-        assert_eq!(c[0].front, "Print?");
-        assert_eq!(
-            c[0].back,
-            "Use:\n```cpp\nstd::cout << 1;\n\nQ: x\n```\ndone"
-        );
-        assert!(page_has_flashcards("Q: a\nA: b"));
-        assert!(!page_has_flashcards("```\na :: b\n```"));
-    }
-
-    #[test]
-    fn stray_asterisks_are_escaped_for_display() {
-        assert_eq!(escape_stray_asterisks("*args"), "\\*args");
-        assert_eq!(escape_stray_asterisks("A*"), "A\\*");
-        assert_eq!(escape_stray_asterisks("a * b"), "a \\* b");
-        assert_eq!(
-            escape_stray_asterisks("**kwargs and *args"),
-            "\\*\\*kwargs and \\*args"
-        );
-        // Real emphasis, list markers and code spans are left alone.
-        assert_eq!(
-            escape_stray_asterisks("a **bold** and *it* word"),
-            "a **bold** and *it* word"
-        );
-        assert_eq!(escape_stray_asterisks("* item *x"), "* item \\*x");
-        assert_eq!(escape_stray_asterisks("`a*b` and c*"), "`a*b` and c\\*");
     }
 
     use super::*;
@@ -5289,6 +5029,7 @@ mod tests {
                 bold: false,
                 italic: false,
                 stroke_width: 2.0,
+                    native_source: None,
                 });
             sketches.insert(p, sk);
         }
@@ -5335,16 +5076,31 @@ mod tests {
     }
 
     #[test]
+    fn notes_export_round_trips_page_labels_and_preserves_headings() {
+        let root = isolated_dir!(notes_export_round_trips_page_labels_and_preserves_headings);
+        let path = root.join("notes.md");
+        let notes = HashMap::from([(
+            1,
+            "    indented code\n\n# Page 2\n\nNote heading".to_string(),
+        )]);
+        export_raw_notes_md(&path, "source.pdf", &notes).unwrap();
+        assert!(fs::read_to_string(&path).unwrap().contains("# Page 1"));
+        assert_eq!(import_notes_from_file(&path, 2).unwrap(), notes);
+
+        fs::write(
+            &path,
+            "<!-- Notes exported from Lapis: old.pdf -->\n\n# Slide 1\n\n# Page 2\n\nLegacy text",
+        )
+        .unwrap();
+        assert_eq!(
+            import_notes_from_file(&path, 2).unwrap()[&1],
+            "# Page 2\n\nLegacy text"
+        );
+    }
+
+    #[test]
     fn identity_follows_the_file_and_newest_revision_wins() {
-        let _l = crate::docid::test_lock();
-        let root = std::env::temp_dir().join(format!("lapis_notes_flow_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        fs::create_dir_all(&root).unwrap();
-        // SAFETY: test serializzati da test_lock(), nessun altro thread legge l'ambiente.
-        unsafe {
-            std::env::set_var("XDG_DATA_HOME", root.join("xdg"));
-            std::env::set_var("XDG_CONFIG_HOME", root.join("cfg"));
-        }
+        let root = isolated_dir!(identity_follows_the_file_and_newest_revision_wins);
         let pdf_a = root.join("a.pdf");
         fs::write(&pdf_a, b"%PDF-1.4\n%%EOF\n").unwrap();
 
@@ -5441,6 +5197,5 @@ mod tests {
         assert_eq!(merged.notes.len(), 2);
         assert_eq!(merged.notes[&1], "in backup");
 
-        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -1,8 +1,8 @@
 [package]
 name = "lapis"
-version = "1.5.0"
+version = "1.5.1"
 edition = "2024"
-rust-version = "1.89"
+rust-version = "1.95"
 license = "MIT"
 
 [dependencies]
@@ -23,6 +23,8 @@ egui_commonmark_backend = "0.26"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 lopdf = "0.45"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+pulldown-cmark = { version = "0.13", default-features = false }
 memchr = "2"
 rfd = "0.17.2"
 arboard = "3"
@@ -32,6 +34,8 @@ hound = "3.5"
 rodio = "0.23"
 parakeet-rs = "0.4"
 flate2 = "1.1"
+sha2 = "0.11"
+rand = "0.9"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
 egui_extras = { version = "0.37", features = ["all_loaders", "image", "file"] }
 spellbook = "0.3"
