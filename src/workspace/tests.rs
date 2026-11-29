@@ -686,6 +686,8 @@ fn leaving_waits_for_edits_made_after_the_pdf_snapshot() {
         output.textures_delta.clear();
     };
 
+    // Both real MuPDF workers must have opened the file before the first save.
+    app.viewer.render_first_page_for_test();
     app.current_note = "First snapshot".into();
     app.request_pdf_save(AfterPdfSave::Home, &ctx);
     service(&mut app);
@@ -697,6 +699,9 @@ fn leaving_waits_for_edits_made_after_the_pdf_snapshot() {
     while app.has_pdf() && app.pdf_save_failure.is_none() && Instant::now() < deadline {
         service(&mut app);
         std::thread::sleep(Duration::from_millis(5));
+    }
+    if let Some(failure) = &app.pdf_save_failure {
+        panic!("Saving before leaving failed: {}", failure.message);
     }
     assert!(
         !app.has_pdf(),

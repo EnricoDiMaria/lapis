@@ -191,10 +191,10 @@ fn spawn_worker(
     res_tx: Sender<WorkerMsg>,
     ctx: egui::Context,
     is_thumb: bool,
-) -> Sender<RenderRequest> {
+) -> (Sender<RenderRequest>, thread::JoinHandle<()>) {
     let (req_tx, req_rx) = channel::<RenderRequest>();
 
-    thread::spawn(move || {
+    let worker = thread::spawn(move || {
         let Some(path_str) = path.to_str() else {
             eprintln!("Non-UTF-8 PDF path: {:?}", path);
             return;
@@ -232,9 +232,13 @@ fn spawn_worker(
             let key = scale_key(req.scale);
 
             for idx in req.pages.iter().copied() {
-                if let Ok(newer) = req_rx.try_recv() {
-                    pending = Some(newer);
-                    continue 'outer;
+                match req_rx.try_recv() {
+                    Ok(newer) => {
+                        pending = Some(newer);
+                        continue 'outer;
+                    }
+                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break 'outer,
+                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
                 }
                 if let Some((page_pt, image, links)) =
                     render_page(&doc, idx, req.scale, req.dark_mode, is_thumb)
@@ -271,7 +275,7 @@ fn spawn_worker(
         }
     });
 
-    req_tx
+    (req_tx, worker)
 }
 
 /// The request and result channels belong to one open PDF.
@@ -279,17 +283,20 @@ pub(super) struct RenderWorkers {
     pub(super) page_requests: Sender<RenderRequest>,
     pub(super) thumbnail_requests: Sender<RenderRequest>,
     pub(super) results: Receiver<WorkerMsg>,
+    pub(super) threads: Vec<thread::JoinHandle<()>>,
 }
 
 impl RenderWorkers {
     pub(super) fn start(path: PathBuf, ctx: egui::Context) -> Self {
         let (results_tx, results) = channel();
-        let page_requests = spawn_worker(path.clone(), results_tx.clone(), ctx.clone(), false);
-        let thumbnail_requests = spawn_worker(path, results_tx, ctx, true);
+        let (page_requests, page_thread) =
+            spawn_worker(path.clone(), results_tx.clone(), ctx.clone(), false);
+        let (thumbnail_requests, thumbnail_thread) = spawn_worker(path, results_tx, ctx, true);
         Self {
             page_requests,
             thumbnail_requests,
             results,
+            threads: vec![page_thread, thumbnail_thread],
         }
     }
 

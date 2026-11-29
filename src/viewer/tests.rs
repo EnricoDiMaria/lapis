@@ -16,6 +16,7 @@ fn connect_workers(
         page_requests,
         thumbnail_requests,
         results,
+        threads: Vec::new(),
     });
     (pages, thumbnails, sender)
 }
@@ -38,6 +39,36 @@ fn test_view() -> RenderView {
         total_pages: 8,
         continuous_visible_pages: None,
         split_page: None,
+    }
+}
+
+impl Viewer {
+    pub(crate) fn render_first_page_for_test(&self) {
+        let workers = self
+            .workers
+            .as_ref()
+            .expect("PDF render workers were started");
+        for (is_thumb, sender) in [
+            (false, &workers.page_requests),
+            (true, &workers.thumbnail_requests),
+        ] {
+            sender
+                .send(RenderRequest {
+                    pages: vec![0],
+                    scale: 0.25,
+                    dark_mode: false,
+                })
+                .unwrap();
+            loop {
+                let result = workers
+                    .results
+                    .recv_timeout(std::time::Duration::from_secs(10))
+                    .unwrap();
+                if matches!(result, WorkerMsg::Page(image) if image.is_thumb == is_thumb) {
+                    break;
+                }
+            }
+        }
     }
 }
 
@@ -201,6 +232,7 @@ fn render_workers_send_the_page_image_before_text_and_render_thumbnails_separate
         page_requests: pages,
         thumbnail_requests: thumbs,
         results,
+        ..
     } = RenderWorkers::start(pdf, ctx);
     let timeout = Duration::from_secs(5);
     pages
@@ -252,4 +284,25 @@ fn render_workers_send_the_page_image_before_text_and_render_thumbnails_separate
         results.recv_timeout(timeout),
         Err(std::sync::mpsc::RecvTimeoutError::Disconnected)
     ));
+}
+
+#[test]
+fn retired_workers_release_the_pdf_for_replacement() {
+    let root = isolated_dir!(retired_workers_release_the_pdf_for_replacement);
+    let pdf = root.join("open.pdf");
+    let staged = root.join("staged.pdf");
+    notes::create_blank_study_notebook(&pdf).unwrap();
+    notes::create_blank_study_notebook(&staged).unwrap();
+    let ctx = egui::Context::default();
+    let mut viewer = Viewer::default();
+    viewer.start(pdf.clone(), &ctx);
+    viewer.render_first_page_for_test();
+
+    for reader in viewer.retire_workers() {
+        reader.join().unwrap();
+    }
+    crate::paths::replace_file(&staged, &pdf).unwrap();
+    assert!(viewer.resume_workers(&pdf, &ctx));
+    viewer.render_first_page_for_test();
+    viewer.stop_workers();
 }

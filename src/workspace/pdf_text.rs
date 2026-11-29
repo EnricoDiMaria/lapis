@@ -15,6 +15,7 @@ struct PdfSearchResults {
 struct SearchIndexJob {
     results: Receiver<PdfSearchResults>,
     cancel: Arc<AtomicBool>,
+    worker: Option<thread::JoinHandle<()>>,
 }
 
 impl Drop for SearchIndexJob {
@@ -34,6 +35,12 @@ impl PdfSearchIndex {
         *self = Self::default();
     }
 
+    pub(super) fn retire_worker(&mut self) -> Option<thread::JoinHandle<()>> {
+        let mut job = self.pending.take()?;
+        // Drop cancels the pending search before the caller waits for the file handle.
+        job.worker.take()
+    }
+
     fn start(&mut self, path: PathBuf, total: u32, ctx: &egui::Context) {
         if self.results.is_some() || self.pending.is_some() {
             return;
@@ -51,7 +58,13 @@ impl PdfSearchIndex {
                     ctx.request_repaint();
                 }
             }) {
-            Ok(_) => self.pending = Some(SearchIndexJob { results, cancel }),
+            Ok(worker) => {
+                self.pending = Some(SearchIndexJob {
+                    results,
+                    cancel,
+                    worker: Some(worker),
+                });
+            }
             Err(err) => {
                 eprintln!("Lapis: could not start PDF search: {err}");
                 self.results = Some(PdfSearchResults::default());
@@ -806,7 +819,7 @@ impl Lapis {
     }
 
     pub(super) fn ensure_pdf_search_index(&mut self, ctx: &egui::Context) {
-        if self.has_pdf() {
+        if self.has_pdf() && !(cfg!(windows) && self.pdf_save_job.is_some()) {
             self.pdf_search_index
                 .start(self.pdf_path.clone(), self.total_pages, ctx);
         }
@@ -861,6 +874,7 @@ mod tests {
             pending: Some(SearchIndexJob {
                 results,
                 cancel: Arc::clone(&cancel),
+                worker: None,
             }),
         };
         let mut old = PdfSearchResults::default();

@@ -18,6 +18,15 @@ pub(super) struct PdfSaveFailure {
 }
 
 impl Lapis {
+    pub(super) fn retire_windows_pdf_readers(&mut self) -> Vec<thread::JoinHandle<()>> {
+        if !cfg!(windows) {
+            return Vec::new();
+        }
+        let mut readers = self.viewer.retire_workers();
+        readers.extend(self.pdf_search_index.retire_worker());
+        readers
+    }
+
     pub(super) fn save_session_state(&mut self) {
         if !self.has_pdf() {
             return;
@@ -129,7 +138,12 @@ impl Lapis {
             .sync_local_checkpoint()
             .and_then(|()| AudioDocIndex::recover_page_change(&self.pdf_path));
         match checkpoint {
-            Ok(()) => true,
+            Ok(()) => {
+                for reader in self.retire_windows_pdf_readers() {
+                    let _ = reader.join();
+                }
+                true
+            }
             Err(err) => {
                 self.toast_message = Some((
                     format!("󰅚 Page change cancelled: local backup failed ({err})"),
@@ -229,9 +243,15 @@ impl Lapis {
         };
         let snapshot_revision = self.study_revision;
         let repaint = ctx.clone();
+        let readers = self.retire_windows_pdf_readers();
         match thread::Builder::new()
             .name("lapis-pdf-save".into())
             .spawn(move || {
+                // MuPDF's Windows file handles can prevent the atomic replacement.
+                // Wait here so the UI can continue displaying cached pages.
+                for reader in readers {
+                    let _ = reader.join();
+                }
                 let result = notes::commit_pdf_snapshot(&path, snapshot);
                 repaint.request_repaint();
                 result
@@ -382,6 +402,13 @@ impl Lapis {
         }
         if self.pdf_save_job.is_some() {
             ctx.request_repaint_after(std::time::Duration::from_millis(40));
+        } else if cfg!(windows)
+            && self.has_pdf()
+            && self.viewer.resume_workers(&self.pdf_path, &ctx)
+            && self.show_search
+            && !self.search_query.trim().is_empty()
+        {
+            self.ensure_pdf_search_index(&ctx);
         }
         if let Some(failure) = self.pdf_save_failure.take() {
             let mut retry = false;

@@ -1253,6 +1253,9 @@ impl Lapis {
                                                             self.finish_sketch_edit();
                                                             self.sync_and_save();
                                                             self.save_session_state();
+                                                            for reader in self.retire_windows_pdf_readers() {
+                                                                let _ = reader.join();
+                                                            }
                                                             let result = AudioDocIndex::recover_page_change(&self.pdf_path).and_then(|()| notes::compact_doc_data(
                                                                 &self.pdf_path, &self.notes, &self.annotations,
                                                                 self.blank_pages.clone(), &self.sketches,

@@ -25,6 +25,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Release PDF rendering and search handles before replacing an open PDF on Windows so saves and page changes can finish.
 - Keep the tutorial's section names distinct from the first lesson in each outline group.
 - Wrap long outline and bookmark titles within the sidebar so switching tabs preserves its width.
 - Read the clipboard in the background on Ctrl+V key-down so fast taps paste browser images once. On Linux, the clipboard fallback also reads JPEG and WebP.

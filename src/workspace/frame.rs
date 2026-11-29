@@ -91,6 +91,9 @@ impl eframe::App for Lapis {
         self.finish_sketch_edit();
         self.sync_and_save();
         if self.has_pdf() {
+            for reader in self.retire_windows_pdf_readers() {
+                let _ = reader.join();
+            }
             let result = AudioDocIndex::recover_page_change(&self.pdf_path).and_then(|()| {
                 notes::commit_doc_data(
                     &self.pdf_path,

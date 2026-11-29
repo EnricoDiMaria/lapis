@@ -6,7 +6,7 @@ mod text;
 
 use eframe::egui;
 use std::collections::{HashMap, VecDeque};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub(crate) use document::{TocItem, inspect_pdf, outline};
@@ -138,7 +138,24 @@ pub(crate) struct Viewer {
 impl Viewer {
     pub(crate) fn start(&mut self, path: PathBuf, ctx: &egui::Context) {
         self.close();
-        self.workers = Some(RenderWorkers::start(path, ctx.clone()));
+        self.resume_workers(&path, ctx);
+    }
+
+    pub(crate) fn resume_workers(&mut self, path: &Path, ctx: &egui::Context) -> bool {
+        if self.workers.is_some() {
+            return false;
+        }
+        self.last_page_request = None;
+        self.last_thumbnail_request = None;
+        self.workers = Some(RenderWorkers::start(path.to_path_buf(), ctx.clone()));
+        true
+    }
+
+    pub(crate) fn retire_workers(&mut self) -> Vec<std::thread::JoinHandle<()>> {
+        // Disconnect requests and results before the caller waits for the threads.
+        self.workers
+            .take()
+            .map_or_else(Vec::new, |workers| workers.threads)
     }
 
     pub(crate) fn stop_workers(&mut self) {
