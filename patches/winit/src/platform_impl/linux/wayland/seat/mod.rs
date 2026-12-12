@@ -24,6 +24,7 @@ mod keyboard;
 mod pointer;
 mod text_input;
 mod touch;
+pub(crate) mod tablet;
 
 pub use pointer::pointer_gesture::{PinchGestureData, PointerGesturesState};
 pub use pointer::relative_pointer::RelativePointerState;
@@ -33,6 +34,8 @@ pub use text_input::{TextInputState, ZwpTextInputV3Ext};
 use keyboard::{KeyboardData, KeyboardState};
 use text_input::TextInputData;
 use touch::TouchPoint;
+pub use tablet::{TabletState};
+pub(crate) use tablet::TabletToolState;
 
 #[derive(Debug, Default)]
 pub struct WinitSeatState {
@@ -41,6 +44,9 @@ pub struct WinitSeatState {
 
     /// The touch bound on the seat.
     touch: Option<WlTouch>,
+
+    /// The tablet protocol seat bound to this seat, when supported.
+    pub(super) tablet: Option<tablet::TabletSeat>,
 
     /// The mapping from touched points to the surfaces they're present.
     touch_map: AHashMap<i32, TouchPoint>,
@@ -223,6 +229,11 @@ impl SeatHandler for WinitState {
         seat: WlSeat,
     ) {
         self.seats.insert(seat.id(), WinitSeatState::new());
+        if let Some(tablet_state) = self.tablet_state.as_ref() {
+            if let Some(seat_state) = self.seats.get_mut(&seat.id()) {
+                seat_state.tablet = Some(tablet_state.get_tablet_seat(&seat, _queue_handle));
+            }
+        }
     }
 
     fn remove_seat(
@@ -231,7 +242,12 @@ impl SeatHandler for WinitState {
         _queue_handle: &QueueHandle<Self>,
         seat: WlSeat,
     ) {
-        let _ = self.seats.remove(&seat.id());
+        if let Some(mut seat_state) = self.seats.remove(&seat.id()) {
+            if let Some(tablet) = seat_state.tablet.take() {
+                tablet.destroy();
+            }
+        }
+        self.tablet_tools.retain(|_, tool| tool.seat_id != seat.id());
         self.on_keyboard_destroy(&seat.id());
     }
 }

@@ -3,6 +3,16 @@ All notable changes to Lapis are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [1.5.2-beta.1] - 2026/12/12
+
+### Added
+
+- Initial native Wayland support for Wacom tablets and stylus input on Linux.
+
+### Compatibility
+
+- This beta introduces initial tablet input support. Pressure-sensitive drawing and advanced pen controls are not yet included.
+
 ## [1.5.1] - 2026/11/29
 
 ### Added

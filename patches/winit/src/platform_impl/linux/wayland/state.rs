@@ -27,7 +27,7 @@ use crate::platform_impl::wayland::event_loop::sink::EventSink;
 use crate::platform_impl::wayland::output::MonitorHandle;
 use crate::platform_impl::wayland::seat::{
     PointerConstraintsState, PointerGesturesState, RelativePointerState, TextInputState,
-    WinitPointerData, WinitPointerDataExt, WinitSeatState,
+    WinitPointerData, WinitPointerDataExt, WinitSeatState, TabletState,
 };
 use crate::platform_impl::wayland::types::kwin_blur::KWinBlurManager;
 use crate::platform_impl::wayland::types::wp_fractional_scaling::FractionalScalingManager;
@@ -83,6 +83,12 @@ pub struct WinitState {
 
     /// The state of the text input on the client.
     pub text_input_state: Option<TextInputState>,
+
+    /// Native Wayland graphics tablet support.
+    pub tablet_state: Option<TabletState>,
+
+    /// Per-tool state for native Wayland tablet input.
+    pub(crate) tablet_tools: AHashMap<ObjectId, crate::platform_impl::linux::wayland::seat::TabletToolState>,
 
     /// Observed monitors.
     pub monitors: Arc<Mutex<Vec<MonitorHandle>>>,
@@ -145,10 +151,15 @@ impl WinitState {
         let monitors = output_state.outputs().map(MonitorHandle::new).collect();
 
         let seat_state = SeatState::new(globals, queue_handle);
+        let tablet_state = TabletState::new(globals, queue_handle).ok();
 
         let mut seats = AHashMap::default();
         for seat in seat_state.seats() {
-            seats.insert(seat.id(), WinitSeatState::new());
+            let mut seat_data = WinitSeatState::new();
+            if let Some(tablets) = tablet_state.as_ref() {
+                seat_data.tablet = Some(tablets.get_tablet_seat(&seat, queue_handle));
+            }
+            seats.insert(seat.id(), seat_data);
         }
 
         let (viewporter_state, fractional_scaling_manager) =
@@ -183,6 +194,8 @@ impl WinitState {
 
             seats,
             text_input_state: TextInputState::new(globals, queue_handle).ok(),
+            tablet_state,
+            tablet_tools: Default::default(),
 
             relative_pointer: RelativePointerState::new(globals, queue_handle).ok(),
             pointer_gestures: PointerGesturesState::new(globals, queue_handle).ok(),
