@@ -13,6 +13,17 @@
 //! `pad_added`, `group`, `ring`, `strip`, `dial`). For those, `Dispatch::event_created_child` MUST
 //! be overridden, otherwise wayland-client panics inside the C callback, which aborts the process.
 //!
+//! # Cursor
+//!
+//! A tablet tool does not use the `wl_pointer` cursor: the compositor draws whatever the client
+//! sets with `zwp_tablet_tool_v2.set_cursor` (or the `wp_cursor_shape_v1` tablet tool device)
+//! using the serial of `proximity_in`, and falls back to a compositor default otherwise (nothing
+//! at all on Hyprland, a cross on KWin). Every tool therefore owns a [`TabletToolCursor`], which is
+//! registered on the window the tool is in proximity of, so that `Window::set_cursor`,
+//! `Window::set_cursor_visible` and custom cursors reach the tool just like they reach pointers.
+//!
+//! Named icons need `wp_cursor_shape_v1`; custom cursors and hiding work on any compositor.
+//!
 //! # Event batching
 //!
 //! The protocol groups the state changes of a tool and terminates them with a `frame` event. The
@@ -20,6 +31,7 @@
 //! a pressure update delivered together produce a single `TouchPhase::Moved`.
 
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 
 use sctk::globals::GlobalData;
 use sctk::reexports::client::backend::ObjectId;
@@ -29,6 +41,10 @@ use sctk::reexports::client::protocol::wl_surface::WlSurface;
 use sctk::reexports::client::{
     delegate_dispatch, event_created_child, Connection, Dispatch, Proxy, QueueHandle,
 };
+use sctk::reexports::protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
+    Shape, WpCursorShapeDeviceV1,
+};
+use sctk::reexports::protocols::wp::cursor_shape::v1::client::wp_cursor_shape_manager_v1::WpCursorShapeManagerV1;
 use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_manager_v2::ZwpTabletManagerV2;
 use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_pad_dial_v2::ZwpTabletPadDialV2;
 use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_pad_group_v2::{
@@ -48,12 +64,15 @@ use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_tool_v2::{
 use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_v2::{
     Event as TabletEvent, ZwpTabletV2,
 };
+use sctk::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
 
-use crate::dpi::LogicalPosition;
+use crate::dpi::{LogicalPosition, PhysicalSize};
 use crate::event::{Force, Touch, TouchPhase, WindowEvent};
 use crate::platform_impl::wayland;
 use crate::platform_impl::wayland::state::WinitState;
+use crate::platform_impl::wayland::types::cursor::CustomCursor;
 use crate::platform_impl::wayland::DeviceId;
+use crate::window::CursorIcon;
 
 pub use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_seat_v2::ZwpTabletSeatV2 as TabletSeat;
 
@@ -67,6 +86,8 @@ static NEXT_TOOL_TOUCH_ID: AtomicU64 = AtomicU64::new(1 << 32);
 /// The tablet manager global. A tablet seat is created for each `wl_seat`.
 pub struct TabletState {
     manager: ZwpTabletManagerV2,
+    /// Used to set named cursors on tablet tools, when the compositor supports it.
+    cursor_shape_manager: Option<WpCursorShapeManagerV1>,
 }
 
 impl TabletState {
@@ -76,7 +97,8 @@ impl TabletState {
     ) -> Result<Self, BindError> {
         // Only version 1 is needed: the version 2 additions (dial) are not used.
         let manager = globals.bind(queue_handle, 1..=1, GlobalData)?;
-        Ok(Self { manager })
+        let cursor_shape_manager = globals.bind(queue_handle, 1..=1, GlobalData).ok();
+        Ok(Self { manager, cursor_shape_manager })
     }
 
     pub fn get_tablet_seat(
@@ -85,6 +107,121 @@ impl TabletState {
         queue_handle: &QueueHandle<WinitState>,
     ) -> TabletSeat {
         self.manager.get_tablet_seat(seat, queue_handle, seat.clone())
+    }
+}
+
+/// The cursor of a tablet tool.
+///
+/// Shared (through [`Arc`]/`Weak`) between the tool state and the window the tool hovers.
+pub(crate) struct TabletToolCursor {
+    tool: ZwpTabletToolV2,
+    /// Sets named cursors, present when `wp_cursor_shape_v1` is supported.
+    shape_device: Option<WpCursorShapeDeviceV1>,
+    /// Surface used for custom cursors.
+    surface: WlSurface,
+    viewport: Option<WpViewport>,
+    /// Serial of the last `proximity_in`; `None` while the tool is out of proximity.
+    serial: Mutex<Option<u32>>,
+}
+
+impl TabletToolCursor {
+    fn set_serial(&self, serial: Option<u32>) {
+        *self.serial.lock().unwrap() = serial;
+    }
+
+    fn serial(&self) -> Option<u32> {
+        *self.serial.lock().unwrap()
+    }
+
+    /// Show a named cursor.
+    pub(crate) fn set_named(&self, icon: CursorIcon) {
+        let Some(serial) = self.serial() else { return };
+        match &self.shape_device {
+            Some(device) => device.set_shape(serial, cursor_icon_to_shape(icon)),
+            None => tracing::debug!(
+                "wp_cursor_shape_v1 is not available, can't show {icon:?} on the tablet tool"
+            ),
+        }
+    }
+
+    /// Show a custom cursor.
+    pub(crate) fn set_custom(&self, cursor: &CustomCursor, scale: f64) {
+        let Some(serial) = self.serial() else { return };
+
+        let (hotspot_x, hotspot_y) = if let Some(viewport) = &self.viewport {
+            let size = PhysicalSize::new(cursor.w, cursor.h).to_logical::<i32>(scale);
+            viewport.set_destination(size.width.max(1), size.height.max(1));
+            let hotspot = crate::dpi::PhysicalPosition::new(cursor.hotspot_x, cursor.hotspot_y)
+                .to_logical::<i32>(scale);
+            (hotspot.x, hotspot.y)
+        } else {
+            let buffer_scale = scale.round().max(1.0) as i32;
+            self.surface.set_buffer_scale(buffer_scale);
+            (cursor.hotspot_x / buffer_scale, cursor.hotspot_y / buffer_scale)
+        };
+
+        self.surface.attach(Some(cursor.buffer.wl_buffer()), 0, 0);
+        self.surface.damage_buffer(0, 0, cursor.w, cursor.h);
+        self.surface.commit();
+        self.tool.set_cursor(serial, Some(&self.surface), hotspot_x, hotspot_y);
+    }
+
+    /// Hide the cursor.
+    pub(crate) fn hide(&self) {
+        let Some(serial) = self.serial() else { return };
+        self.tool.set_cursor(serial, None, 0, 0);
+    }
+}
+
+impl Drop for TabletToolCursor {
+    fn drop(&mut self) {
+        if let Some(device) = self.shape_device.take() {
+            device.destroy();
+        }
+        if let Some(viewport) = self.viewport.take() {
+            viewport.destroy();
+        }
+        self.surface.destroy();
+    }
+}
+
+fn cursor_icon_to_shape(icon: CursorIcon) -> Shape {
+    match icon {
+        CursorIcon::Default => Shape::Default,
+        CursorIcon::ContextMenu => Shape::ContextMenu,
+        CursorIcon::Help => Shape::Help,
+        CursorIcon::Pointer => Shape::Pointer,
+        CursorIcon::Progress => Shape::Progress,
+        CursorIcon::Wait => Shape::Wait,
+        CursorIcon::Cell => Shape::Cell,
+        CursorIcon::Crosshair => Shape::Crosshair,
+        CursorIcon::Text => Shape::Text,
+        CursorIcon::VerticalText => Shape::VerticalText,
+        CursorIcon::Alias => Shape::Alias,
+        CursorIcon::Copy => Shape::Copy,
+        CursorIcon::Move => Shape::Move,
+        CursorIcon::NoDrop => Shape::NoDrop,
+        CursorIcon::NotAllowed => Shape::NotAllowed,
+        CursorIcon::Grab => Shape::Grab,
+        CursorIcon::Grabbing => Shape::Grabbing,
+        CursorIcon::EResize => Shape::EResize,
+        CursorIcon::NResize => Shape::NResize,
+        CursorIcon::NeResize => Shape::NeResize,
+        CursorIcon::NwResize => Shape::NwResize,
+        CursorIcon::SResize => Shape::SResize,
+        CursorIcon::SeResize => Shape::SeResize,
+        CursorIcon::SwResize => Shape::SwResize,
+        CursorIcon::WResize => Shape::WResize,
+        CursorIcon::EwResize => Shape::EwResize,
+        CursorIcon::NsResize => Shape::NsResize,
+        CursorIcon::NeswResize => Shape::NeswResize,
+        CursorIcon::NwseResize => Shape::NwseResize,
+        CursorIcon::ColResize => Shape::ColResize,
+        CursorIcon::RowResize => Shape::RowResize,
+        CursorIcon::AllScroll => Shape::AllScroll,
+        CursorIcon::ZoomIn => Shape::ZoomIn,
+        CursorIcon::ZoomOut => Shape::ZoomOut,
+        _ => Shape::Default,
     }
 }
 
@@ -105,12 +242,16 @@ pub(crate) struct TabletToolState {
     pending_up: bool,
     /// Position or pressure changed since the last `frame`.
     dirty: bool,
+    /// A `proximity_in` was received since the last `frame`.
+    pending_enter: bool,
     /// Id used for the generated touch events.
     touch_id: u64,
+    /// The cursor shown for the tool.
+    cursor: Arc<TabletToolCursor>,
 }
 
 impl TabletToolState {
-    fn new(seat_id: ObjectId) -> Self {
+    fn new(seat_id: ObjectId, cursor: Arc<TabletToolCursor>) -> Self {
         Self {
             seat_id,
             surface: None,
@@ -120,7 +261,9 @@ impl TabletToolState {
             pending_down: false,
             pending_up: false,
             dirty: false,
+            pending_enter: false,
             touch_id: NEXT_TOOL_TOUCH_ID.fetch_add(1, Ordering::Relaxed),
+            cursor,
         }
     }
 }
@@ -145,11 +288,28 @@ impl Dispatch<ZwpTabletSeatV2, WlSeat, WinitState> for TabletState {
         event: <ZwpTabletSeatV2 as Proxy>::Event,
         seat: &WlSeat,
         _conn: &Connection,
-        _qhandle: &QueueHandle<WinitState>,
+        qhandle: &QueueHandle<WinitState>,
     ) {
         match event {
             TabletSeatEvent::ToolAdded { id } => {
-                state.tablet_tools.insert(id.id(), TabletToolState::new(seat.id()));
+                let shape_device = state
+                    .tablet_state
+                    .as_ref()
+                    .and_then(|tablet| tablet.cursor_shape_manager.as_ref())
+                    .map(|manager| manager.get_tablet_tool_v2(&id, qhandle, GlobalData));
+                let surface = state.compositor_state.create_surface(qhandle);
+                let viewport = state
+                    .viewporter_state
+                    .as_ref()
+                    .map(|viewporter| viewporter.get_viewport(&surface, qhandle));
+                let cursor = Arc::new(TabletToolCursor {
+                    tool: id.clone(),
+                    shape_device,
+                    surface,
+                    viewport,
+                    serial: Mutex::new(None),
+                });
+                state.tablet_tools.insert(id.id(), TabletToolState::new(seat.id(), cursor));
             },
             // Tablets and pads are only announced; their user data (`()`) is attached by
             // `event_created_child` below and they are destroyed on their `removed` event.
@@ -277,11 +437,21 @@ impl Dispatch<ZwpTabletToolV2, (), WinitState> for TabletState {
         };
 
         match event {
-            TabletToolEvent::ProximityIn { surface, .. } => {
-                tool.surface = Some(surface);
+            TabletToolEvent::ProximityIn { serial, surface, .. } => {
+                tool.surface = Some(surface.clone());
                 tool.down = false;
                 tool.pending_down = false;
                 tool.pending_up = false;
+                tool.pending_enter = true;
+
+                // The cursor can only be set with the serial of this event. Registering the tool
+                // on the window also applies the window's current cursor right away.
+                tool.cursor.set_serial(Some(serial));
+                let cursor = Arc::downgrade(&tool.cursor);
+                let window_id = wayland::make_wid(&surface);
+                if let Some(window) = state.windows.get_mut().get(&window_id) {
+                    window.lock().unwrap().tablet_tool_entered(cursor);
+                }
             },
             TabletToolEvent::Motion { x, y } => {
                 tool.location = LogicalPosition::new(x, y);
@@ -299,24 +469,10 @@ impl Dispatch<ZwpTabletToolV2, (), WinitState> for TabletState {
                 tool.pending_up = true;
             },
             TabletToolEvent::Frame { .. } => flush_tool(state, &tool_id),
-            TabletToolEvent::ProximityOut => {
-                // Normally `up` precedes this, but a tool leaving while in contact must not
-                // leave the touch dangling.
-                if tool.down || tool.pending_down {
-                    emit_touch(state, &tool_id, TouchPhase::Cancelled);
-                }
-                if let Some(tool) = state.tablet_tools.get_mut(&tool_id) {
-                    tool.down = false;
-                    tool.pending_down = false;
-                    tool.pending_up = false;
-                    tool.dirty = false;
-                    tool.surface = None;
-                }
-            },
+            TabletToolEvent::ProximityOut => leave_surface(state, &tool_id),
             TabletToolEvent::Removed => {
-                if tool.down {
-                    emit_touch(state, &tool_id, TouchPhase::Cancelled);
-                }
+                leave_surface(state, &tool_id);
+                // Dropping the state destroys the cursor objects of the tool.
                 state.tablet_tools.remove(&tool_id);
                 proxy.destroy();
             },
@@ -325,33 +481,90 @@ impl Dispatch<ZwpTabletToolV2, (), WinitState> for TabletState {
     }
 }
 
+/// What to report to the window for a tool.
+enum ToolEvent {
+    Touch(TouchPhase),
+    CursorEntered,
+    CursorMoved,
+    CursorLeft,
+}
+
 /// Emit the winit events for the state accumulated since the previous `frame`.
+///
+/// While the tip is in contact the tool is reported as a touch; while it only hovers, it is
+/// reported as a cursor, so that applications can react to what is under the pen (for instance by
+/// changing the cursor icon).
 fn flush_tool(state: &mut WinitState, tool_id: &ObjectId) {
     let Some(tool) = state.tablet_tools.get_mut(tool_id) else { return };
 
+    let entered = std::mem::take(&mut tool.pending_enter);
     let pending_down = std::mem::take(&mut tool.pending_down);
     let pending_up = std::mem::take(&mut tool.pending_up);
     let dirty = std::mem::take(&mut tool.dirty);
 
-    // Phase sequence of this frame: Started, then Moved, then Ended.
-    let mut phases = [None; 3];
-    if pending_down {
-        tool.down = true;
-        phases[0] = Some(TouchPhase::Started);
-    } else if tool.down && dirty {
-        phases[1] = Some(TouchPhase::Moved);
-    }
-    if pending_up && tool.down {
-        tool.down = false;
-        phases[2] = Some(TouchPhase::Ended);
+    let mut events = Vec::with_capacity(4);
+    if entered {
+        events.push(ToolEvent::CursorEntered);
     }
 
-    for phase in phases.into_iter().flatten() {
-        emit_touch(state, tool_id, phase);
+    // Phase sequence of this frame: Started, then Moved, then Ended.
+    if pending_down {
+        tool.down = true;
+        events.push(ToolEvent::Touch(TouchPhase::Started));
+    } else if tool.down && dirty {
+        events.push(ToolEvent::Touch(TouchPhase::Moved));
+    }
+    let ended = pending_up && tool.down;
+    if ended {
+        tool.down = false;
+        events.push(ToolEvent::Touch(TouchPhase::Ended));
+    }
+
+    // Hovering (or just lifted).
+    if !tool.down && (entered || dirty || ended) {
+        events.push(ToolEvent::CursorMoved);
+    }
+
+    for event in events {
+        emit(state, tool_id, event);
     }
 }
 
-fn emit_touch(state: &mut WinitState, tool_id: &ObjectId, phase: TouchPhase) {
+/// The tool left the surface it was in proximity of (or is going away).
+fn leave_surface(state: &mut WinitState, tool_id: &ObjectId) {
+    let Some(tool) = state.tablet_tools.get_mut(tool_id) else { return };
+    let Some(surface) = tool.surface.clone() else { return };
+
+    // Normally `up` precedes this, but a tool leaving while in contact must not leave the touch
+    // dangling.
+    let was_down = tool.down || tool.pending_down;
+    // `cursor_entered` was only reported once the first `frame` after `proximity_in` arrived.
+    let reported_enter = !tool.pending_enter;
+
+    if was_down {
+        emit(state, tool_id, ToolEvent::Touch(TouchPhase::Cancelled));
+    }
+    if reported_enter {
+        emit(state, tool_id, ToolEvent::CursorLeft);
+    }
+
+    let Some(tool) = state.tablet_tools.get_mut(tool_id) else { return };
+    tool.down = false;
+    tool.pending_down = false;
+    tool.pending_up = false;
+    tool.pending_enter = false;
+    tool.dirty = false;
+    tool.surface = None;
+    tool.cursor.set_serial(None);
+
+    let cursor = Arc::downgrade(&tool.cursor);
+    let window_id = wayland::make_wid(&surface);
+    if let Some(window) = state.windows.get_mut().get(&window_id) {
+        window.lock().unwrap().tablet_tool_left(&cursor);
+    }
+}
+
+fn emit(state: &mut WinitState, tool_id: &ObjectId, event: ToolEvent) {
     let Some(tool) = state.tablet_tools.get(tool_id) else { return };
     let Some(surface) = tool.surface.as_ref() else { return };
 
@@ -361,15 +574,22 @@ fn emit_touch(state: &mut WinitState, tool_id: &ObjectId, phase: TouchPhase) {
         None => return,
     };
 
-    let touch = Touch {
-        device_id: crate::event::DeviceId(crate::platform_impl::DeviceId::Wayland(DeviceId)),
-        phase,
-        location: tool.location.to_physical(scale_factor),
-        force: Some(Force::Normalized(tool.pressure)),
-        id: tool.touch_id,
+    let device_id = crate::event::DeviceId(crate::platform_impl::DeviceId::Wayland(DeviceId));
+    let position = tool.location.to_physical(scale_factor);
+    let event = match event {
+        ToolEvent::Touch(phase) => WindowEvent::Touch(Touch {
+            device_id,
+            phase,
+            location: position,
+            force: Some(Force::Normalized(tool.pressure)),
+            id: tool.touch_id,
+        }),
+        ToolEvent::CursorEntered => WindowEvent::CursorEntered { device_id },
+        ToolEvent::CursorMoved => WindowEvent::CursorMoved { device_id, position },
+        ToolEvent::CursorLeft => WindowEvent::CursorLeft { device_id },
     };
 
-    state.events_sink.push_window_event(WindowEvent::Touch(touch), window_id);
+    state.events_sink.push_window_event(event, window_id);
 }
 
 delegate_dispatch!(WinitState: [ZwpTabletManagerV2: GlobalData] => TabletState);

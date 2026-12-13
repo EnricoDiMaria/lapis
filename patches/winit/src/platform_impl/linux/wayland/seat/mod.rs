@@ -35,7 +35,7 @@ use keyboard::{KeyboardData, KeyboardState};
 use text_input::TextInputData;
 use touch::TouchPoint;
 pub use tablet::{TabletState};
-pub(crate) use tablet::TabletToolState;
+pub(crate) use tablet::{TabletToolCursor, TabletToolState};
 
 #[derive(Debug, Default)]
 pub struct WinitSeatState {

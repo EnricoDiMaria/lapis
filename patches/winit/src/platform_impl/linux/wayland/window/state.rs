@@ -40,7 +40,8 @@ use crate::platform_impl::{PlatformCustomCursor, WindowId};
 use crate::window::{CursorGrabMode, CursorIcon, ImePurpose, ResizeDirection, Theme};
 
 use crate::platform_impl::wayland::seat::{
-    PointerConstraintsState, WinitPointerData, WinitPointerDataExt, ZwpTextInputV3Ext,
+    PointerConstraintsState, TabletToolCursor, WinitPointerData, WinitPointerDataExt,
+    ZwpTextInputV3Ext,
 };
 use crate::platform_impl::wayland::state::{WindowCompositorUpdate, WinitState};
 
@@ -68,6 +69,9 @@ pub struct WindowState {
 
     /// The pointers observed on the window.
     pub pointers: Vec<Weak<ThemedPointer<WinitPointerData>>>,
+
+    /// The tablet tools in proximity of the window.
+    tablet_tools: Vec<Weak<TabletToolCursor>>,
 
     selected_cursor: SelectedCursor,
 
@@ -206,6 +210,7 @@ impl WindowState {
             resize_increments: None,
             pointer_constraints,
             pointers: Default::default(),
+            tablet_tools: Default::default(),
             queue_handle: queue_handle.clone(),
             resizable: true,
             scale_factor: 1.,
@@ -631,6 +636,34 @@ impl WindowState {
         self.pointers = new_pointers;
     }
 
+    /// A tablet tool came in proximity of the top-level, show the current cursor on it.
+    pub(crate) fn tablet_tool_entered(&mut self, tool: Weak<TabletToolCursor>) {
+        self.tablet_tools.retain(|tool| tool.strong_count() > 0);
+
+        if let Some(tool) = tool.upgrade() {
+            if self.cursor_visible {
+                match &self.selected_cursor {
+                    SelectedCursor::Named(icon) => tool.set_named(*icon),
+                    SelectedCursor::Custom(cursor) => tool.set_custom(cursor, self.scale_factor),
+                }
+            } else {
+                tool.hide();
+            }
+        }
+
+        self.tablet_tools.push(tool);
+    }
+
+    /// A tablet tool has left the top-level.
+    pub(crate) fn tablet_tool_left(&mut self, removed: &Weak<TabletToolCursor>) {
+        self.tablet_tools.retain(|tool| tool.strong_count() > 0 && !tool.ptr_eq(removed));
+    }
+
+    /// Apply closure on the tablet tools in proximity of the window.
+    fn apply_on_tablet_tools<F: FnMut(&TabletToolCursor)>(&self, mut callback: F) {
+        self.tablet_tools.iter().filter_map(Weak::upgrade).for_each(|tool| callback(&tool));
+    }
+
     /// Refresh the decorations frame if it's present returning whether the client should redraw.
     pub fn refresh_frame(&mut self) -> bool {
         if let Some(frame) = self.frame.as_mut() {
@@ -733,6 +766,8 @@ impl WindowState {
             return;
         }
 
+        self.apply_on_tablet_tools(|tool| tool.set_named(cursor_icon));
+
         self.apply_on_pointer(|pointer, _| {
             if pointer.set_cursor(&self.connection, cursor_icon).is_err() {
                 warn!("Failed to set cursor to {:?}", cursor_icon);
@@ -776,6 +811,8 @@ impl WindowState {
     }
 
     fn apply_custom_cursor(&self, cursor: &CustomCursor) {
+        self.apply_on_tablet_tools(|tool| tool.set_custom(cursor, self.scale_factor));
+
         self.apply_on_pointer(|pointer, data| {
             let surface = pointer.surface();
 
@@ -970,6 +1007,8 @@ impl WindowState {
                 SelectedCursor::Custom(cursor) => self.apply_custom_cursor(cursor),
             }
         } else {
+            self.apply_on_tablet_tools(|tool| tool.hide());
+
             for pointer in self.pointers.iter().filter_map(|pointer| pointer.upgrade()) {
                 let latest_enter_serial = pointer.pointer().winit_data().latest_enter_serial();
 
