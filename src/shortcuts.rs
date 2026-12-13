@@ -85,6 +85,22 @@ pub struct ShortcutBinding {
     pub key: String,
     #[serde(default)]
     pub extra_key: Option<String>,
+    /// Alternative trigger from a graphics tablet: a pad button or a pen button, reported by
+    /// the windowing layer as `F13`..`F27` (see [`pad_key_label`]). It works in addition to the
+    /// keyboard combination above, never instead of it.
+    #[serde(default)]
+    pub pad_key: Option<String>,
+}
+
+/// Names of the keys that the windowing layer reports for the buttons of a graphics tablet
+/// (Linux/Wayland): pad buttons 1-12 are `F13`-`F24`, pen buttons 1-3 are `F25`-`F27`.
+pub fn pad_key_label(name: &str) -> Option<String> {
+    let n: u32 = name.strip_prefix('F')?.parse().ok()?;
+    match n {
+        13..=24 => Some(format!("Pad {}", n - 12)),
+        25..=27 => Some(format!("Pen button {}", n - 24)),
+        _ => None,
+    }
 }
 
 fn shortcut_enabled_default() -> bool {
@@ -100,6 +116,7 @@ impl ShortcutBinding {
             shift,
             key: key.to_string(),
             extra_key: None,
+            pad_key: None,
         }
     }
 
@@ -118,7 +135,12 @@ impl ShortcutBinding {
             parts.push(ek.as_str());
         }
         parts.push(&self.key);
-        parts.join(" + ")
+        let mut label = parts.join(" + ");
+        if let Some(pad) = self.pad_key.as_deref() {
+            label.push_str(" / ");
+            label.push_str(&pad_key_label(pad).unwrap_or_else(|| pad.to_string()));
+        }
+        label
     }
 
     pub fn hint(&self, label: &str) -> String {
@@ -141,6 +163,9 @@ impl ShortcutBinding {
         if self.same_combination(other) {
             return true;
         }
+        if self.pad_key.is_some() && self.pad_key == other.pad_key {
+            return true;
+        }
         if (self.ctrl, self.alt, self.shift) != (other.ctrl, other.alt, other.shift) {
             return false;
         }
@@ -154,6 +179,28 @@ impl ShortcutBinding {
 
     pub fn is_plain(&self) -> bool {
         !self.ctrl && !self.alt && !self.shift && self.extra_key.is_none()
+    }
+
+    /// Apply a binding captured in the settings.
+    ///
+    /// A tablet button (a plain `F13`..`F27`) is added as the alternative trigger and leaves the
+    /// keyboard combination alone; capturing the same tablet button again removes it. Anything
+    /// else replaces the keyboard combination and keeps the tablet button. The enabled flag is
+    /// always kept.
+    pub fn apply_capture(&mut self, captured: ShortcutBinding) {
+        if captured.is_plain() && pad_key_label(&captured.key).is_some() {
+            if self.pad_key.as_deref() == Some(captured.key.as_str()) {
+                self.pad_key = None;
+            } else {
+                self.pad_key = Some(captured.key);
+            }
+            return;
+        }
+        let enabled = self.enabled;
+        let pad_key = self.pad_key.take();
+        *self = captured;
+        self.enabled = enabled;
+        self.pad_key = pad_key;
     }
 
     pub fn to_egui_key(&self) -> Option<egui::Key> {
@@ -177,6 +224,33 @@ impl ShortcutBinding {
             return false;
         }
         track_key_presses(i);
+        // Evaluate both triggers so that neither leaves a stale event behind.
+        let from_pad = self.consume_pad_key(i, allow_repeat);
+        let from_keyboard = self.consume_keyboard(i, allow_repeat);
+        from_pad | from_keyboard
+    }
+
+    fn pad_egui_key(&self) -> Option<egui::Key> {
+        self.pad_key.as_deref().and_then(egui::Key::from_name)
+    }
+
+    /// The tablet button trigger. Modifiers are ignored: tablet buttons are used on their own.
+    fn consume_pad_key(&self, i: &mut egui::InputState, allow_repeat: bool) -> bool {
+        let Some(k) = self.pad_egui_key() else {
+            return false;
+        };
+        let mut consumed = false;
+        i.events.retain(|event| {
+            let matched = matches!(event,
+                egui::Event::Key { key, pressed: true, repeat, .. }
+                    if *key == k && (allow_repeat || !*repeat));
+            consumed |= matched;
+            !matched
+        });
+        consumed
+    }
+
+    fn consume_keyboard(&self, i: &mut egui::InputState, allow_repeat: bool) -> bool {
         let Some(k) = self.to_egui_key() else {
             return false;
         };
@@ -265,7 +339,13 @@ impl ShortcutBinding {
     }
 
     pub fn is_held(&self, i: &egui::InputState) -> bool {
-        if !self.enabled || !self.modifiers_match(i.modifiers) {
+        if !self.enabled {
+            return false;
+        }
+        if self.pad_egui_key().is_some_and(|k| i.key_down(k)) {
+            return true;
+        }
+        if !self.modifiers_match(i.modifiers) {
             return false;
         }
         let Some(k) = self.to_egui_key() else {
@@ -598,6 +678,131 @@ mod shortcut_tests {
         assert!(!binding.modifiers_match(egui::Modifiers::COMMAND));
         assert!(!binding.modifiers_match(egui::Modifiers::ALT));
         assert!(!binding.modifiers_match(egui::Modifiers::SHIFT));
+    }
+
+    /// Run one egui frame with the given key events and report whether `binding` consumed them.
+    fn consumed_by(binding: &ShortcutBinding, events: Vec<egui::Event>) -> bool {
+        let ctx = egui::Context::default();
+        let raw = egui::RawInput { events, ..Default::default() };
+        let mut result = false;
+        ctx.run_pass(raw, |ctx| {
+            result = ctx.input_mut(|i| binding.consume(i));
+        })
+        .drop_without_applying_deltas();
+        result
+    }
+
+    fn key_event(key: egui::Key, pressed: bool) -> egui::Event {
+        egui::Event::Key {
+            key,
+            physical_key: Some(key),
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    #[test]
+    fn pad_buttons_have_readable_names() {
+        assert_eq!(pad_key_label("F13").as_deref(), Some("Pad 1"));
+        assert_eq!(pad_key_label("F24").as_deref(), Some("Pad 12"));
+        assert_eq!(pad_key_label("F25").as_deref(), Some("Pen button 1"));
+        assert_eq!(pad_key_label("F27").as_deref(), Some("Pen button 3"));
+        assert_eq!(pad_key_label("F12"), None);
+        assert_eq!(pad_key_label("F28"), None);
+        assert_eq!(pad_key_label("S"), None);
+        assert!(egui::Key::from_name("F13").is_some() && egui::Key::from_name("F27").is_some());
+    }
+
+    #[test]
+    fn keyboard_and_pad_button_both_trigger_the_same_action() {
+        let mut binding = ShortcutBinding::new(true, false, false, "S");
+        binding.apply_capture(ShortcutBinding::new(false, false, false, "F13"));
+        assert_eq!(binding.format_label(), "Ctrl + S / Pad 1");
+        assert_eq!(binding.hint("Save"), "Save [Ctrl + S / Pad 1]");
+
+        let ctrl_s = egui::Event::Key {
+            key: egui::Key::S,
+            physical_key: Some(egui::Key::S),
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        assert!(consumed_by(&binding, vec![ctrl_s]), "the keyboard shortcut must keep working");
+        assert!(consumed_by(&binding, vec![key_event(egui::Key::F13, true)]));
+        assert!(!consumed_by(&binding, vec![key_event(egui::Key::F13, false)]), "release");
+        assert!(!consumed_by(&binding, vec![key_event(egui::Key::F14, true)]), "other button");
+        assert!(!consumed_by(&binding, vec![key_event(egui::Key::S, true)]), "S without Ctrl");
+
+        binding.enabled = false;
+        assert!(!consumed_by(&binding, vec![key_event(egui::Key::F13, true)]));
+    }
+
+    #[test]
+    fn pad_button_can_be_held() {
+        let mut binding = ShortcutBinding::new(false, false, false, "Space");
+        binding.apply_capture(ShortcutBinding::new(false, false, false, "F26"));
+        let ctx = egui::Context::default();
+        let mut held = Vec::new();
+        for events in [
+            vec![key_event(egui::Key::F26, true)],
+            vec![],
+            vec![key_event(egui::Key::F26, false)],
+        ] {
+            let raw = egui::RawInput { events, ..Default::default() };
+            ctx.run_pass(raw, |ctx| held.push(ctx.input(|i| binding.is_held(i)))).drop_without_applying_deltas();
+        }
+        assert_eq!(held, [true, true, false]);
+    }
+
+    #[test]
+    fn capturing_keeps_the_other_trigger() {
+        let mut binding = ShortcutBinding::new(false, false, false, "P");
+        binding.apply_capture(ShortcutBinding::new(false, false, false, "F15"));
+        assert_eq!((binding.key.as_str(), binding.pad_key.as_deref()), ("P", Some("F15")));
+
+        // A new keyboard shortcut keeps the pad button and the enabled flag.
+        binding.enabled = false;
+        binding.apply_capture(ShortcutBinding::new(true, false, false, "B"));
+        assert_eq!(binding.format_label(), "Ctrl + B / Pad 3");
+        assert!(!binding.enabled);
+
+        // Another pad button replaces it; the same one again removes it.
+        binding.apply_capture(ShortcutBinding::new(false, false, false, "F16"));
+        assert_eq!(binding.pad_key.as_deref(), Some("F16"));
+        binding.apply_capture(ShortcutBinding::new(false, false, false, "F16"));
+        assert_eq!(binding.pad_key, None);
+        assert_eq!(binding.format_label(), "Ctrl + B");
+
+        // F13 with a modifier is a keyboard shortcut, not a pad button.
+        binding.apply_capture(ShortcutBinding::new(true, false, false, "F13"));
+        assert_eq!((binding.key.as_str(), binding.pad_key.as_deref()), ("F13", None));
+    }
+
+    #[test]
+    fn pad_buttons_conflict_only_with_the_same_button() {
+        let mut a = ShortcutBinding::new(false, false, false, "A");
+        let mut b = ShortcutBinding::new(false, false, false, "B");
+        a.pad_key = Some("F13".into());
+        assert!(!a.conflicts_with(&b));
+        b.pad_key = Some("F14".into());
+        assert!(!a.conflicts_with(&b));
+        b.pad_key = Some("F13".into());
+        assert!(a.conflicts_with(&b));
+    }
+
+    #[test]
+    fn saved_bindings_without_pad_key_still_load() {
+        let binding: ShortcutBinding = serde_json::from_str(
+            r#"{"enabled":true,"ctrl":true,"alt":false,"shift":false,"key":"S","extra_key":null}"#,
+        )
+        .unwrap();
+        assert_eq!(binding.pad_key, None);
+        let mut with_pad = binding.clone();
+        with_pad.pad_key = Some("F13".into());
+        let restored: ShortcutBinding =
+            serde_json::from_str(&serde_json::to_string(&with_pad).unwrap()).unwrap();
+        assert_eq!(restored, with_pad);
     }
 
     #[test]

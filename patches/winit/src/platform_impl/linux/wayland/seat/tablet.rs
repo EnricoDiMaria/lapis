@@ -24,6 +24,23 @@
 //!
 //! Named icons need `wp_cursor_shape_v1`; custom cursors and hiding work on any compositor.
 //!
+//! # Buttons
+//!
+//! Winit 0.30 has no event for stylus or pad buttons, so they are reported as key presses of
+//! otherwise unused function keys, through [`WindowEvent::KeyboardInput`]. Applications that
+//! bind shortcuts to keys (like egui-based ones) can then bind them without any further support,
+//! and regular keyboard input is not affected.
+//!
+//! | Source                               | Key           |
+//! |--------------------------------------|---------------|
+//! | Pad button 1–12 (ExpressKeys)        | `F13`–`F24`   |
+//! | Stylus button 1 (`BTN_STYLUS`)       | `F25`         |
+//! | Stylus button 2 (`BTN_STYLUS2`)      | `F26`         |
+//! | Stylus button 3 (`BTN_STYLUS3`)      | `F27`         |
+//!
+//! Buttons still held when the pad or the tool loses its surface are released, so no key stays
+//! stuck.
+//!
 //! # Event batching
 //!
 //! The protocol groups the state changes of a tool and terminates them with a `frame` event. The
@@ -33,13 +50,14 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use ahash::AHashMap;
 use sctk::globals::GlobalData;
 use sctk::reexports::client::backend::ObjectId;
 use sctk::reexports::client::globals::{BindError, GlobalList};
 use sctk::reexports::client::protocol::wl_seat::WlSeat;
 use sctk::reexports::client::protocol::wl_surface::WlSurface;
 use sctk::reexports::client::{
-    delegate_dispatch, event_created_child, Connection, Dispatch, Proxy, QueueHandle,
+    delegate_dispatch, event_created_child, Connection, Dispatch, Proxy, QueueHandle, WEnum,
 };
 use sctk::reexports::protocols::wp::cursor_shape::v1::client::wp_cursor_shape_device_v1::{
     Shape, WpCursorShapeDeviceV1,
@@ -53,13 +71,13 @@ use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_pad_group_v2
 use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_pad_ring_v2::ZwpTabletPadRingV2;
 use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_pad_strip_v2::ZwpTabletPadStripV2;
 use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_pad_v2::{
-    self, Event as TabletPadEvent, ZwpTabletPadV2,
+    self, ButtonState as PadButtonState, Event as TabletPadEvent, ZwpTabletPadV2,
 };
 use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_seat_v2::{
     self, Event as TabletSeatEvent, ZwpTabletSeatV2,
 };
 use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_tool_v2::{
-    Event as TabletToolEvent, ZwpTabletToolV2,
+    ButtonState as ToolButtonState, Event as TabletToolEvent, ZwpTabletToolV2,
 };
 use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_v2::{
     Event as TabletEvent, ZwpTabletV2,
@@ -67,11 +85,13 @@ use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_v2::{
 use sctk::reexports::protocols::wp::viewporter::client::wp_viewport::WpViewport;
 
 use crate::dpi::{LogicalPosition, PhysicalSize};
-use crate::event::{Force, Touch, TouchPhase, WindowEvent};
+use crate::event::{ElementState, Force, KeyEvent, Touch, TouchPhase, WindowEvent};
+use crate::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
 use crate::platform_impl::wayland;
 use crate::platform_impl::wayland::state::WinitState;
 use crate::platform_impl::wayland::types::cursor::CustomCursor;
 use crate::platform_impl::wayland::DeviceId;
+use crate::platform_impl::{KeyEventExtra, WindowId};
 use crate::window::CursorIcon;
 
 pub use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_seat_v2::ZwpTabletSeatV2 as TabletSeat;
@@ -88,6 +108,8 @@ pub struct TabletState {
     manager: ZwpTabletManagerV2,
     /// Used to set named cursors on tablet tools, when the compositor supports it.
     cursor_shape_manager: Option<WpCursorShapeManagerV1>,
+    /// State of the pads, by pad object.
+    pads: AHashMap<ObjectId, TabletPadState>,
 }
 
 impl TabletState {
@@ -98,7 +120,7 @@ impl TabletState {
         // Only version 1 is needed: the version 2 additions (dial) are not used.
         let manager = globals.bind(queue_handle, 1..=1, GlobalData)?;
         let cursor_shape_manager = globals.bind(queue_handle, 1..=1, GlobalData).ok();
-        Ok(Self { manager, cursor_shape_manager })
+        Ok(Self { manager, cursor_shape_manager, pads: AHashMap::default() })
     }
 
     pub fn get_tablet_seat(
@@ -107,6 +129,104 @@ impl TabletState {
         queue_handle: &QueueHandle<WinitState>,
     ) -> TabletSeat {
         self.manager.get_tablet_seat(seat, queue_handle, seat.clone())
+    }
+}
+
+/// The function key reported for button number `n` (`13..=27` for `F13..=F27`).
+fn function_key(n: u8) -> Option<(KeyCode, NamedKey)> {
+    Some(match n {
+        13 => (KeyCode::F13, NamedKey::F13),
+        14 => (KeyCode::F14, NamedKey::F14),
+        15 => (KeyCode::F15, NamedKey::F15),
+        16 => (KeyCode::F16, NamedKey::F16),
+        17 => (KeyCode::F17, NamedKey::F17),
+        18 => (KeyCode::F18, NamedKey::F18),
+        19 => (KeyCode::F19, NamedKey::F19),
+        20 => (KeyCode::F20, NamedKey::F20),
+        21 => (KeyCode::F21, NamedKey::F21),
+        22 => (KeyCode::F22, NamedKey::F22),
+        23 => (KeyCode::F23, NamedKey::F23),
+        24 => (KeyCode::F24, NamedKey::F24),
+        25 => (KeyCode::F25, NamedKey::F25),
+        26 => (KeyCode::F26, NamedKey::F26),
+        27 => (KeyCode::F27, NamedKey::F27),
+        _ => return None,
+    })
+}
+
+/// Function key for the pad button with the given (zero based) index.
+fn pad_button_key(button: u32) -> Option<u8> {
+    (button < 12).then(|| 13 + button as u8)
+}
+
+/// Function key for the given evdev code of a stylus button.
+fn stylus_button_key(code: u32) -> Option<u8> {
+    const BTN_STYLUS3: u32 = 0x149;
+    const BTN_STYLUS: u32 = 0x14b;
+    const BTN_STYLUS2: u32 = 0x14c;
+    match code {
+        BTN_STYLUS => Some(25),
+        BTN_STYLUS2 => Some(26),
+        BTN_STYLUS3 => Some(27),
+        _ => None,
+    }
+}
+
+/// Report a press or release of function key `n` to the window.
+fn push_function_key(state: &mut WinitState, window_id: WindowId, n: u8, pressed: bool) {
+    if !state.windows.get_mut().contains_key(&window_id) {
+        return;
+    }
+    let Some((code, named)) = function_key(n) else { return };
+
+    let key = Key::Named(named);
+    let event = KeyEvent {
+        physical_key: PhysicalKey::Code(code),
+        logical_key: key.clone(),
+        text: None,
+        location: KeyLocation::Standard,
+        state: if pressed { ElementState::Pressed } else { ElementState::Released },
+        repeat: false,
+        platform_specific: KeyEventExtra { text_with_all_modifiers: None, key_without_modifiers: key },
+    };
+    let device_id = crate::event::DeviceId(crate::platform_impl::DeviceId::Wayland(DeviceId));
+    // Must not be synthetic: consumers ignore synthetic presses.
+    state
+        .events_sink
+        .push_window_event(WindowEvent::KeyboardInput { device_id, event, is_synthetic: false }, window_id);
+}
+
+/// State of a tablet pad.
+#[derive(Default)]
+struct TabletPadState {
+    /// Surface the pad is focused on.
+    surface: Option<WlSurface>,
+    /// Function keys currently held.
+    held: Vec<u8>,
+}
+
+/// The window the buttons of a pad are reported to.
+fn pad_window(state: &mut WinitState, pad_id: &ObjectId) -> Option<WindowId> {
+    let surface = state.tablet_state.as_ref()?.pads.get(pad_id)?.surface.clone();
+    match surface {
+        Some(surface) => Some(wayland::make_wid(&surface)),
+        // Not every compositor reports the focus of the pad; with a single window it is obvious.
+        None => {
+            let windows = state.windows.get_mut();
+            (windows.len() == 1).then(|| *windows.keys().next().unwrap())
+        },
+    }
+}
+
+/// Release all the buttons of a pad that are still held.
+fn release_pad(state: &mut WinitState, pad_id: &ObjectId) {
+    let Some(window_id) = pad_window(state, pad_id) else { return };
+    let held = match state.tablet_state.as_mut().and_then(|tablet| tablet.pads.get_mut(pad_id)) {
+        Some(pad) => std::mem::take(&mut pad.held),
+        None => return,
+    };
+    for key in held {
+        push_function_key(state, window_id, key, false);
     }
 }
 
@@ -248,6 +368,8 @@ pub(crate) struct TabletToolState {
     touch_id: u64,
     /// The cursor shown for the tool.
     cursor: Arc<TabletToolCursor>,
+    /// Function keys of the stylus buttons currently held.
+    held_keys: Vec<u8>,
 }
 
 impl TabletToolState {
@@ -264,6 +386,7 @@ impl TabletToolState {
             pending_enter: false,
             touch_id: NEXT_TOOL_TOUCH_ID.fetch_add(1, Ordering::Relaxed),
             cursor,
+            held_keys: Vec::new(),
         }
     }
 }
@@ -311,9 +434,14 @@ impl Dispatch<ZwpTabletSeatV2, WlSeat, WinitState> for TabletState {
                 });
                 state.tablet_tools.insert(id.id(), TabletToolState::new(seat.id(), cursor));
             },
-            // Tablets and pads are only announced; their user data (`()`) is attached by
+            TabletSeatEvent::PadAdded { id } => {
+                if let Some(tablet) = state.tablet_state.as_mut() {
+                    tablet.pads.insert(id.id(), TabletPadState::default());
+                }
+            },
+            // Tablets are only announced; their user data (`()`) is attached by
             // `event_created_child` below and they are destroyed on their `removed` event.
-            TabletSeatEvent::TabletAdded { .. } | TabletSeatEvent::PadAdded { .. } => (),
+            TabletSeatEvent::TabletAdded { .. } => (),
             _ => (),
         }
     }
@@ -343,15 +471,52 @@ impl Dispatch<ZwpTabletV2, (), WinitState> for TabletState {
 
 impl Dispatch<ZwpTabletPadV2, (), WinitState> for TabletState {
     fn event(
-        _state: &mut WinitState,
+        state: &mut WinitState,
         proxy: &ZwpTabletPadV2,
         event: <ZwpTabletPadV2 as Proxy>::Event,
         _data: &(),
         _conn: &Connection,
         _qhandle: &QueueHandle<WinitState>,
     ) {
-        if let TabletPadEvent::Removed = event {
-            proxy.destroy();
+        let pad_id = proxy.id();
+        match event {
+            TabletPadEvent::Enter { surface, .. } => {
+                if let Some(pad) = state.tablet_state.as_mut().and_then(|t| t.pads.get_mut(&pad_id))
+                {
+                    pad.surface = Some(surface);
+                }
+            },
+            TabletPadEvent::Leave { .. } => {
+                release_pad(state, &pad_id);
+                if let Some(pad) = state.tablet_state.as_mut().and_then(|t| t.pads.get_mut(&pad_id))
+                {
+                    pad.surface = None;
+                }
+            },
+            TabletPadEvent::Button { button, state: button_state, .. } => {
+                let Some(key) = pad_button_key(button) else { return };
+                let pressed = button_state == WEnum::Value(PadButtonState::Pressed);
+                let Some(window_id) = pad_window(state, &pad_id) else { return };
+                if let Some(pad) = state.tablet_state.as_mut().and_then(|t| t.pads.get_mut(&pad_id))
+                {
+                    if pressed {
+                        if !pad.held.contains(&key) {
+                            pad.held.push(key);
+                        }
+                    } else {
+                        pad.held.retain(|held| *held != key);
+                    }
+                }
+                push_function_key(state, window_id, key, pressed);
+            },
+            TabletPadEvent::Removed => {
+                release_pad(state, &pad_id);
+                if let Some(tablet) = state.tablet_state.as_mut() {
+                    tablet.pads.remove(&pad_id);
+                }
+                proxy.destroy();
+            },
+            _ => (),
         }
     }
 
@@ -468,6 +633,21 @@ impl Dispatch<ZwpTabletToolV2, (), WinitState> for TabletState {
             TabletToolEvent::Up => {
                 tool.pending_up = true;
             },
+            TabletToolEvent::Button { button, state: button_state, .. } => {
+                if let (Some(key), Some(surface)) =
+                    (stylus_button_key(button), tool.surface.clone())
+                {
+                    let pressed = button_state == WEnum::Value(ToolButtonState::Pressed);
+                    if pressed {
+                        if !tool.held_keys.contains(&key) {
+                            tool.held_keys.push(key);
+                        }
+                    } else {
+                        tool.held_keys.retain(|held| *held != key);
+                    }
+                    push_function_key(state, wayland::make_wid(&surface), key, pressed);
+                }
+            },
             TabletToolEvent::Frame { .. } => flush_tool(state, &tool_id),
             TabletToolEvent::ProximityOut => leave_surface(state, &tool_id),
             TabletToolEvent::Removed => {
@@ -538,9 +718,14 @@ fn leave_surface(state: &mut WinitState, tool_id: &ObjectId) {
     // Normally `up` precedes this, but a tool leaving while in contact must not leave the touch
     // dangling.
     let was_down = tool.down || tool.pending_down;
+    let held_keys = std::mem::take(&mut tool.held_keys);
     // `cursor_entered` was only reported once the first `frame` after `proximity_in` arrived.
     let reported_enter = !tool.pending_enter;
 
+    // Don't leave stylus buttons stuck.
+    for key in held_keys {
+        push_function_key(state, wayland::make_wid(&surface), key, false);
+    }
     if was_down {
         emit(state, tool_id, ToolEvent::Touch(TouchPhase::Cancelled));
     }

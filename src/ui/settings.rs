@@ -717,7 +717,7 @@ impl Lapis {
                                                     // ───────────── KEYBINDINGS ─────────────
 
                                                     SettingsTab::Shortcuts => {
-                                                        settings_page_header(ui, "Keybindings", "Uncheck a shortcut to disable it without losing its binding. Click a key to rebind, or press two keys in sequence for a chord. Esc cancels.");
+                                                        settings_page_header(ui, "Keybindings", "Uncheck a shortcut to disable it without losing its binding. Click a key to rebind, or press two keys in sequence for a chord. Press a graphics-tablet pad or pen button to add it next to the keyboard shortcut (press it again to remove it). Esc cancels.");
 
                                                         // Defaults and snapshots for reset and conflict detection.
                                                         let mut defaults_cfg = ShortcutsConfig::default();
@@ -764,9 +764,7 @@ impl Lapis {
                                                                     if self.rebinding_action.as_deref() == Some(label)
                                                                         && let Some(cap) = capture_shortcut(ui) {
                                                                             if let Capture::Set(nb) = cap {
-                                                                                let enabled = binding.enabled;
-                                                                                *binding = nb;
-                                                                                binding.enabled = enabled;
+                                                                                binding.apply_capture(nb);
                                                                                 settings_dirty = true;
                                                                             }
                                                                             self.rebinding_action = None;
