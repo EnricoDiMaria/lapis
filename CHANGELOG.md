@@ -8,6 +8,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - Initial native Wayland support for Wacom tablets and stylus input on Linux.
+- Choose the **Eraser size** (2-40 px) in Settings > Drawing, or with the slider on the annotation bar while the eraser is selected. The sketch eraser has the same slider. The size is shared by the PDF pages and the sketch.
+- Choose the **Stroke smoothing** (0-100 %) in Settings > Drawing. At 0 % a stroke stays exactly as drawn.
+
+### Changed
+
+- The eraser on PDF pages now reaches exactly the circle it shows (7 px by default) instead of about 2.5 % of the page, which could erase three or more lines of handwriting at once. It follows the shape of the strokes rather than only their points, and a fast sweep can no longer skip a stroke between two frames. Outlined shapes are erased by their outline, not from anywhere inside their bounding box.
+- Stroke smoothing is gentler by default and works in screen pixels, so it no longer depends on the page size or shape. PDF pages and the sketch now share the same smoothing, tap and eraser behavior.
+
+### Fixed
+
+- Dots and very short strokes (shorter than a click) are now drawn on PDF pages, as in the sketch. Taps used to leave nothing.
+- The first few pixels of every stroke, which were dropped before a drag was detected, are kept on PDF pages and in the sketch.
 
 ### Compatibility
 

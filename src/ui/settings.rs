@@ -336,6 +336,27 @@ impl Lapis {
                                                                 ui.label("Stroke Thickness:");
                                                                 ui.add(egui::Slider::new(&mut self.stroke_width, 1.0..=18.0).suffix(" px"));
                                                             });
+                                                            ui.horizontal(|ui| {
+                                                                ui.label("Eraser size:");
+                                                                if crate::annotations::ink::eraser_size_ui(ui, &mut self.app_state.settings.ink) {
+                                                                    settings_dirty = true;
+                                                                }
+                                                                if ui.small_button("↺").on_hover_text("Reset to the default size").clicked() {
+                                                                    self.app_state.settings.ink.eraser_px = crate::annotations::ink::DEFAULT_ERASER_PX;
+                                                                    settings_dirty = true;
+                                                                }
+                                                            });
+                                                            ui.horizontal(|ui| {
+                                                                ui.label("Stroke smoothing:");
+                                                                if crate::annotations::ink::smoothing_ui(ui, &mut self.app_state.settings.ink) {
+                                                                    settings_dirty = true;
+                                                                }
+                                                                if ui.small_button("↺").on_hover_text("Reset to the default amount").clicked() {
+                                                                    self.app_state.settings.ink.smoothing = crate::annotations::ink::DEFAULT_SMOOTHING;
+                                                                    settings_dirty = true;
+                                                                }
+                                                            });
+                                                            ui.weak("Eraser size and smoothing apply to the PDF pages and to the sketch alike. At 0 % a stroke stays exactly as drawn.");
                                                         });
 
                                                         settings_section(ui, "Active recall", "Study by hiding and revealing your own material.", |ui| {

@@ -170,13 +170,18 @@ impl Lapis {
             // FREEHAND / DRAW
             // ============================================================
             annotations::AnnotationKind::Freehand => {
-                if ann.points.len() >= 2 {
+                if !ann.points.is_empty() {
                     let pts: Vec<egui::Pos2> = ann.points.iter().copied().map(to_screen).collect();
 
-                    painter.add(egui::Shape::line(
-                        pts,
-                        egui::Stroke::new(thickness, base_col),
-                    ));
+                    // A dot has no length, so a line would draw nothing: paint a disc.
+                    if annotations::ink::is_dot(&pts) {
+                        painter.circle_filled(pts[0], thickness * 0.5, base_col);
+                    } else {
+                        painter.add(egui::Shape::line(
+                            pts,
+                            egui::Stroke::new(thickness, base_col),
+                        ));
+                    }
                 }
             }
 
@@ -1590,6 +1595,19 @@ impl Lapis {
             self.trackpad_drawing_active = hold_key_down;
         }
 
+        // Follow the pen from the moment it touches down: egui only reports a drag after a few
+        // pixels of movement, and the start of the stroke would be lost.
+        if self.annotation_tool == AnnotationTool::Draw {
+            let on_page = img_resp.is_pointer_button_down_on();
+            let (pressed, down) =
+                ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
+            self.pen_trace.track(
+                pressed && on_page,
+                down && on_page,
+                pointer_pos.map(to_norm),
+            );
+        }
+
         match self.annotation_tool {
             AnnotationTool::Cursor => {
                 let mut hovered_link: Option<PdfLinkZone> = None;
@@ -1685,75 +1703,31 @@ impl Lapis {
             }
             AnnotationTool::Eraser => {
                 if let Some(pos) = pointer_pos {
+                    let radius = self.app_state.settings.ink.eraser_radius();
                     if pointer_in_slide && ui.clip_rect().contains(pos) {
-                        // Halfway between the old fixed 7 px and the real reach, so the circle
-                        // follows the page zoom and still stays small enough to aim with.
-                        let reach_px =
-                            ERASER_REACH * (slide_rect.width() + slide_rect.height()) * 0.5;
+                        // The circle is the real reach of the eraser.
                         ui.painter().circle_stroke(
                             pos,
-                            (7.0 + reach_px) * 0.5,
+                            radius,
                             egui::Stroke::new(1.0, egui::Color32::from_black_alpha(140)),
                         );
                     }
                     if img_resp.clicked() || img_resp.dragged() || hold_key_down {
-                        let (nx, ny) = to_norm(pos);
+                        // Test the whole path since the previous frame, so that a quick sweep
+                        // cannot jump over a stroke.
+                        let delta = if img_resp.dragged() || hold_key_down {
+                            ui.input(|i| i.pointer.delta())
+                        } else {
+                            egui::Vec2::ZERO
+                        };
+                        let probe = annotations::ink::EraserProbe::sweep(pos, delta, radius);
                         let before_state =
                             self.annotations.get(&page_num).cloned().unwrap_or_default();
                         let before_len = before_state.len();
                         let mut changed = false;
 
                         if let Some(list) = self.annotations.get_mut(&page_num) {
-                            list.retain(|ann| match ann.kind {
-                                annotations::AnnotationKind::Highlight
-                                | annotations::AnnotationKind::Rect
-                                | annotations::AnnotationKind::Circle
-                                | annotations::AnnotationKind::Line
-                                | annotations::AnnotationKind::Arrow
-                                | annotations::AnnotationKind::Tape => {
-                                    if ann.points.len() >= 2 {
-                                        let (x1, y1) = ann.points[0];
-                                        let (x2, y2) = *ann.points.last().unwrap();
-                                        !(nx >= x1.min(x2) - 0.015
-                                            && nx <= x1.max(x2) + 0.015
-                                            && ny >= y1.min(y2) - 0.015
-                                            && ny <= y1.max(y2) + 0.015)
-                                    } else {
-                                        true
-                                    }
-                                }
-                                annotations::AnnotationKind::Underline => {
-                                    if ann.points.len() >= 2 {
-                                        let (x1, y1) = ann.points[0];
-                                        let (x2, _) = *ann.points.last().unwrap();
-                                        !(nx >= x1.min(x2) - 0.015
-                                            && nx <= x1.max(x2) + 0.015
-                                            && (ny - y1).abs() < 0.02)
-                                    } else {
-                                        true
-                                    }
-                                }
-                                annotations::AnnotationKind::Freehand => !ann
-                                    .points
-                                    .iter()
-                                    .any(|&(px, py)| (px - nx).hypot(py - ny) < ERASER_REACH),
-                                annotations::AnnotationKind::TextBox => {
-                                    if let Some(&(bx, by)) = ann.points.first() {
-                                        let (ex, ey) = ann
-                                            .points
-                                            .get(1)
-                                            .copied()
-                                            .unwrap_or((bx + 0.16, by + 0.04));
-                                        !(nx >= bx - 0.01
-                                            && nx <= ex + 0.01
-                                            && ny >= by - 0.01
-                                            && ny <= ey + 0.01)
-                                    } else {
-                                        true
-                                    }
-                                }
-                                annotations::AnnotationKind::Image => true, // The eraser skips images.
-                            });
+                            list.retain(|ann| !eraser_touches_annotation(ann, slide_rect, &probe));
                             changed = list.len() != before_len;
                         }
 
@@ -1860,10 +1834,15 @@ impl Lapis {
                     };
                     if let Some(pos) = press_pos {
                         let pt = to_norm(pos);
+                        let trace = self.pen_trace.take();
+                        let seed = (kind == annotations::AnnotationKind::Freehand
+                            && !hold_just_started)
+                            .then(|| annotations::ink::stroke_seed(trace))
+                            .flatten();
                         self.active_stroke = Some(annotations::PageAnnotation {
                             kind,
                             color: self.annotation_color(),
-                            points: vec![pt, pt],
+                            points: seed.unwrap_or_else(|| vec![pt, pt]),
                             text: String::new(),
                             font_size: self.textbox_font_size,
                             bold: false,
@@ -1890,7 +1869,11 @@ impl Lapis {
                     }
                 } else if stopped && let Some(mut stroke) = self.active_stroke.take() {
                     if stroke.kind == annotations::AnnotationKind::Freehand {
-                        stroke.points = annotations::smooth_freehand_points(&stroke.points);
+                        stroke.points = annotations::ink::smooth_stroke(
+                            &stroke.points,
+                            (slide_rect.width(), slide_rect.height()),
+                            self.app_state.settings.ink.smoothing_amount(),
+                        );
                     }
                     self.push_undo_snapshot(page_num);
                     self.commit_annotation_color(stroke.kind, stroke.color);
@@ -1898,6 +1881,36 @@ impl Lapis {
                     self.save_study_edit();
                 }
             }
+        }
+
+        // A tap, or a stroke shorter than egui's click distance, is a click and never starts a
+        // drag: draw it as a dot, like the sketch does.
+        if self.annotation_tool == AnnotationTool::Draw
+            && img_resp.clicked()
+            && self.active_stroke.is_none()
+            && !self.pdf_panning
+            && let Some(pos) = img_resp.interact_pointer_pos().or(pointer_pos)
+        {
+            let pt = to_norm(pos);
+            let points = annotations::ink::tap_stroke(&self.pen_trace.take(), pt);
+            self.push_undo_snapshot(page_num);
+            let color = self.annotation_color();
+            self.commit_annotation_color(annotations::AnnotationKind::Freehand, color);
+            self.annotations
+                .entry(page_num)
+                .or_default()
+                .push(annotations::PageAnnotation {
+                    kind: annotations::AnnotationKind::Freehand,
+                    color,
+                    points,
+                    text: String::new(),
+                    font_size: self.textbox_font_size,
+                    bold: false,
+                    italic: false,
+                    stroke_width: self.stroke_width,
+                    native_source: None,
+                });
+            self.save_study_edit();
         }
 
         // Click on Occlusion Tapes to peek / reveal them
@@ -2682,6 +2695,36 @@ impl Lapis {
     }
 }
 
+/// Whether the eraser touches `ann`, an annotation of a PDF page (normalized coordinates).
+fn eraser_touches_annotation(
+    ann: &annotations::PageAnnotation,
+    slide_rect: egui::Rect,
+    probe: &annotations::ink::EraserProbe,
+) -> bool {
+    let to_screen = |(nx, ny): (f32, f32)| -> egui::Pos2 {
+        egui::pos2(
+            slide_rect.left() + nx * slide_rect.width(),
+            slide_rect.top() + ny * slide_rect.height(),
+        )
+    };
+    let points: Vec<egui::Pos2> = ann.points.iter().copied().map(to_screen).collect();
+    // A text box is stored as its two corners, or just the first one with a default size.
+    let text_rect = (ann.kind == annotations::AnnotationKind::TextBox)
+        .then(|| {
+            let &(bx, by) = ann.points.first()?;
+            let end = ann.points.get(1).copied().unwrap_or((bx + 0.16, by + 0.04));
+            Some(egui::Rect::from_two_pos(to_screen((bx, by)), to_screen(end)))
+        })
+        .flatten();
+    annotations::ink::eraser_touches(
+        ann.kind,
+        &points,
+        ann.stroke_width.clamp(1.0, 18.0),
+        text_rect,
+        probe,
+    )
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2914,5 +2957,255 @@ mod tests {
         assert_eq!(app.annotations[&1][0].text, "Original");
         app.redo_annotation(1);
         assert_eq!(app.annotations[&1][0].text, edited);
+    }
+
+    /// Drives the annotation layer of a 800x600 page, one egui frame per call.
+    struct PageHarness {
+        ctx: egui::Context,
+        app: Lapis,
+        rect: egui::Rect,
+        shapes: Vec<egui::epaint::ClippedShape>,
+    }
+
+    impl PageHarness {
+        fn new(root: &std::path::Path, tool: AnnotationTool) -> Self {
+            let pdf = root.join("ink.pdf");
+            notes::create_blank_study_notebook(&pdf).unwrap();
+            let ctx = egui::Context::default();
+            let mut app = Lapis::new(
+                &eframe::CreationContext::_new_kittest(ctx.clone()),
+                Some(pdf),
+            );
+            app.annotation_tool = tool;
+            let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
+            let mut h = Self {
+                ctx,
+                app,
+                rect,
+                shapes: Vec::new(),
+            };
+            // Widgets are hit-tested against the previous frame: let the layout settle first.
+            h.frame(vec![]);
+            h.frame(vec![]);
+            h
+        }
+
+        fn frame(&mut self, events: Vec<egui::Event>) {
+            let (app, rect) = (&mut self.app, self.rect);
+            let mut out = self.ctx.run_ui(
+                egui::RawInput {
+                    screen_rect: Some(rect),
+                    events,
+                    ..Default::default()
+                },
+                |ui| {
+                    let canvas = ui.interact(
+                        rect,
+                        ui.make_persistent_id("page"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    app.handle_slide_annotations(ui, 1, rect, &canvas);
+                },
+            );
+            out.textures_delta.clear();
+            self.shapes = out.shapes;
+        }
+
+        fn moved(&mut self, x: f32, y: f32) {
+            self.frame(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
+        }
+
+        fn button(&mut self, x: f32, y: f32, pressed: bool) {
+            self.frame(vec![egui::Event::PointerButton {
+                pos: egui::pos2(x, y),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+
+        /// A quick press and release, as made by a pen touching the page.
+        fn tap(&mut self, x: f32, y: f32) {
+            self.moved(x, y);
+            self.button(x, y, true);
+            self.button(x, y, false);
+        }
+
+        fn drag(&mut self, path: &[(f32, f32)]) {
+            let (x0, y0) = path[0];
+            self.moved(x0, y0);
+            self.button(x0, y0, true);
+            for &(x, y) in &path[1..] {
+                self.moved(x, y);
+            }
+            let (xn, yn) = *path.last().unwrap();
+            self.button(xn, yn, false);
+        }
+
+        fn page(&self) -> Vec<annotations::PageAnnotation> {
+            self.app.annotations.get(&1).cloned().unwrap_or_default()
+        }
+
+        fn add_line(&mut self, y: f32) {
+            let list = self.app.annotations.entry(1).or_default();
+            list.push(annotations::PageAnnotation {
+                kind: annotations::AnnotationKind::Freehand,
+                color: [17, 24, 39],
+                points: (0..=10).map(|i| (0.2 + 0.06 * i as f32, y)).collect(),
+                text: String::new(),
+                font_size: 18.0,
+                bold: false,
+                italic: false,
+                stroke_width: 2.5,
+                native_source: None,
+            });
+        }
+
+        fn has_disc(&self) -> bool {
+            self.shapes
+                .iter()
+                .any(|s| matches!(s.shape, egui::epaint::Shape::Circle(ref c) if (c.radius - 1.25).abs() < 0.01))
+        }
+    }
+
+    #[test]
+    fn tapping_with_the_pen_leaves_a_visible_dot() {
+        let root = isolated_dir!(tapping_with_the_pen_leaves_a_visible_dot);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        h.tap(400.0, 300.0);
+        let page = h.page();
+        assert_eq!(page.len(), 1, "a tap is a stroke");
+        let dot = &page[0];
+        assert_eq!(dot.kind, annotations::AnnotationKind::Freehand);
+        assert_eq!(dot.points.len(), 2);
+        assert!(
+            (dot.points[0].0 - 0.5).abs() < 1e-3 && (dot.points[0].1 - 0.5).abs() < 1e-3,
+            "{:?}",
+            dot.points
+        );
+        // It is drawn as a disc as wide as the pen, not as an invisible zero-length line.
+        h.frame(vec![]);
+        assert!(h.has_disc(), "the dot is painted");
+        // And it is one undo step.
+        h.app.undo_annotation(1);
+        assert!(h.page().is_empty());
+    }
+
+    #[test]
+    fn a_stroke_shorter_than_a_click_is_kept() {
+        let root = isolated_dir!(a_stroke_shorter_than_a_click_is_kept);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        // 3 px of movement is below egui's click distance: it never becomes a drag.
+        h.moved(200.0, 200.0);
+        h.button(200.0, 200.0, true);
+        h.moved(203.0, 201.0);
+        h.button(203.0, 201.0, false);
+        assert_eq!(h.page().len(), 1);
+        // It is a short stroke with its direction, not just a dot.
+        let pts = &h.page()[0].points;
+        let (first, last) = (pts[0], *pts.last().unwrap());
+        assert!(
+            ((last.0 - first.0) * 800.0 - 3.0).abs() < 0.1
+                && ((last.1 - first.1) * 600.0 - 1.0).abs() < 0.1,
+            "{pts:?}"
+        );
+    }
+
+    #[test]
+    fn a_normal_stroke_follows_the_pen_closely() {
+        let root = isolated_dir!(a_normal_stroke_follows_the_pen_closely);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        // Handwriting-like path: 4 px steps with a small wobble.
+        let raw: Vec<(f32, f32)> = (0..40)
+            .map(|i| (100.0 + i as f32 * 4.0, 300.0 + if i % 2 == 0 { 0.0 } else { 3.0 }))
+            .collect();
+        h.drag(&raw);
+        let page = h.page();
+        assert_eq!(page.len(), 1);
+        let pts: Vec<egui::Pos2> = page[0]
+            .points
+            .iter()
+            .map(|&(x, y)| egui::pos2(x * 800.0, y * 600.0))
+            .collect();
+        let first = raw[0];
+        let last = *raw.last().unwrap();
+        assert!((pts[0].x - first.0).abs() < 0.01 && (pts[0].y - first.1).abs() < 0.01);
+        let end = *pts.last().unwrap();
+        assert!((end.x - last.0).abs() < 0.01 && (end.y - last.1).abs() < 0.01);
+        // No raw point is further than half a pixel from the stored line (the old filter moved
+        // zig-zags like this one by about 1 px on a page this size).
+        for &(x, y) in &raw {
+            let d = pts
+                .windows(2)
+                .map(|w| annotations::ink::dist_to_segment(egui::pos2(x, y), w[0], w[1]))
+                .fold(f32::MAX, f32::min);
+            assert!(d < 0.75, "({x}, {y}) is {d} px from the smoothed stroke");
+        }
+    }
+
+    #[test]
+    fn the_eraser_only_takes_the_line_it_touches() {
+        let root = isolated_dir!(the_eraser_only_takes_the_line_it_touches);
+        let mut h = PageHarness::new(&root, AnnotationTool::Eraser);
+        // Three lines of handwriting, 30 px apart on the 600 px page.
+        h.add_line(0.45);
+        h.add_line(0.50);
+        h.add_line(0.55);
+        h.tap(400.0, 300.0);
+        let left: Vec<f32> = h.page().iter().map(|a| a.points[0].1).collect();
+        assert_eq!(left, [0.45, 0.55], "only the middle line is erased");
+        assert!(h.app.can_undo_annotation(1));
+        h.app.undo_annotation(1);
+        assert_eq!(h.page().len(), 3);
+    }
+
+    #[test]
+    fn the_eraser_size_is_customizable() {
+        let root = isolated_dir!(the_eraser_size_is_customizable);
+        let mut h = PageHarness::new(&root, AnnotationTool::Eraser);
+        h.add_line(0.45);
+        h.add_line(0.50);
+        h.add_line(0.55);
+        // A big eraser (radius 40 px) reaches the lines 30 px away too.
+        h.app.app_state.settings.ink.eraser_px = 40.0;
+        h.tap(400.0, 300.0);
+        assert!(h.page().is_empty(), "{:?}", h.page().len());
+        h.app.undo_annotation(1);
+
+        // A small one (radius 2 px) must be on the line, 4 px off misses it.
+        h.app.app_state.settings.ink.eraser_px = 2.0;
+        h.tap(400.0, 304.0);
+        assert_eq!(h.page().len(), 3);
+        h.tap(400.0, 301.0);
+        assert_eq!(h.page().len(), 2);
+    }
+
+    #[test]
+    fn a_fast_eraser_sweep_does_not_skip_a_line() {
+        let root = isolated_dir!(a_fast_eraser_sweep_does_not_skip_a_line);
+        let mut h = PageHarness::new(&root, AnnotationTool::Eraser);
+        h.app.app_state.settings.ink.eraser_px = 3.0;
+        h.add_line(0.50);
+        // One big jump across the line between two frames: x stays, y goes from 250 to 350.
+        h.moved(400.0, 250.0);
+        h.button(400.0, 250.0, true);
+        h.moved(400.0, 252.0);
+        h.moved(400.0, 350.0);
+        h.button(400.0, 350.0, false);
+        assert!(h.page().is_empty(), "the line was crossed");
+    }
+
+    #[test]
+    fn the_eraser_circle_shows_its_real_reach() {
+        let root = isolated_dir!(the_eraser_circle_shows_its_real_reach);
+        let mut h = PageHarness::new(&root, AnnotationTool::Eraser);
+        h.app.app_state.settings.ink.eraser_px = 12.0;
+        h.moved(300.0, 300.0);
+        h.moved(301.0, 300.0);
+        assert!(
+            h.shapes.iter().any(|s| matches!(s.shape,
+                egui::epaint::Shape::Circle(ref c) if (c.radius - 12.0).abs() < 0.01 && c.fill == egui::Color32::TRANSPARENT)),
+            "an outline circle with the configured radius is drawn"
+        );
     }
 }

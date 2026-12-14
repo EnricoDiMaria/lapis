@@ -29,7 +29,6 @@ const TEXT_BOX_W: f32 = 240.0;
 const GROW: f32 = 400.0;
 /// The toolbar puts colors and sizes in a popup below this width.
 const COMPACT_TOOLBAR_W: f32 = 150.0;
-const ERASER_RADIUS_PX: f32 = 7.0;
 
 /// Colors readable on the (always light) paper.
 const PALETTE: [[u8; 3]; 5] = [
@@ -112,6 +111,8 @@ pub struct SketchState {
     /// Page whose sketch canvas last received an interaction.
     focused_page: Option<u32>,
     active: Option<PageAnnotation>,
+    /// Where the pen went since it touched the canvas, to keep the very start of a stroke.
+    pen_trace: annotations::ink::PenTrace,
     undo: HashMap<u32, Vec<Vec<PageAnnotation>>>,
     redo: HashMap<u32, Vec<Vec<PageAnnotation>>>,
     erase_snapshot_taken: bool,
@@ -134,6 +135,7 @@ impl Default for SketchState {
             hovered: false,
             focused_page: None,
             active: None,
+            pen_trace: Default::default(),
             undo: HashMap::new(),
             redo: HashMap::new(),
             erase_snapshot_taken: false,
@@ -292,6 +294,7 @@ pub fn show(
     page: u32,
     sketches: &mut HashMap<u32, SketchPage>,
     draw_hold: &crate::shortcuts::ShortcutBinding,
+    ink: &mut annotations::ink::InkPrefs,
 ) -> bool {
     let mut changed = false;
 
@@ -302,7 +305,7 @@ pub fn show(
 
     let action = egui::Frame::NONE
         .inner_margin(egui::Margin::symmetric(4, 2))
-        .show(ui, |ui| toolbar(ui, st, page, sketches))
+        .show(ui, |ui| toolbar(ui, st, page, sketches, ink))
         .inner;
 
     if let Some(action) = action {
@@ -339,7 +342,7 @@ pub fn show(
             scroll.floating_width = 4.0;
             scroll.dormant_background_opacity = 0.0;
             scroll.dormant_handle_opacity = 0.6;
-            canvas_area(ui, st, page, sketches, draw_hold)
+            canvas_area(ui, st, page, sketches, draw_hold, ink)
         })
         .inner;
     changed
@@ -408,6 +411,7 @@ fn toolbar(
     st: &mut SketchState,
     page: u32,
     sketches: &HashMap<u32, SketchPage>,
+    ink: &mut annotations::ink::InkPrefs,
 ) -> Option<Action> {
     let mut action = None;
     let compact = ui.available_width() < COMPACT_TOOLBAR_W;
@@ -442,9 +446,23 @@ fn toolbar(
             egui::containers::Popup::menu(&popup_resp)
                 .close_behavior(egui::containers::PopupCloseBehavior::CloseOnClickOutside)
                 .show(|ui| {
-                    ui.horizontal(|ui| color_swatches(ui, st));
-                    ui.horizontal(|ui| size_presets(ui, st));
+                    if st.tool == SketchTool::Eraser {
+                        ui.horizontal(|ui| {
+                            ui.label("Eraser");
+                            annotations::ink::eraser_size_ui(ui, ink);
+                        });
+                    } else {
+                        ui.horizontal(|ui| color_swatches(ui, st));
+                        ui.horizontal(|ui| size_presets(ui, st));
+                    }
                 });
+        } else if st.tool == SketchTool::Eraser {
+            // The eraser has no color or stroke size: its own size is what matters.
+            ui.add_space(4.0);
+            ui.label("Eraser");
+            ui.spacing_mut().slider_width = 70.0;
+            annotations::ink::eraser_size_ui(ui, ink);
+            ui.add_space(4.0);
         } else {
             ui.add_space(4.0);
             color_swatches(ui, st);
@@ -704,73 +722,30 @@ fn paint_stroke(painter: &egui::Painter, origin: Pos2, zoom: f32, ann: &PageAnno
     }
 }
 
-fn dist_to_segment(p: Pos2, a: Pos2, b: Pos2) -> f32 {
-    let ab = b - a;
-    let len2 = ab.length_sq();
-    if len2 < 1e-6 {
-        return p.distance(a);
-    }
-    let t = ((p - a).dot(ab) / len2).clamp(0.0, 1.0);
-    p.distance(a + ab * t)
-}
-
-/// Whether the eraser at `p` (screen space) touches `ann`.
+/// Whether the eraser touches `ann` (the geometry is shared with the PDF pages, see
+/// [`annotations::ink`]).
 fn eraser_hits(
     painter: &egui::Painter,
     origin: Pos2,
     zoom: f32,
     ann: &PageAnnotation,
-    p: Pos2,
-    tol: f32,
+    probe: &annotations::ink::EraserProbe,
 ) -> bool {
-    let two = |ann: &PageAnnotation| -> Option<(Pos2, Pos2)> {
-        (ann.points.len() >= 2).then(|| {
-            (
-                to_screen(origin, zoom, ann.points[0]),
-                to_screen(origin, zoom, *ann.points.last().unwrap()),
-            )
-        })
-    };
-    match ann.kind {
-        AnnotationKind::Freehand => {
-            let pts: Vec<Pos2> = ann
-                .points
-                .iter()
-                .map(|&q| to_screen(origin, zoom, q))
-                .collect();
-            match pts.len() {
-                0 => false,
-                1 => pts[0].distance(p) <= tol,
-                _ => pts
-                    .windows(2)
-                    .any(|w| dist_to_segment(p, w[0], w[1]) <= tol),
-            }
-        }
-        AnnotationKind::Line | AnnotationKind::Arrow => {
-            two(ann).is_some_and(|(a, b)| dist_to_segment(p, a, b) <= tol)
-        }
-        AnnotationKind::Rect => two(ann).is_some_and(|(a, b)| {
-            let r = Rect::from_two_pos(a, b);
-            let (tl, tr, br, bl) = (
-                r.left_top(),
-                r.right_top(),
-                r.right_bottom(),
-                r.left_bottom(),
-            );
-            [(tl, tr), (tr, br), (br, bl), (bl, tl)]
-                .iter()
-                .any(|&(u, v)| dist_to_segment(p, u, v) <= tol)
-        }),
-        AnnotationKind::Circle => two(ann).is_some_and(|(a, b)| {
-            let r = Rect::from_two_pos(a, b);
-            let radius = r.width().min(r.height()) * 0.5;
-            (p.distance(r.center()) - radius).abs() <= tol
-        }),
-        AnnotationKind::TextBox => {
-            text_rect(painter, origin, zoom, ann).is_some_and(|r| r.expand(tol).contains(p))
-        }
-        _ => false,
-    }
+    let points: Vec<Pos2> = ann
+        .points
+        .iter()
+        .map(|&q| to_screen(origin, zoom, q))
+        .collect();
+    let text = (ann.kind == AnnotationKind::TextBox)
+        .then(|| text_rect(painter, origin, zoom, ann))
+        .flatten();
+    annotations::ink::eraser_touches(
+        ann.kind,
+        &points,
+        (ann.stroke_width * zoom).max(0.75),
+        text,
+        probe,
+    )
 }
 
 /// Screen rectangle of a text box, from its laid-out size.
@@ -803,6 +778,7 @@ fn canvas_area(
     page: u32,
     sketches: &mut HashMap<u32, SketchPage>,
     draw_hold: &crate::shortcuts::ShortcutBinding,
+    ink: &annotations::ink::InkPrefs,
 ) -> bool {
     let paper = sketches.get(&page).map(|s| s.paper).unwrap_or(st.new_paper);
     let extent = sketches
@@ -962,7 +938,7 @@ fn canvas_area(
             {
                 painter.circle_stroke(
                     p,
-                    ERASER_RADIUS_PX,
+                    ink.eraser_radius(),
                     Stroke::new(1.0, Color32::from_black_alpha(140)),
                 );
             }
@@ -976,7 +952,9 @@ fn canvas_area(
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
 
-        changed |= handle_input(ui, st, page, sketches, &resp, origin, zoom, &painter, draw_hold);
+        changed |= handle_input(
+            ui, st, page, sketches, &resp, origin, zoom, &painter, draw_hold, ink,
+        );
         changed
     });
     st.scroll_offset = output.state.clamped_offset();
@@ -994,6 +972,7 @@ fn handle_input(
     zoom: f32,
     painter: &egui::Painter,
     draw_hold: &crate::shortcuts::ShortcutBinding,
+    ink: &annotations::ink::InkPrefs,
 ) -> bool {
     let mut changed = false;
     let primary = PointerButton::Primary;
@@ -1046,13 +1025,34 @@ fn handle_input(
         }
     }
 
+    // Follow the pen from the moment it touches down: egui only reports a drag after a few
+    // pixels of movement, and the start of the stroke would be lost.
+    if st.tool == SketchTool::Pen {
+        let on_canvas = resp.is_pointer_button_down_on();
+        let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
+        st.pen_trace.track(
+            pressed && on_canvas,
+            down && on_canvas,
+            pos.map(|p| to_unit(origin, zoom, p)),
+        );
+    }
+
     match st.tool {
         SketchTool::Hand => {} // handled with the middle button, see `canvas_area`
         SketchTool::Pen => {
             if resp.drag_started_by(primary) || space_start {
                 if let Some(p) = press {
                     let pt = to_unit(origin, zoom, p);
-                    st.active = Some(new_annotation(st, AnnotationKind::Freehand, vec![pt]));
+                    let seed = if space_start {
+                        None
+                    } else {
+                        annotations::ink::stroke_seed(st.pen_trace.take())
+                    };
+                    st.active = Some(new_annotation(
+                        st,
+                        AnnotationKind::Freehand,
+                        seed.unwrap_or_else(|| vec![pt]),
+                    ));
                 }
             } else if drawing
                 && let (Some(p), Some(active)) = (pos, st.active.as_mut())
@@ -1064,14 +1064,19 @@ fn handle_input(
             }
             if resp.drag_stopped_by(primary) || space_stop {
                 if let Some(mut stroke) = st.active.take() {
-                    stroke.points = smooth(&stroke.points, zoom);
+                    stroke.points = annotations::ink::smooth_stroke(
+                        &stroke.points,
+                        (zoom, zoom),
+                        ink.smoothing_amount(),
+                    );
                     changed |= commit_stroke(st, page, sketches, stroke);
                 }
             } else if resp.clicked_by(primary)
                 && let Some(p) = pos
             {
                 let pt = to_unit(origin, zoom, p);
-                let dot = new_annotation(st, AnnotationKind::Freehand, vec![pt, pt]);
+                let points = annotations::ink::tap_stroke(&st.pen_trace.take(), pt);
+                let dot = new_annotation(st, AnnotationKind::Freehand, points);
                 changed |= commit_stroke(st, page, sketches, dot);
             }
         }
@@ -1105,15 +1110,21 @@ fn handle_input(
                 || drawing
                 || resp.clicked_by(primary);
             if erasing && let Some(p) = pos {
+                // Test the path since the previous frame, so a quick sweep cannot jump over a
+                // stroke.
+                let delta = if drawing {
+                    ui.input(|i| i.pointer.delta())
+                } else {
+                    Vec2::ZERO
+                };
+                let probe = annotations::ink::EraserProbe::sweep(p, delta, ink.eraser_radius());
                 let hit: Vec<usize> = sketches
                     .get(&page)
                     .map(|s| {
                         s.strokes
                             .iter()
                             .enumerate()
-                            .filter(|(_, a)| {
-                                eraser_hits(painter, origin, zoom, a, p, ERASER_RADIUS_PX)
-                            })
+                            .filter(|(_, a)| eraser_hits(painter, origin, zoom, a, &probe))
                             .map(|(i, _)| i)
                             .collect()
                     })
@@ -1191,17 +1202,6 @@ fn handle_input(
     changed
 }
 
-/// Smooths a freehand stroke with the same filter as the slide annotations. That filter works on
-/// normalized coordinates, so the points are scaled to make its tolerance about one screen pixel.
-fn smooth(points: &[(f32, f32)], zoom: f32) -> Vec<(f32, f32)> {
-    let k = (zoom / 450.0).max(1e-4);
-    let scaled: Vec<(f32, f32)> = points.iter().map(|&(x, y)| (x * k, y * k)).collect();
-    annotations::smooth_freehand_points(&scaled)
-        .into_iter()
-        .map(|(x, y)| (x / k, y / k))
-        .collect()
-}
-
 fn new_annotation(
     st: &SketchState,
     kind: AnnotationKind,
@@ -1247,6 +1247,7 @@ mod tests {
         size: egui::Vec2,
         time: f64,
         changed: bool,
+        ink: annotations::ink::InkPrefs,
     }
 
     impl Harness {
@@ -1258,6 +1259,7 @@ mod tests {
                 size: vec2(width, height),
                 time: 0.0,
                 changed: false,
+                ink: annotations::ink::InkPrefs::default(),
             };
             // Widgets are hit-tested against the previous frame: let the layout settle first.
             h.frame(vec![]);
@@ -1275,8 +1277,9 @@ mod tests {
             self.time += 0.05;
             let (st, sketches, changed) = (&mut self.st, &mut self.sketches, &mut self.changed);
             let draw_hold = crate::shortcuts::ShortcutsConfig::default().trackpad_draw_hold;
+            let ink = &mut self.ink;
             let mut out = self.ctx.run_ui(raw, |ui| {
-                *changed |= show(ui, st, 1, sketches, &draw_hold);
+                *changed |= show(ui, st, 1, sketches, &draw_hold, ink);
             });
             out.textures_delta.clear(); // not rendered in tests
         }
@@ -1335,6 +1338,73 @@ mod tests {
         h.click(200.0, 300.0);
         assert_eq!(h.strokes().len(), 1);
         assert_eq!(h.strokes()[0].points.len(), 2);
+    }
+
+    #[test]
+    fn a_tiny_stroke_below_the_click_distance_is_kept_with_its_direction() {
+        let mut h = Harness::new(400.0, 600.0);
+        // 4 px of movement: egui calls it a click, which used to leave a plain dot.
+        h.moved(200.0, 300.0);
+        h.button(200.0, 300.0, true);
+        h.moved(204.0, 301.0);
+        h.button(204.0, 301.0, false);
+        h.frame(vec![]);
+        assert_eq!(h.strokes().len(), 1);
+        let pts = &h.strokes()[0].points;
+        let (first, last) = (pts[0], *pts.last().unwrap());
+        assert!(
+            (last.0 - first.0 - 4.0).abs() < 0.1 && (last.1 - first.1 - 1.0).abs() < 0.1,
+            "{pts:?}"
+        );
+    }
+
+    #[test]
+    fn the_first_pixels_of_a_stroke_are_not_lost() {
+        let mut h = Harness::new(400.0, 600.0);
+        // Slow start: 3 px steps, the first ones inside egui's click distance.
+        let path = [
+            (150.0, 250.0),
+            (153.0, 252.0),
+            (156.0, 255.0),
+            (159.0, 259.0),
+            (163.0, 264.0),
+            (170.0, 270.0),
+            (180.0, 272.0),
+        ];
+        h.moved(path[0].0, path[0].1);
+        h.button(path[0].0, path[0].1, true);
+        for &(x, y) in &path[1..] {
+            h.moved(x, y);
+        }
+        h.button(180.0, 272.0, false);
+        h.frame(vec![]);
+        let pts = &h.strokes()[0].points;
+        let (ox, oy) = (pts[0].0 - path[0].0, pts[0].1 - path[0].1);
+        let polyline: Vec<Pos2> = pts.iter().map(|&(x, y)| Pos2::new(x, y)).collect();
+        for &(x, y) in &path {
+            let p = Pos2::new(x + ox, y + oy);
+            let d = polyline
+                .windows(2)
+                .map(|w| annotations::ink::dist_to_segment(p, w[0], w[1]))
+                .fold(f32::MAX, f32::min);
+            assert!(d < 0.75, "({x}, {y}) is {d} px away from the stored stroke");
+        }
+    }
+
+    #[test]
+    fn the_eraser_size_is_the_configured_one() {
+        let mut h = Harness::new(400.0, 600.0);
+        h.st.tool = SketchTool::Line;
+        h.drag((100.0, 300.0), (300.0, 300.0));
+        h.st.tool = SketchTool::Eraser;
+        // 20 px away: out of reach with the default eraser, in reach with a big one.
+        h.click(200.0, 320.0);
+        assert_eq!(h.strokes().len(), 1);
+        let mut ink = annotations::ink::InkPrefs::default();
+        ink.eraser_px = 25.0;
+        h.ink = ink;
+        h.click(200.0, 320.0);
+        assert!(h.strokes().is_empty());
     }
 
     #[test]

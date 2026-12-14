@@ -70,6 +70,7 @@ fn uses_stroke_width(tool: AnnotationTool) -> bool {
             | AnnotationTool::Shape
             | AnnotationTool::Tape
             | AnnotationTool::Laser
+            | AnnotationTool::Eraser
     )
 }
 
@@ -347,6 +348,25 @@ impl Lapis {
 
     fn annotation_thickness(&mut self, ui: &mut egui::Ui) {
         ui.spacing_mut().slider_width = 86.0;
+        if self.annotation_tool == AnnotationTool::Eraser {
+            // The eraser has no stroke: this is its size, shared with the sketch.
+            ui.label("Eraser size");
+            if annotations::ink::eraser_size_ui(ui, &mut self.app_state.settings.ink) {
+                self.app_state.save();
+            }
+            if ui
+                .small_button("↺")
+                .on_hover_text(format!(
+                    "Reset eraser size to {} px",
+                    annotations::ink::DEFAULT_ERASER_PX
+                ))
+                .clicked()
+            {
+                self.app_state.settings.ink.eraser_px = annotations::ink::DEFAULT_ERASER_PX;
+                self.app_state.save();
+            }
+            return;
+        }
         ui.label("Stroke width");
         ui.add(egui::Slider::new(&mut self.stroke_width, 1.0..=18.0).suffix(" px"));
         if ui

@@ -1,5 +1,7 @@
 //! Annotation data and drawing tools shared by the viewer, sketchpad, and export.
 
+pub mod ink;
+
 use crate::shortcuts::ShortcutsConfig;
 use serde::{Deserialize, Serialize};
 
@@ -51,46 +53,6 @@ pub const DEFAULT_ANNOTATION_STROKE_WIDTH: f32 = 2.5;
 
 fn default_annotation_stroke_width() -> f32 {
     DEFAULT_ANNOTATION_STROKE_WIDTH
-}
-
-/// Decimates jittery micro-points and applies one iteration of Chaikin's corner-cutting
-/// B-spline smoothing so trackpad/mouse freehand strokes look crisp and calligraphic.
-pub fn smooth_freehand_points(raw: &[(f32, f32)]) -> Vec<(f32, f32)> {
-    if raw.len() <= 2 {
-        return raw.to_vec();
-    }
-
-    // 1. Radial distance decimation (removes stationary trackpad jitter)
-    let mut filtered = Vec::with_capacity(raw.len());
-    filtered.push(raw[0]);
-    for &pt in &raw[1..] {
-        let &(lx, ly) = filtered.last().unwrap();
-        if (pt.0 - lx).hypot(pt.1 - ly) >= 0.0022 {
-            filtered.push(pt);
-        }
-    }
-    if let Some(&last) = raw.last()
-        && filtered.last() != Some(&last)
-    {
-        filtered.push(last);
-    }
-    if filtered.len() <= 2 {
-        return filtered;
-    }
-
-    // 2. Chaikin 1/4 - 3/4 corner cutting
-    let mut smoothed = Vec::with_capacity(filtered.len() * 2);
-    smoothed.push(filtered[0]);
-    for pair in filtered.windows(2) {
-        let (x0, y0) = pair[0];
-        let (x1, y1) = pair[1];
-        let q = (0.75 * x0 + 0.25 * x1, 0.75 * y0 + 0.25 * y1);
-        let r = (0.25 * x0 + 0.75 * x1, 0.25 * y0 + 0.75 * y1);
-        smoothed.push(q);
-        smoothed.push(r);
-    }
-    smoothed.push(*filtered.last().unwrap());
-    smoothed
 }
 
 /// Annotation tools anchored at the bottom of the Notes panel.
@@ -183,6 +145,3 @@ pub(crate) const ANNOTATION_PALETTE: [([u8; 3], &str); 8] = [
     ([37, 99, 235], "Blue"),
     ([192, 132, 252], "Lavender"),
 ];
-
-/// Freehand strokes within this distance of the eraser are removed (fraction of the page).
-pub(crate) const ERASER_REACH: f32 = 0.025;

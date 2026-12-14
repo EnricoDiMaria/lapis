@@ -417,6 +417,8 @@ pub struct AppSettings {
     pub wheel_scroll_speed: f32,
     /// Page movement per pixel of middle-button dragging, the same in every page view.
     pub pan_scroll_speed: f32,
+    /// Eraser size and stroke smoothing, the same on the PDF pages and in the sketch.
+    pub ink: crate::annotations::ink::InkPrefs,
 }
 
 /// Default mouse-wheel scroll multiplier (the former Continuous Scroll value).
@@ -453,6 +455,7 @@ impl Default for AppSettings {
             topbar_position: TopbarPosition::Top,
             wheel_scroll_speed: DEFAULT_WHEEL_SCROLL_SPEED,
             pan_scroll_speed: DEFAULT_PAN_SCROLL_SPEED,
+            ink: Default::default(),
         }
     }
 }
@@ -686,5 +689,35 @@ mod topbar_position_tests {
         };
         let back: AppSettings = serde_json::from_str(&serde_json::to_string(&moved).unwrap()).unwrap();
         assert_eq!(back.topbar_position, TopbarPosition::Bottom);
+    }
+}
+
+#[cfg(test)]
+mod ink_settings_tests {
+    use super::*;
+    use crate::annotations::ink::{DEFAULT_ERASER_PX, DEFAULT_SMOOTHING, InkPrefs};
+
+    #[test]
+    fn settings_saved_before_the_ink_options_get_the_defaults() {
+        let settings: AppSettings = serde_json::from_str(r#"{"note_font_size": 16.0}"#).unwrap();
+        assert_eq!(settings.ink, InkPrefs::default());
+        assert_eq!(settings.ink.eraser_px, DEFAULT_ERASER_PX);
+        assert_eq!(settings.ink.smoothing, DEFAULT_SMOOTHING);
+        // A partial entry keeps the other value at its default.
+        let settings: AppSettings =
+            serde_json::from_str(r#"{"ink": {"eraser_px": 12.0}}"#).unwrap();
+        assert_eq!(settings.ink.eraser_px, 12.0);
+        assert_eq!(settings.ink.smoothing, DEFAULT_SMOOTHING);
+    }
+
+    #[test]
+    fn the_ink_options_are_saved() {
+        let settings = AppSettings {
+            ink: InkPrefs { eraser_px: 15.0, smoothing: 0.0 },
+            ..AppSettings::default()
+        };
+        let back: AppSettings =
+            serde_json::from_str(&serde_json::to_string(&settings).unwrap()).unwrap();
+        assert_eq!(back.ink, settings.ink);
     }
 }

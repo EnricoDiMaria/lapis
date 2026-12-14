@@ -306,6 +306,8 @@ pub(crate) struct Lapis {
     last_annotation_color: [u8; 3],
     annotations: HashMap<u32, Vec<annotations::PageAnnotation>>,
     active_stroke: Option<annotations::PageAnnotation>,
+    /// Where the pen went since it touched the page, to keep the very start of a stroke.
+    pen_trace: annotations::ink::PenTrace,
     stroke_width: f32,
     selected_textbox: Option<usize>,
     note_editor_epoch: u64,
@@ -533,6 +535,7 @@ impl Lapis {
             last_annotation_color: ANNOTATION_PALETTE[0].0,
             annotations: HashMap::new(),
             active_stroke: None,
+            pen_trace: Default::default(),
             stroke_width: 2.5,
             selected_textbox: None,
             note_editor_epoch: 0,

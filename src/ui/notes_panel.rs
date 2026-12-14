@@ -375,14 +375,19 @@ impl Lapis {
                     ui.take_available_width();
                     if self.note_mode == NoteMode::Sketch {
                         let sketch_page = self.note_page;
+                        let ink_before = self.app_state.settings.ink;
                         if sketch::show(
                             ui,
                             &mut self.sketch,
                             sketch_page,
                             &mut self.sketches,
                             &self.app_state.shortcuts.trackpad_draw_hold,
+                            &mut self.app_state.settings.ink,
                         ) {
                             self.save_study_edit();
+                        }
+                        if self.app_state.settings.ink != ink_before {
+                            self.app_state.save();
                         }
                         return;
                     }
