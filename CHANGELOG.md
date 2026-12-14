@@ -27,10 +27,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Dots and very short strokes (shorter than a click) are now drawn on PDF pages, as in the sketch. Taps used to leave nothing.
 - The first few pixels of every stroke, which were dropped before a drag was detected, are kept on PDF pages and in the sketch.
 
-### Compatibility
-
-- This beta introduces initial tablet input support. Pressure-sensitive drawing and advanced pen controls are not yet included.
-
 ## [1.5.1] - 2026/11/29
 
 ### Added
