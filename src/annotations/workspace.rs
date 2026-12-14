@@ -110,10 +110,23 @@ impl Lapis {
         self.remember_annotation_color(kind, color);
     }
 
+    /// Size on screen of one point of the page (the unit of the stroke widths, as in the exported
+    /// PDF): ink, the eraser and shape details are scaled with it, so that they keep their size
+    /// relative to the page when the page is resized or zoomed.
+    pub(super) fn page_scale(&self, slide_rect: egui::Rect) -> f32 {
+        if self.page_pt.0 > 1.0 && slide_rect.width() > 0.0 {
+            slide_rect.width() / self.page_pt.0
+        } else {
+            1.0
+        }
+    }
+
+    /// Paints `ann` on a page shown in `slide_rect`; `scale` is [`Self::page_scale`].
     pub(super) fn paint_annotation(
         painter: &egui::Painter,
         slide_rect: egui::Rect,
         ann: &annotations::PageAnnotation,
+        scale: f32,
     ) {
         let to_screen = |(nx, ny): (f32, f32)| -> egui::Pos2 {
             egui::pos2(
@@ -124,8 +137,10 @@ impl Lapis {
 
         let base_col = rgb(ann.color);
 
-        // Unified stroke thickness for all annotations.
-        let thickness = ann.stroke_width.clamp(1.0, 18.0);
+        // Unified stroke thickness for all annotations: in points of the page, so it scales with
+        // it. Never thinner than a hairline.
+        let width = ann.stroke_width.clamp(1.0, 18.0);
+        let thickness = (width * scale).max(0.75);
 
         match ann.kind {
             // ============================================================
@@ -254,11 +269,11 @@ impl Lapis {
                     let dir = p2 - p1;
                     let len = dir.length();
 
-                    if len > 4.0 {
+                    if len > 4.0 * scale {
                         let u = dir / len;
                         let perp = egui::vec2(-u.y, u.x);
 
-                        let head_len = (thickness * 4.2).clamp(9.0, 18.0);
+                        let head_len = (width * 4.2).clamp(9.0, 18.0) * scale;
 
                         let wing1 = p2 - u * head_len + perp * (head_len * 0.55);
 
@@ -298,12 +313,12 @@ impl Lapis {
                         egui::StrokeKind::Inside,
                     );
 
-                    if rect.width() > 45.0 && rect.height() > 16.0 {
+                    if rect.width() > 45.0 * scale && rect.height() > 16.0 * scale {
                         painter.text(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
                             "󰈈 Peek",
-                            egui::FontId::proportional(11.5),
+                            egui::FontId::proportional((11.5 * scale).max(2.0)),
                             egui::Color32::from_black_alpha(190),
                         );
                     }
@@ -636,7 +651,7 @@ impl Lapis {
                 )
             };
 
-            let screen_fs = (fs * font_scale).clamp(6.0, 200.0);
+            let screen_fs = textbox_screen_font_size(fs, font_scale);
             // Convert the integer padding to f32 to keep layout coordinates pixel-aligned.
             let pad_i8 = (screen_fs * 0.35).round().clamp(2.0, 64.0) as i8;
             let pad = f32::from(pad_i8);
@@ -1531,6 +1546,7 @@ impl Lapis {
         self.render_page_textboxes(ui, page_num, slide_rect);
         self.slide_rects.push((page_num, slide_rect));
 
+        let page_scale = self.page_scale(slide_rect);
         let to_norm = |pos: egui::Pos2| -> (f32, f32) {
             (
                 ((pos.x - slide_rect.left()) / slide_rect.width()).clamp(0.0, 1.0),
@@ -1703,7 +1719,7 @@ impl Lapis {
             }
             AnnotationTool::Eraser => {
                 if let Some(pos) = pointer_pos {
-                    let radius = self.app_state.settings.ink.eraser_radius();
+                    let radius = self.app_state.settings.ink.eraser_radius() * page_scale;
                     if pointer_in_slide && ui.clip_rect().contains(pos) {
                         // The circle is the real reach of the eraser.
                         ui.painter().circle_stroke(
@@ -1727,7 +1743,7 @@ impl Lapis {
                         let mut changed = false;
 
                         if let Some(list) = self.annotations.get_mut(&page_num) {
-                            list.retain(|ann| !eraser_touches_annotation(ann, slide_rect, &probe));
+                            list.retain(|ann| !eraser_touches_annotation(ann, slide_rect, page_scale, &probe));
                             changed = list.len() != before_len;
                         }
 
@@ -1973,7 +1989,7 @@ impl Lapis {
                         );
                     }
                 } else {
-                    Self::paint_annotation(&painter, slide_rect, ann);
+                    Self::paint_annotation(&painter, slide_rect, ann, page_scale);
                 }
             }
         }
@@ -1981,7 +1997,7 @@ impl Lapis {
         if let Some(active) = &self.active_stroke
             && (img_resp.dragged() || self.trackpad_drawing_active)
         {
-            Self::paint_annotation(&painter, slide_rect, active);
+            Self::paint_annotation(&painter, slide_rect, active, page_scale);
         }
 
         if let Some((snip_page, p1, p2)) = self.active_snip_rect
@@ -2695,10 +2711,17 @@ impl Lapis {
     }
 }
 
+/// On-screen font size of a text box: `font_size` scaled with the page. The limits only guard
+/// against absurd values, so that the text keeps its size relative to the page when it is small.
+fn textbox_screen_font_size(font_size: f32, font_scale: f32) -> f32 {
+    (font_size * font_scale).clamp(2.0, 600.0)
+}
+
 /// Whether the eraser touches `ann`, an annotation of a PDF page (normalized coordinates).
 fn eraser_touches_annotation(
     ann: &annotations::PageAnnotation,
     slide_rect: egui::Rect,
+    scale: f32,
     probe: &annotations::ink::EraserProbe,
 ) -> bool {
     let to_screen = |(nx, ny): (f32, f32)| -> egui::Pos2 {
@@ -2719,7 +2742,7 @@ fn eraser_touches_annotation(
     annotations::ink::eraser_touches(
         ann.kind,
         &points,
-        ann.stroke_width.clamp(1.0, 18.0),
+        (ann.stroke_width.clamp(1.0, 18.0) * scale).max(0.75),
         text_rect,
         probe,
     )
@@ -2977,6 +3000,8 @@ mod tests {
                 Some(pdf),
             );
             app.annotation_tool = tool;
+            // The page is 800 x 600 points and shown at 800 x 600 px: a scale of exactly 1.
+            app.page_pt = (800.0, 600.0);
             let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(800.0, 600.0));
             let mut h = Self {
                 ctx,
@@ -3066,6 +3091,98 @@ mod tests {
                 .iter()
                 .any(|s| matches!(s.shape, egui::epaint::Shape::Circle(ref c) if (c.radius - 1.25).abs() < 0.01))
         }
+    }
+
+    impl PageHarness {
+        /// The page is shown at `width` x `height` pixels; its native size is 800 x 600 points.
+        fn show_page_at(&mut self, width: f32, height: f32) {
+            self.app.page_pt = (800.0, 600.0);
+            self.rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, height));
+            self.frame(vec![]);
+        }
+
+        /// Width of the first drawn multi-point line.
+        fn line_width(&self) -> f32 {
+            self.shapes
+                .iter()
+                .find_map(|s| match &s.shape {
+                    egui::epaint::Shape::Path(p) if p.points.len() >= 10 => Some(p.stroke.width),
+                    _ => None,
+                })
+                .expect("a stroke is drawn")
+        }
+    }
+
+    #[test]
+    fn ink_keeps_its_size_relative_to_the_page_when_it_is_resized() {
+        let root = isolated_dir!(ink_keeps_its_size_relative_to_the_page_when_it_is_resized);
+        let mut h = PageHarness::new(&root, AnnotationTool::Cursor);
+        h.add_line(0.5); // 2.5 points wide
+        // The page at its native size, half of it and twice it.
+        h.show_page_at(800.0, 600.0);
+        assert!((h.line_width() - 2.5).abs() < 1e-3);
+        h.show_page_at(400.0, 300.0);
+        assert!((h.line_width() - 1.25).abs() < 1e-3, "{}", h.line_width());
+        h.show_page_at(1600.0, 1200.0);
+        assert!((h.line_width() - 5.0).abs() < 1e-3, "{}", h.line_width());
+        // Whatever the size, the stroke is the same fraction of the page.
+        let relative = |w: f32, page_w: f32| w / page_w;
+        h.show_page_at(500.0, 375.0);
+        let a = relative(h.line_width(), 500.0);
+        h.show_page_at(1000.0, 750.0);
+        let b = relative(h.line_width(), 1000.0);
+        assert!((a - b).abs() < 1e-5, "{a} vs {b}");
+    }
+
+    #[test]
+    fn a_dot_scales_with_the_page_too() {
+        let root = isolated_dir!(a_dot_scales_with_the_page_too);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        h.show_page_at(1600.0, 1200.0);
+        h.tap(800.0, 600.0);
+        h.frame(vec![]);
+        // 2.5 points at a scale of 2: a disc of radius 2.5.
+        assert!(
+            h.shapes.iter().any(|s| matches!(s.shape,
+                egui::epaint::Shape::Circle(ref c) if (c.radius - 2.5).abs() < 0.01)),
+            "the dot is a disc scaled with the page"
+        );
+    }
+
+    #[test]
+    fn the_eraser_reach_and_circle_scale_with_the_page() {
+        let root = isolated_dir!(the_eraser_reach_and_circle_scale_with_the_page);
+        let mut h = PageHarness::new(&root, AnnotationTool::Eraser);
+        h.add_line(0.5);
+        // Native size: the line is at y = 300, the reach is 7 + 1.25 px.
+        h.show_page_at(800.0, 600.0);
+        h.tap(400.0, 306.0);
+        assert!(h.page().is_empty(), "6 px away is within the reach at 100 %");
+        h.app.undo_annotation(1);
+        // Half size: the line is at y = 150 and the reach is 3.5 + 0.6 px, so 6 px misses it.
+        h.show_page_at(400.0, 300.0);
+        h.tap(200.0, 156.0);
+        assert_eq!(h.page().len(), 1, "6 px away is out of reach on the half-size page");
+        h.tap(200.0, 153.0);
+        assert!(h.page().is_empty(), "3 px away is within it");
+        // The circle shows the real reach, at any size.
+        h.show_page_at(1600.0, 1200.0);
+        h.moved(300.0, 300.0);
+        h.moved(301.0, 300.0);
+        assert!(
+            h.shapes.iter().any(|s| matches!(s.shape,
+                egui::epaint::Shape::Circle(ref c) if (c.radius - 14.0).abs() < 0.01)),
+            "7 px at a scale of 2"
+        );
+    }
+
+    #[test]
+    fn text_boxes_keep_their_relative_size_on_small_pages() {
+        // 18 on a 800 px page is 18 px; on a page 5 times smaller it is 3.6 px, not the 6 px
+        // floor that used to make the text grow relative to the page.
+        assert!((textbox_screen_font_size(18.0, 1.0) - 18.0).abs() < 1e-4);
+        assert!((textbox_screen_font_size(18.0, 160.0 / 800.0) - 3.6).abs() < 1e-4);
+        assert!((textbox_screen_font_size(18.0, 2.0) - 36.0).abs() < 1e-4);
     }
 
     #[test]

@@ -549,13 +549,14 @@ fn ann_color(ann: &PageAnnotation) -> Color32 {
 }
 
 fn text_font(ann: &PageAnnotation, zoom: f32) -> FontId {
-    FontId::proportional((ann.font_size * zoom).max(6.0))
+    FontId::proportional((ann.font_size * zoom).max(2.0))
 }
 
 fn text_wrap_width(ann: &PageAnnotation, zoom: f32) -> f32 {
     let x1 = ann.points.first().map_or(0.0, |p| p.0);
     let x2 = ann.points.get(1).map_or(x1 + TEXT_BOX_W, |p| p.0);
-    ((x2 - x1) * zoom).max(24.0)
+    // The minimum width is in sketch units too, so that the text wraps the same at any zoom.
+    (x2 - x1).max(24.0) * zoom
 }
 
 /// Bottom-right extent of the drawing, in sketch units.
@@ -938,7 +939,7 @@ fn canvas_area(
             {
                 painter.circle_stroke(
                     p,
-                    ink.eraser_radius(),
+                    ink.eraser_radius() * zoom,
                     Stroke::new(1.0, Color32::from_black_alpha(140)),
                 );
             }
@@ -1117,7 +1118,7 @@ fn handle_input(
                 } else {
                     Vec2::ZERO
                 };
-                let probe = annotations::ink::EraserProbe::sweep(p, delta, ink.eraser_radius());
+                let probe = annotations::ink::EraserProbe::sweep(p, delta, ink.eraser_radius() * zoom);
                 let hit: Vec<usize> = sketches
                     .get(&page)
                     .map(|s| {
@@ -1248,6 +1249,7 @@ mod tests {
         time: f64,
         changed: bool,
         ink: annotations::ink::InkPrefs,
+        shapes: Vec<egui::epaint::ClippedShape>,
     }
 
     impl Harness {
@@ -1260,6 +1262,7 @@ mod tests {
                 time: 0.0,
                 changed: false,
                 ink: annotations::ink::InkPrefs::default(),
+                shapes: Vec::new(),
             };
             // Widgets are hit-tested against the previous frame: let the layout settle first.
             h.frame(vec![]);
@@ -1282,6 +1285,7 @@ mod tests {
                 *changed |= show(ui, st, 1, sketches, &draw_hold, ink);
             });
             out.textures_delta.clear(); // not rendered in tests
+            self.shapes = out.shapes;
         }
 
         fn moved(&mut self, x: f32, y: f32) {
@@ -1388,6 +1392,46 @@ mod tests {
                 .map(|w| annotations::ink::dist_to_segment(p, w[0], w[1]))
                 .fold(f32::MAX, f32::min);
             assert!(d < 0.75, "({x}, {y}) is {d} px away from the stored stroke");
+        }
+    }
+
+    #[test]
+    fn the_eraser_and_its_circle_scale_with_the_zoom() {
+        for (zoom, ring) in [(0.5_f32, 3.5_f32), (1.0, 7.0), (2.0, 14.0)] {
+            let mut h = Harness::new(400.0, 600.0);
+            h.st.zoom = zoom;
+            h.st.tool = SketchTool::Eraser;
+            h.moved(200.0, 300.0);
+            h.moved(201.0, 300.0);
+            assert!(
+                h.shapes.iter().any(|s| matches!(s.shape,
+                    egui::epaint::Shape::Circle(ref c) if (c.radius - ring).abs() < 0.01)),
+                "zoom {zoom}: the eraser circle must have radius {ring}"
+            );
+        }
+    }
+
+    #[test]
+    fn text_keeps_its_size_relative_to_the_canvas_when_zoomed_out() {
+        let ann = new_text_for_test();
+        // 18 units at 25 % zoom is 4.5 px, not the 6 px floor the old code applied.
+        assert!((text_font(&ann, 0.25).size - 4.5).abs() < 1e-4);
+        assert!((text_font(&ann, 2.0).size - 36.0).abs() < 1e-4);
+        let narrow = (text_wrap_width(&ann, 0.25), text_wrap_width(&ann, 1.0));
+        assert!((narrow.0 * 4.0 - narrow.1).abs() < 1e-3, "{narrow:?}: wraps the same at any zoom");
+    }
+
+    fn new_text_for_test() -> PageAnnotation {
+        PageAnnotation {
+            kind: AnnotationKind::TextBox,
+            color: [0, 0, 0],
+            points: vec![(10.0, 10.0), (14.0, 40.0)],
+            text: "x".into(),
+            font_size: 18.0,
+            bold: false,
+            italic: false,
+            stroke_width: 2.5,
+            native_source: None,
         }
     }
 

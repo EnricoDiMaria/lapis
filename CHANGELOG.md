@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pen strokes, shapes, arrowheads, dots and the eraser now keep their size relative to the page when the page is resized or zoomed. They used to keep a fixed size on screen, so a smaller page made the ink look larger. Stroke widths are measured in points of the page, as in the exported PDF, so the screen and the export now agree; the eraser size is measured at 100 % zoom. The sketch eraser follows the zoom too.
+- Text on small pages (PDF text boxes and sketch text) is no longer held at a minimum of 6 px, which made it grow relative to the page, and sketch text boxes wrap the same at any zoom.
 - Dots and very short strokes (shorter than a click) are now drawn on PDF pages, as in the sketch. Taps used to leave nothing.
 - The first few pixels of every stroke, which were dropped before a drag was detected, are kept on PDF pages and in the sketch.
 

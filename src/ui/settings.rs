@@ -334,7 +334,8 @@ impl Lapis {
                                                             settings_subheading(ui, "Drawing");
                                                             ui.horizontal(|ui| {
                                                                 ui.label("Stroke Thickness:");
-                                                                ui.add(egui::Slider::new(&mut self.stroke_width, 1.0..=18.0).suffix(" px"));
+                                                                ui.add(egui::Slider::new(&mut self.stroke_width, 1.0..=18.0).suffix(" px"))
+                                                                    .on_hover_text("Measured on the page: it scales with the page and is the same in the exported PDF");
                                                             });
                                                             ui.horizontal(|ui| {
                                                                 ui.label("Eraser size:");

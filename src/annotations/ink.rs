@@ -301,7 +301,9 @@ pub fn eraser_size_ui(ui: &mut egui::Ui, prefs: &mut InkPrefs) -> bool {
             .suffix(" px")
             .step_by(1.0),
     )
-    .on_hover_text("Radius of the eraser, on the PDF pages and in the sketch");
+    .on_hover_text(
+        "Radius of the eraser at 100 % zoom, on the PDF pages and in the sketch. Like the strokes, it scales with the page.",
+    );
     prefs.eraser_px != before
 }
 
