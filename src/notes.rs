@@ -2294,6 +2294,7 @@ fn project_pdf_annotation(
                         bold: false,
                         italic: false,
                         stroke_width: 2.5,
+                        widths: Vec::new(),
                         native_source: None,
                     });
                 }
@@ -2338,6 +2339,7 @@ fn project_pdf_annotation(
                             bold: false,
                             italic: false,
                             stroke_width: 2.5,
+                            widths: Vec::new(),
                             native_source: None,
                         });
                     }
@@ -2357,6 +2359,7 @@ fn project_pdf_annotation(
                         bold: false,
                         italic: false,
                         stroke_width: 2.5,
+                        widths: Vec::new(),
                         native_source: None,
                     });
                 }
@@ -2376,6 +2379,7 @@ fn project_pdf_annotation(
                     bold: false,
                     italic: false,
                     stroke_width: 2.5,
+                    widths: Vec::new(),
                     native_source: None,
                 });
             }
@@ -2806,7 +2810,7 @@ fn annotation_to_pdf_objects(ann:&PageAnnotation, page_rect:[f32;4], rotation:i3
         let coords=pdf_point_array(&path,page_rect,rotation);
         out.push(PdfAnnotationObject { object: Object::Dictionary(dictionary!{
             "Type"=>"Annot", "Subtype"=>"Ink", "Rect"=>vec![r[0].into(),r[1].into(),r[2].into(),r[3].into()],
-            "InkList"=>vec![coords], "C"=>rgb.clone(), "BS"=>dictionary!{"W"=>ann.stroke_width.clamp(0.5,24.0)},
+            "InkList"=>vec![coords], "C"=>rgb.clone(), "BS"=>dictionary!{"W"=>(ann.stroke_width*ann.mean_width_factor()).clamp(0.5,24.0)},
             "CA"=>Object::Real(1.0), "F"=>4, "LapisExported"=>true,
             "LapisSig"=>Object::string_literal(sig.clone().into_bytes()), "LapisKind"=>Object::string_literal(kind_name.as_bytes().to_vec()),
         }), appearance: None });
@@ -3599,6 +3603,7 @@ pub(crate) mod tests {
             kind: AnnotationKind::TextBox, color: [0, 0, 0],
             points: vec![(0.1, 0.1), (0.4, 0.3)], text: "Edge text".to_owned(),
             font_size: 16.0, bold: false, italic: false, stroke_width: 2.5,
+            widths: Vec::new(),
             native_source: None,
         };
         let signature = annotation_signature(&sample);
@@ -3629,6 +3634,7 @@ pub(crate) mod tests {
         PageAnnotation {
             kind: AnnotationKind::TextBox, color: [10, 20, 30], points,
             text: text.to_owned(), font_size: 20.0, bold: true, italic: true, stroke_width: 3.0,
+            widths: Vec::new(),
             native_source: None,
         }
     }
@@ -3728,6 +3734,7 @@ pub(crate) mod tests {
             kind: AnnotationKind::Circle, color: [0, 0, 0],
             points: vec![(0.1, 0.1), (0.5, 0.2)], text: String::new(),
             font_size: 16.0, bold: false, italic: false, stroke_width: 2.5,
+            widths: Vec::new(),
             native_source: None,
         };
         let objects = annotation_to_pdf_objects(&ann, [0.0, 0.0, 612.0, 792.0], 0);
@@ -4916,6 +4923,7 @@ pub(crate) mod tests {
             color: [11, 22, 33],
             points: vec![(0.1, 0.2), (0.3, 0.4)],
             text: String::new(), font_size: 18.0, bold: false, italic: false, stroke_width: 2.5,
+            widths: Vec::new(),
             native_source: None,
         }]);
         old.blank_pages.insert(3);
@@ -5029,6 +5037,7 @@ pub(crate) mod tests {
                 bold: false,
                 italic: false,
                 stroke_width: 2.0,
+                    widths: Vec::new(),
                     native_source: None,
                 });
             sketches.insert(p, sk);
@@ -5197,5 +5206,68 @@ pub(crate) mod tests {
         assert_eq!(merged.notes.len(), 2);
         assert_eq!(merged.notes[&1], "in backup");
 
+    }
+}
+
+#[cfg(test)]
+mod pressure_tests {
+    use super::*;
+
+    fn stroke(widths: Vec<f32>) -> PageAnnotation {
+        PageAnnotation {
+            kind: AnnotationKind::Freehand,
+            color: [0, 0, 0],
+            points: vec![(0.1, 0.1), (0.2, 0.15), (0.3, 0.1)],
+            widths,
+            text: String::new(),
+            font_size: 16.0,
+            bold: false,
+            italic: false,
+            stroke_width: 4.0,
+            native_source: None,
+        }
+    }
+
+    fn ink_width(ann: &PageAnnotation) -> f32 {
+        let objects = annotation_to_pdf_objects(ann, [0.0, 0.0, 612.0, 792.0], 0);
+        let lopdf::Object::Dictionary(dict) = &objects[0].object else { panic!("a dictionary") };
+        let lopdf::Object::Dictionary(bs) = dict.get(b"BS").unwrap() else { panic!("a BS dictionary") };
+        bs.get(b"W").unwrap().as_float().unwrap()
+    }
+
+    #[test]
+    fn the_native_ink_annotation_gets_the_average_width() {
+        assert!((ink_width(&stroke(Vec::new())) - 4.0).abs() < 1e-4);
+        // A PDF ink annotation has a single width: the mean of the stroke's.
+        assert!((ink_width(&stroke(vec![0.5, 1.0, 1.5])) - 4.0).abs() < 1e-4);
+        assert!((ink_width(&stroke(vec![1.5, 2.0, 2.5])) - 8.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn widths_are_saved_with_the_stroke_and_old_files_still_load() {
+        let varying = stroke(vec![0.5, 1.0, 1.5]);
+        let json = serde_json::to_string(&varying).unwrap();
+        assert!(json.contains("\"widths\""));
+        let back: PageAnnotation = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.widths, vec![0.5, 1.0, 1.5]);
+        // Strokes of constant width do not carry the field, and files without it load as such.
+        let plain = serde_json::to_string(&stroke(Vec::new())).unwrap();
+        assert!(!plain.contains("widths"), "{plain}");
+        let old: PageAnnotation = serde_json::from_str(
+            r#"{"kind":"Freehand","color":[0,0,0],"points":[[0.1,0.1],[0.2,0.2]],"stroke_width":3.0}"#,
+        )
+        .unwrap();
+        assert!(old.widths.is_empty() && !old.has_varying_width());
+    }
+
+    #[test]
+    fn widths_do_not_make_a_stroke_look_edited_to_the_native_sync() {
+        // The PDF cannot hold the widths: a stroke is recognised by its points, so a re-imported
+        // ink annotation still matches the stroke it came from.
+        assert!(same_page_annotation(&stroke(vec![0.5, 1.0, 1.5]), &stroke(Vec::new())));
+        assert_eq!(
+            native_projection_signature(&stroke(vec![0.5, 1.0, 1.5])),
+            native_projection_signature(&stroke(Vec::new()))
+        );
     }
 }

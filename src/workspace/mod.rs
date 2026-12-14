@@ -307,7 +307,7 @@ pub(crate) struct Lapis {
     annotations: HashMap<u32, Vec<annotations::PageAnnotation>>,
     active_stroke: Option<annotations::PageAnnotation>,
     /// Where the pen went since it touched the page, to keep the very start of a stroke.
-    pen_trace: annotations::ink::PenTrace,
+    pen_trace: annotations::pen::PenTrace,
     stroke_width: f32,
     selected_textbox: Option<usize>,
     note_editor_epoch: u64,
@@ -1812,6 +1812,7 @@ impl Lapis {
             bold: false,
             italic: false,
             stroke_width: self.stroke_width,
+            widths: Vec::new(),
             native_source: None,
         });
         self.selected_image = Some((page, list.len() - 1));

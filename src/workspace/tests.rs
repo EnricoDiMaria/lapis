@@ -259,6 +259,7 @@ mod release_correctness_tests {
             bold: false,
             italic: false,
             stroke_width: 2.5,
+            widths: Vec::new(),
             native_source: None,
         });
         app.sketches.insert(2, sketch);
@@ -413,6 +414,7 @@ mod release_correctness_tests {
             bold: false,
             italic: false,
             stroke_width: 2.5,
+            widths: Vec::new(),
             native_source: None,
         });
         assert!(has_extra_study_content(Some(&sketch), None));
@@ -461,6 +463,7 @@ mod release_correctness_tests {
                 bold: false,
                 italic: false,
                 stroke_width: 2.5,
+                widths: Vec::new(),
                 native_source: None,
             });
         assert!(page_has_notes_or_sketch(2, 1, "", &notes, &sketches));

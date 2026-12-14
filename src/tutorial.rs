@@ -150,6 +150,7 @@ fn mark(kind: AnnotationKind, color: [u8; 3], points: [(f32, f32); 2]) -> PageAn
         bold: false,
         italic: false,
         stroke_width: 3.0,
+        widths: Vec::new(),
         native_source: None,
     }
 }

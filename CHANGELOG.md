@@ -11,8 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Choose the **Eraser size** (2-40 px) in Settings > Drawing, or with the slider on the annotation bar while the eraser is selected. The sketch eraser has the same slider. The size is shared by the PDF pages and the sketch.
 - Choose the **Stroke smoothing** (0-100 %) in Settings > Drawing. At 0 % a stroke stays exactly as drawn.
 
+- **Pressure-sensitive strokes** with a pen tablet: the stroke gets wider the harder you press, on PDF pages and in the sketch. Switch it off, or choose how strongly the width follows the pressure, in Settings > Drawing; switched off, every stroke has the same width as before. A mouse draws the same width everywhere. A tap with the pen leaves a dot as large as it was pressed, and the width is kept when the notes are exported to PDF (a PDF ink annotation, which has a single width, gets the average).
+
 ### Changed
 
+- The stroke thickness sliders are logarithmic and go from 0.5 to 18, so the default (2.5) sits a little below the middle instead of at the thin end.
+- Strokes now use every reading the pen sends between two screen refreshes instead of one per refresh, which follows the hand more closely.
 - The eraser on PDF pages now reaches exactly the circle it shows (7 px by default) instead of about 2.5 % of the page, which could erase three or more lines of handwriting at once. It follows the shape of the strokes rather than only their points, and a fast sweep can no longer skip a stroke between two frames. Outlined shapes are erased by their outline, not from anywhere inside their bounding box.
 - Stroke smoothing is gentler by default and works in screen pixels, so it no longer depends on the page size or shape. PDF pages and the sketch now share the same smoothing, tap and eraser behavior.
 

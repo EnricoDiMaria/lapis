@@ -112,7 +112,7 @@ pub struct SketchState {
     focused_page: Option<u32>,
     active: Option<PageAnnotation>,
     /// Where the pen went since it touched the canvas, to keep the very start of a stroke.
-    pen_trace: annotations::ink::PenTrace,
+    pen_trace: annotations::pen::PenTrace,
     undo: HashMap<u32, Vec<Vec<PageAnnotation>>>,
     redo: HashMap<u32, Vec<Vec<PageAnnotation>>>,
     erase_snapshot_taken: bool,
@@ -650,20 +650,12 @@ fn paint_stroke(painter: &egui::Painter, origin: Pos2, zoom: f32, ann: &PageAnno
 
     match ann.kind {
         AnnotationKind::Freehand => {
-            if ann.points.is_empty() {
-                return;
-            }
             let pts: Vec<Pos2> = ann
                 .points
                 .iter()
                 .map(|&p| to_screen(origin, zoom, p))
                 .collect();
-            let first = pts[0];
-            if pts.iter().all(|p| p.distance(first) < 0.5) {
-                painter.circle_filled(first, width * 0.5, col);
-            } else {
-                painter.add(egui::Shape::line(pts, stroke));
-            }
+            annotations::pen::paint_freehand(painter, &pts, width, &ann.widths, col);
         }
         AnnotationKind::Line => {
             if let Some((a, b)) = corners(ann) {
@@ -743,7 +735,7 @@ fn eraser_hits(
     annotations::ink::eraser_touches(
         ann.kind,
         &points,
-        (ann.stroke_width * zoom).max(0.75),
+        (ann.stroke_width * zoom * ann.max_width_factor()).max(0.75),
         text,
         probe,
     )
@@ -1028,14 +1020,34 @@ fn handle_input(
 
     // Follow the pen from the moment it touches down: egui only reports a drag after a few
     // pixels of movement, and the start of the stroke would be lost.
+    // Every reading of the pen during this frame, with its pressure when the device has one (a
+    // pen reports faster than the screen refreshes, so there can be several).
+    let pen_samples: Vec<annotations::pen::TracePoint> = if st.tool == SketchTool::Pen {
+        let mut samples: Vec<_> = ui
+            .input(annotations::pen::frame_samples)
+            .into_iter()
+            .map(|s| annotations::pen::TracePoint {
+                pt: to_unit(origin, zoom, s.pos),
+                pressure: s.pressure,
+            })
+            .collect();
+        if samples.is_empty()
+            && let Some(p) = pos
+        {
+            samples.push(annotations::pen::TracePoint {
+                pt: to_unit(origin, zoom, p),
+                pressure: None,
+            });
+        }
+        samples
+    } else {
+        Vec::new()
+    };
     if st.tool == SketchTool::Pen {
         let on_canvas = resp.is_pointer_button_down_on();
         let (pressed, down) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
-        st.pen_trace.track(
-            pressed && on_canvas,
-            down && on_canvas,
-            pos.map(|p| to_unit(origin, zoom, p)),
-        );
+        st.pen_trace
+            .track(pressed && on_canvas, down && on_canvas, &pen_samples);
     }
 
     match st.tool {
@@ -1044,40 +1056,31 @@ fn handle_input(
             if resp.drag_started_by(primary) || space_start {
                 if let Some(p) = press {
                     let pt = to_unit(origin, zoom, p);
-                    let seed = if space_start {
-                        None
-                    } else {
-                        annotations::ink::stroke_seed(st.pen_trace.take())
-                    };
-                    st.active = Some(new_annotation(
-                        st,
-                        AnnotationKind::Freehand,
-                        seed.unwrap_or_else(|| vec![pt]),
-                    ));
+                    // Start from the path since the pen touched down (a held space bar draws
+                    // without touching: nothing to take from it).
+                    let trace = st.pen_trace.take();
+                    let trace = if space_start { Vec::new() } else { trace };
+                    let mut stroke = new_annotation(st, AnnotationKind::Freehand, Vec::new());
+                    annotations::pen::seed_stroke(&mut stroke, &trace, pt, ink);
+                    st.active = Some(stroke);
                 }
-            } else if drawing
-                && let (Some(p), Some(active)) = (pos, st.active.as_mut())
-            {
-                let pt = to_unit(origin, zoom, p);
-                if active.points.last() != Some(&pt) {
-                    active.points.push(pt);
+            } else if drawing && let Some(active) = st.active.as_mut() {
+                for sample in &pen_samples {
+                    annotations::pen::extend_stroke(active, *sample, ink);
                 }
             }
             if resp.drag_stopped_by(primary) || space_stop {
                 if let Some(mut stroke) = st.active.take() {
-                    stroke.points = annotations::ink::smooth_stroke(
-                        &stroke.points,
-                        (zoom, zoom),
-                        ink.smoothing_amount(),
-                    );
+                    annotations::pen::finish_stroke(&mut stroke, (zoom, zoom), ink);
                     changed |= commit_stroke(st, page, sketches, stroke);
                 }
             } else if resp.clicked_by(primary)
                 && let Some(p) = pos
             {
                 let pt = to_unit(origin, zoom, p);
-                let points = annotations::ink::tap_stroke(&st.pen_trace.take(), pt);
-                let dot = new_annotation(st, AnnotationKind::Freehand, points);
+                let trace = st.pen_trace.take();
+                let mut dot = new_annotation(st, AnnotationKind::Freehand, Vec::new());
+                annotations::pen::tap_stroke(&mut dot, &trace, pt, ink);
                 changed |= commit_stroke(st, page, sketches, dot);
             }
         }
@@ -1217,6 +1220,7 @@ fn new_annotation(
         bold: false,
         italic: false,
         stroke_width: st.stroke_width(),
+        widths: Vec::new(),
         native_source: None,
     }
 }
@@ -1395,6 +1399,78 @@ mod tests {
         }
     }
 
+    fn pen_events(
+        phase: egui::TouchPhase,
+        readings: &[(f32, f32, f32)],
+        button: Option<bool>,
+    ) -> Vec<Event> {
+        let mut events = Vec::new();
+        for &(x, y, force) in readings {
+            let pos = Pos2::new(x, y);
+            events.push(Event::Touch {
+                device_id: egui::TouchDeviceId(0),
+                id: egui::TouchId(1),
+                phase,
+                pos,
+                force: Some(force),
+            });
+            events.push(Event::PointerMoved(pos));
+        }
+        if let (Some(pressed), Some(&(x, y, _))) = (button, readings.last()) {
+            events.push(Event::PointerButton {
+                pos: Pos2::new(x, y),
+                button: PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        events
+    }
+
+    fn pen_stroke(h: &mut Harness, from: f32, to: f32) {
+        let n = 60;
+        let reading = |i: usize| {
+            let t = i as f32 / (n - 1) as f32;
+            (80.0 + 240.0 * t, 250.0 + 10.0 * (t * 8.0).sin(), from + (to - from) * t)
+        };
+        h.frame(pen_events(egui::TouchPhase::Start, &[reading(0)], Some(true)));
+        for f in 0..20 {
+            let chunk: Vec<_> = (f * 3..(f + 1) * 3).map(reading).collect();
+            h.frame(pen_events(egui::TouchPhase::Move, &chunk, None));
+        }
+        h.frame(pen_events(egui::TouchPhase::End, &[reading(n - 1)], Some(false)));
+        h.frame(vec![]);
+    }
+
+    #[test]
+    fn the_sketch_pen_follows_the_pressure_like_the_pdf_page() {
+        let mut h = Harness::new(400.0, 600.0);
+        h.ink.pressure_sensitivity = 1.0;
+        pen_stroke(&mut h, 0.15, 0.9);
+        let stroke = &h.strokes()[0];
+        assert!(stroke.has_varying_width());
+        assert_eq!(stroke.widths.len(), stroke.points.len());
+        let (first, last) = (stroke.widths[0], *stroke.widths.last().unwrap());
+        assert!(first < 0.7 && last > 1.6, "{first} -> {last}");
+        assert!(
+            h.shapes.iter().any(|s| matches!(s.shape, egui::epaint::Shape::Mesh(_))),
+            "painted as a ribbon"
+        );
+        // The same stroke with pressure switched off is a plain line.
+        let mut off = Harness::new(400.0, 600.0);
+        off.ink.pressure = false;
+        pen_stroke(&mut off, 0.15, 0.9);
+        assert!(off.strokes()[0].widths.is_empty());
+        assert!(!off.shapes.iter().any(|s| matches!(s.shape, egui::epaint::Shape::Mesh(_))));
+    }
+
+    #[test]
+    fn a_mouse_in_the_sketch_draws_the_same_width_everywhere() {
+        let mut h = Harness::new(400.0, 600.0);
+        h.drag((80.0, 250.0), (320.0, 260.0));
+        assert!(h.strokes()[0].widths.is_empty());
+    }
+
     #[test]
     fn the_eraser_and_its_circle_scale_with_the_zoom() {
         for (zoom, ring) in [(0.5_f32, 3.5_f32), (1.0, 7.0), (2.0, 14.0)] {
@@ -1431,6 +1507,7 @@ mod tests {
             bold: false,
             italic: false,
             stroke_width: 2.5,
+            widths: Vec::new(),
             native_source: None,
         }
     }

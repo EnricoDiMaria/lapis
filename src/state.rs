@@ -713,7 +713,12 @@ mod ink_settings_tests {
     #[test]
     fn the_ink_options_are_saved() {
         let settings = AppSettings {
-            ink: InkPrefs { eraser_px: 15.0, smoothing: 0.0 },
+            ink: InkPrefs {
+                eraser_px: 15.0,
+                smoothing: 0.0,
+                pressure: false,
+                pressure_sensitivity: 0.4,
+            },
             ..AppSettings::default()
         };
         let back: AppSettings =

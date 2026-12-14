@@ -1,6 +1,7 @@
 //! Annotation data and drawing tools shared by the viewer, sketchpad, and export.
 
 pub mod ink;
+pub mod pen;
 
 use crate::shortcuts::ShortcutsConfig;
 use serde::{Deserialize, Serialize};
@@ -24,6 +25,11 @@ pub struct PageAnnotation {
     pub kind: AnnotationKind,
     pub color: [u8; 3],
     pub points: Vec<(f32, f32)>,
+    /// Width of a freehand stroke at each of its points, as a factor of `stroke_width` (`1.0` is
+    /// that width): a pen that follows the pressure makes it vary along the stroke. Empty means
+    /// the width is the same everywhere; otherwise there is one factor per point.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub widths: Vec<f32>,
     #[serde(default)]
     pub text: String,
     #[serde(default = "default_textbox_size")]
@@ -38,6 +44,31 @@ pub struct PageAnnotation {
     pub(crate) native_source: Option<NativeAnnotationSource>,
 }
 
+impl PageAnnotation {
+    /// Whether the width of the stroke varies along it.
+    pub fn has_varying_width(&self) -> bool {
+        self.widths.len() == self.points.len() && self.widths.len() >= 2
+    }
+
+    /// The widest the stroke gets, as a factor of `stroke_width`.
+    pub fn max_width_factor(&self) -> f32 {
+        if self.has_varying_width() {
+            self.widths.iter().copied().fold(0.0, f32::max).max(0.01)
+        } else {
+            1.0
+        }
+    }
+
+    /// The average width of the stroke, as a factor of `stroke_width`.
+    pub fn mean_width_factor(&self) -> f32 {
+        if self.has_varying_width() {
+            self.widths.iter().sum::<f32>() / self.widths.len() as f32
+        } else {
+            1.0
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct NativeAnnotationSource {
     pub(crate) key: String,
@@ -50,6 +81,11 @@ fn default_textbox_size() -> f32 {
 }
 
 pub const DEFAULT_ANNOTATION_STROKE_WIDTH: f32 = 2.5;
+/// Thinnest and thickest stroke width that can be chosen, in points of the page. The default sits
+/// a little below the middle of this range on the (logarithmic) sliders, so there is room to go
+/// both thinner and thicker.
+pub const MIN_STROKE_WIDTH: f32 = 0.5;
+pub const MAX_STROKE_WIDTH: f32 = 18.0;
 
 fn default_annotation_stroke_width() -> f32 {
     DEFAULT_ANNOTATION_STROKE_WIDTH

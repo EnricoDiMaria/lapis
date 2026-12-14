@@ -139,7 +139,7 @@ impl Lapis {
 
         // Unified stroke thickness for all annotations: in points of the page, so it scales with
         // it. Never thinner than a hairline.
-        let width = ann.stroke_width.clamp(1.0, 18.0);
+        let width = ann.stroke_width.clamp(annotations::MIN_STROKE_WIDTH, annotations::MAX_STROKE_WIDTH);
         let thickness = (width * scale).max(0.75);
 
         match ann.kind {
@@ -185,19 +185,8 @@ impl Lapis {
             // FREEHAND / DRAW
             // ============================================================
             annotations::AnnotationKind::Freehand => {
-                if !ann.points.is_empty() {
-                    let pts: Vec<egui::Pos2> = ann.points.iter().copied().map(to_screen).collect();
-
-                    // A dot has no length, so a line would draw nothing: paint a disc.
-                    if annotations::ink::is_dot(&pts) {
-                        painter.circle_filled(pts[0], thickness * 0.5, base_col);
-                    } else {
-                        painter.add(egui::Shape::line(
-                            pts,
-                            egui::Stroke::new(thickness, base_col),
-                        ));
-                    }
-                }
+                let pts: Vec<egui::Pos2> = ann.points.iter().copied().map(to_screen).collect();
+                annotations::pen::paint_freehand(painter, &pts, thickness, &ann.widths, base_col);
             }
 
             // ============================================================
@@ -606,6 +595,7 @@ impl Lapis {
                     bold: self.textbox_bold,
                     italic: self.textbox_italic,
                     stroke_width: self.stroke_width,
+                    widths: Vec::new(),
                     native_source: None,
                 };
                 self.commit_annotation_color(ann.kind, ann.color);
@@ -1613,15 +1603,37 @@ impl Lapis {
 
         // Follow the pen from the moment it touches down: egui only reports a drag after a few
         // pixels of movement, and the start of the stroke would be lost.
+        // Every reading of the pen during this frame, with its pressure when the device has one
+        // (a pen reports faster than the screen refreshes, so there can be several).
+        let ink_prefs = self.app_state.settings.ink;
+        let pen_samples: Vec<annotations::pen::TracePoint> =
+            if self.annotation_tool == AnnotationTool::Draw {
+                let mut samples: Vec<_> = ui
+                    .input(annotations::pen::frame_samples)
+                    .into_iter()
+                    .map(|s| annotations::pen::TracePoint {
+                        pt: to_norm(s.pos),
+                        pressure: s.pressure,
+                    })
+                    .collect();
+                if samples.is_empty()
+                    && let Some(pos) = pointer_pos
+                {
+                    samples.push(annotations::pen::TracePoint {
+                        pt: to_norm(pos),
+                        pressure: None,
+                    });
+                }
+                samples
+            } else {
+                Vec::new()
+            };
         if self.annotation_tool == AnnotationTool::Draw {
             let on_page = img_resp.is_pointer_button_down_on();
             let (pressed, down) =
                 ui.input(|i| (i.pointer.primary_pressed(), i.pointer.primary_down()));
-            self.pen_trace.track(
-                pressed && on_page,
-                down && on_page,
-                pointer_pos.map(to_norm),
-            );
+            self.pen_trace
+                .track(pressed && on_page, down && on_page, &pen_samples);
         }
 
         match self.annotation_tool {
@@ -1851,29 +1863,33 @@ impl Lapis {
                     if let Some(pos) = press_pos {
                         let pt = to_norm(pos);
                         let trace = self.pen_trace.take();
-                        let seed = (kind == annotations::AnnotationKind::Freehand
-                            && !hold_just_started)
-                            .then(|| annotations::ink::stroke_seed(trace))
-                            .flatten();
-                        self.active_stroke = Some(annotations::PageAnnotation {
+                        let mut stroke = annotations::PageAnnotation {
                             kind,
                             color: self.annotation_color(),
-                            points: seed.unwrap_or_else(|| vec![pt, pt]),
+                            points: vec![pt, pt],
                             text: String::new(),
                             font_size: self.textbox_font_size,
                             bold: false,
                             italic: false,
                             stroke_width: self.stroke_width,
+                            widths: Vec::new(),
                             native_source: None,
-                        });
+                        };
+                        if kind == annotations::AnnotationKind::Freehand {
+                            // Start from the path since the pen touched down (a held key draws
+                            // without touching: nothing to take from it).
+                            let trace = if hold_just_started { Vec::new() } else { trace };
+                            annotations::pen::seed_stroke(&mut stroke, &trace, pt, &ink_prefs);
+                        }
+                        self.active_stroke = Some(stroke);
                     }
                 } else if active_move {
                     if let (Some(pos), Some(stroke)) = (pointer_pos, &mut self.active_stroke) {
                         let pt = to_norm(pos);
                         match stroke.kind {
                             annotations::AnnotationKind::Freehand => {
-                                if stroke.points.last() != Some(&pt) {
-                                    stroke.points.push(pt);
+                                for sample in &pen_samples {
+                                    annotations::pen::extend_stroke(stroke, *sample, &ink_prefs);
                                 }
                             }
                             _ => {
@@ -1885,10 +1901,10 @@ impl Lapis {
                     }
                 } else if stopped && let Some(mut stroke) = self.active_stroke.take() {
                     if stroke.kind == annotations::AnnotationKind::Freehand {
-                        stroke.points = annotations::ink::smooth_stroke(
-                            &stroke.points,
+                        annotations::pen::finish_stroke(
+                            &mut stroke,
                             (slide_rect.width(), slide_rect.height()),
-                            self.app_state.settings.ink.smoothing_amount(),
+                            &ink_prefs,
                         );
                     }
                     self.push_undo_snapshot(page_num);
@@ -1908,24 +1924,24 @@ impl Lapis {
             && let Some(pos) = img_resp.interact_pointer_pos().or(pointer_pos)
         {
             let pt = to_norm(pos);
-            let points = annotations::ink::tap_stroke(&self.pen_trace.take(), pt);
+            let trace = self.pen_trace.take();
             self.push_undo_snapshot(page_num);
             let color = self.annotation_color();
             self.commit_annotation_color(annotations::AnnotationKind::Freehand, color);
-            self.annotations
-                .entry(page_num)
-                .or_default()
-                .push(annotations::PageAnnotation {
-                    kind: annotations::AnnotationKind::Freehand,
-                    color,
-                    points,
-                    text: String::new(),
-                    font_size: self.textbox_font_size,
-                    bold: false,
-                    italic: false,
-                    stroke_width: self.stroke_width,
-                    native_source: None,
-                });
+            let mut dot = annotations::PageAnnotation {
+                kind: annotations::AnnotationKind::Freehand,
+                color,
+                points: Vec::new(),
+                text: String::new(),
+                font_size: self.textbox_font_size,
+                bold: false,
+                italic: false,
+                stroke_width: self.stroke_width,
+                widths: Vec::new(),
+                native_source: None,
+            };
+            annotations::pen::tap_stroke(&mut dot, &trace, pt, &ink_prefs);
+            self.annotations.entry(page_num).or_default().push(dot);
             self.save_study_edit();
         }
 
@@ -2742,7 +2758,10 @@ fn eraser_touches_annotation(
     annotations::ink::eraser_touches(
         ann.kind,
         &points,
-        (ann.stroke_width.clamp(1.0, 18.0) * scale).max(0.75),
+        (ann.stroke_width.clamp(annotations::MIN_STROKE_WIDTH, annotations::MAX_STROKE_WIDTH)
+            * scale
+            * ann.max_width_factor())
+        .max(0.75),
         text_rect,
         probe,
     )
@@ -3082,6 +3101,7 @@ mod tests {
                 bold: false,
                 italic: false,
                 stroke_width: 2.5,
+                widths: Vec::new(),
                 native_source: None,
             });
         }
@@ -3111,6 +3131,173 @@ mod tests {
                 })
                 .expect("a stroke is drawn")
         }
+    }
+
+    /// A pen on a tablet, as egui-winit reports it: a touch with a force and a pointer move for
+    /// every reading, and the button press and release.
+    fn pen_events(
+        phase: egui::TouchPhase,
+        readings: &[(f32, f32, f32)],
+        button: Option<bool>,
+    ) -> Vec<egui::Event> {
+        let mut events = Vec::new();
+        for &(x, y, force) in readings {
+            let pos = egui::pos2(x, y);
+            events.push(egui::Event::Touch {
+                device_id: egui::TouchDeviceId(0),
+                id: egui::TouchId(1),
+                phase,
+                pos,
+                force: Some(force),
+            });
+            events.push(egui::Event::PointerMoved(pos));
+        }
+        if let (Some(pressed), Some(&(x, y, _))) = (button, readings.last()) {
+            events.push(egui::Event::PointerButton {
+                pos: egui::pos2(x, y),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        events
+    }
+
+    impl PageHarness {
+        /// A stroke with the pen along a horizontal line, `per_frame` readings per frame, with a
+        /// pressure rising from `from` to `to`.
+        fn pen_stroke(&mut self, y: f32, from: f32, to: f32, per_frame: usize) {
+            const FRAMES: usize = 20;
+            let n = FRAMES * per_frame;
+            let reading = |i: usize| {
+                let t = i as f32 / (n - 1) as f32;
+                (100.0 + 600.0 * t, y + 6.0 * (t * 9.0).sin(), from + (to - from) * t)
+            };
+            self.frame(pen_events(egui::TouchPhase::Start, &[reading(0)], Some(true)));
+            for f in 0..FRAMES {
+                let chunk: Vec<_> = (f * per_frame..(f + 1) * per_frame).map(reading).collect();
+                self.frame(pen_events(egui::TouchPhase::Move, &chunk, None));
+            }
+            self.frame(pen_events(egui::TouchPhase::End, &[reading(n - 1)], Some(false)));
+        }
+
+        fn pen_tap(&mut self, x: f32, y: f32, force: f32) {
+            self.frame(pen_events(egui::TouchPhase::Start, &[(x, y, force)], Some(true)));
+            self.frame(pen_events(egui::TouchPhase::End, &[(x, y, force)], Some(false)));
+        }
+
+        fn has_mesh(&self) -> bool {
+            self.shapes
+                .iter()
+                .any(|s| matches!(s.shape, egui::epaint::Shape::Mesh(_)))
+        }
+    }
+
+    #[test]
+    fn harder_pressure_draws_a_wider_line() {
+        use annotations::pen::width_factor;
+        let root = isolated_dir!(harder_pressure_draws_a_wider_line);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        h.app.app_state.settings.ink.pressure_sensitivity = 1.0;
+        h.pen_stroke(300.0, 0.15, 0.9, 3);
+        let page = h.page();
+        assert_eq!(page.len(), 1);
+        let stroke = &page[0];
+        assert!(stroke.has_varying_width());
+        assert_eq!(stroke.widths.len(), stroke.points.len());
+        // The widths run from the light to the hard end, following the pressure.
+        let (first, last) = (stroke.widths[0], *stroke.widths.last().unwrap());
+        assert!((first - width_factor(0.15, 1.0)).abs() < 0.02, "{first}");
+        assert!((last - width_factor(0.9, 1.0)).abs() < 0.02, "{last}");
+        assert!(stroke.widths.windows(2).all(|w| w[1] >= w[0] - 1e-3), "a steady ramp");
+        // And it is painted as a ribbon, not as a line of constant width.
+        h.frame(vec![]);
+        assert!(h.has_mesh(), "a variable-width stroke is a mesh");
+    }
+
+    #[test]
+    fn every_reading_of_the_pen_is_used() {
+        let root = isolated_dir!(every_reading_of_the_pen_is_used);
+        let mut one = PageHarness::new(&root, AnnotationTool::Draw);
+        one.app.app_state.settings.ink.smoothing = 0.0;
+        one.pen_stroke(300.0, 0.3, 0.6, 1);
+        let mut many = PageHarness::new(&root, AnnotationTool::Draw);
+        many.app.app_state.settings.ink.smoothing = 0.0;
+        many.pen_stroke(300.0, 0.3, 0.6, 4);
+        // Four readings per frame follow the hand with four times the points of one per frame.
+        let (a, b) = (one.page()[0].points.len(), many.page()[0].points.len());
+        assert!(b > 3 * a, "{a} points with one reading per frame, {b} with four");
+    }
+
+    #[test]
+    fn pressure_off_draws_a_uniform_line_like_before() {
+        let root = isolated_dir!(pressure_off_draws_a_uniform_line_like_before);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        h.app.app_state.settings.ink.pressure = false;
+        h.pen_stroke(300.0, 0.15, 0.9, 3);
+        let stroke = &h.page()[0];
+        assert!(stroke.widths.is_empty() && !stroke.has_varying_width());
+        h.frame(vec![]);
+        assert!(!h.has_mesh(), "painted as a plain line");
+        assert!((h.line_width() - 2.5).abs() < 1e-3, "{}", h.line_width());
+    }
+
+    #[test]
+    fn a_mouse_never_varies_the_width() {
+        let root = isolated_dir!(a_mouse_never_varies_the_width);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        let raw: Vec<(f32, f32)> = (0..30).map(|i| (100.0 + i as f32 * 8.0, 300.0)).collect();
+        h.drag(&raw);
+        let stroke = &h.page()[0];
+        assert!(stroke.widths.is_empty(), "a mouse has no pressure");
+    }
+
+    #[test]
+    fn a_pen_tap_makes_a_dot_as_wide_as_it_was_pressed() {
+        let root = isolated_dir!(a_pen_tap_makes_a_dot_as_wide_as_it_was_pressed);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        h.app.app_state.settings.ink.pressure_sensitivity = 1.0;
+        h.pen_tap(200.0, 200.0, 0.1);
+        h.pen_tap(400.0, 200.0, 0.9);
+        let page = h.page();
+        assert_eq!(page.len(), 2);
+        assert!(page[0].widths[0] < 0.7 && page[1].widths[0] > 1.5, "{:?} {:?}", page[0].widths, page[1].widths);
+        // Drawn as discs of different sizes.
+        h.frame(vec![]);
+        let radii: Vec<f32> = h
+            .shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::epaint::Shape::Circle(c) if c.fill != egui::Color32::TRANSPARENT => Some(c.radius),
+                _ => None,
+            })
+            .collect();
+        assert!(radii.len() >= 2 && radii.iter().cloned().fold(0.0, f32::max) > 2.0 * radii.iter().cloned().fold(f32::MAX, f32::min), "{radii:?}");
+    }
+
+    #[test]
+    fn a_pressure_stroke_scales_with_the_page_too() {
+        let root = isolated_dir!(a_pressure_stroke_scales_with_the_page_too);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        h.pen_stroke(300.0, 0.2, 0.9, 2);
+        let extent = |h: &PageHarness| -> f32 {
+            h.shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::epaint::Shape::Mesh(m) => Some(m.vertices.iter().map(|v| v.pos.y).fold(f32::MIN, f32::max)
+                        - m.vertices.iter().map(|v| v.pos.y).fold(f32::MAX, f32::min)),
+                    _ => None,
+                })
+                .fold(0.0, f32::max)
+        };
+        h.app.annotation_tool = AnnotationTool::Cursor;
+        h.show_page_at(800.0, 600.0);
+        let full = extent(&h);
+        h.show_page_at(1600.0, 1200.0);
+        let double = extent(&h);
+        // The stroke wobbles by about 6 px (800 px page) and its width is added to it: doubling
+        // the page doubles both.
+        assert!((double / full - 2.0).abs() < 0.1, "{full} -> {double}");
     }
 
     #[test]

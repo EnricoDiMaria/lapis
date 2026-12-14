@@ -756,13 +756,29 @@ fn draw_pdf_annotations_scaled(
                     ops.push(Operation::new("w", vec![lw.into()]));
                     ops.push(Operation::new("J", vec![1.into()]));
                     ops.push(Operation::new("j", vec![1.into()]));
-                    let (x0, y0) = to_pdf(ann.points[0]);
-                    ops.push(Operation::new("m", vec![x0.into(), y0.into()]));
-                    for &pt in &ann.points[1..] {
-                        let (px, py) = to_pdf(pt);
-                        ops.push(Operation::new("l", vec![px.into(), py.into()]));
+                    if ann.has_varying_width() {
+                        // A stroke whose width follows the pressure: one segment per pair of
+                        // points, each as wide as the stroke is there. The round caps and joins
+                        // hide the seams between segments, and a dot is a zero-length segment.
+                        let base = ann.stroke_width as f64 * k;
+                        for (i, pair) in ann.points.windows(2).enumerate() {
+                            let factor = (ann.widths[i] + ann.widths[i + 1]) as f64 * 0.5;
+                            let (x0, y0) = to_pdf(pair[0]);
+                            let (x1, y1) = to_pdf(pair[1]);
+                            ops.push(Operation::new("w", vec![(base * factor).max(0.4).into()]));
+                            ops.push(Operation::new("m", vec![x0.into(), y0.into()]));
+                            ops.push(Operation::new("l", vec![x1.into(), y1.into()]));
+                            ops.push(Operation::new("S", vec![]));
+                        }
+                    } else {
+                        let (x0, y0) = to_pdf(ann.points[0]);
+                        ops.push(Operation::new("m", vec![x0.into(), y0.into()]));
+                        for &pt in &ann.points[1..] {
+                            let (px, py) = to_pdf(pt);
+                            ops.push(Operation::new("l", vec![px.into(), py.into()]));
+                        }
+                        ops.push(Operation::new("S", vec![]));
                     }
-                    ops.push(Operation::new("S", vec![]));
                     ops.push(Operation::new("Q", vec![]));
                 }
             }
@@ -2940,8 +2956,53 @@ mod tests {
             bold: false,
             italic: false,
             stroke_width: width,
+            widths: Vec::new(),
             native_source: None,
         }
+    }
+
+    fn stroke_for_export(widths: Vec<f32>) -> PageAnnotation {
+        PageAnnotation {
+            kind: AnnotationKind::Freehand,
+            color: [10, 20, 30],
+            points: vec![(0.1, 0.5), (0.3, 0.5), (0.5, 0.5), (0.7, 0.5)],
+            widths,
+            text: String::new(),
+            font_size: 18.0,
+            bold: false,
+            italic: false,
+            stroke_width: 4.0,
+            native_source: None,
+        }
+    }
+
+    fn line_widths(ann: &PageAnnotation, k: f64) -> Vec<f64> {
+        let mut ops = Vec::new();
+        draw_pdf_annotations(&mut ops, std::slice::from_ref(ann), &Default::default(), 0.0, 0.0, 200.0, 100.0, k);
+        ops.iter()
+            .filter(|op| op.operator == "w")
+            .map(|op| op.operands[0].as_float().unwrap() as f64)
+            .collect()
+    }
+
+    #[test]
+    fn a_pressure_stroke_is_exported_with_its_varying_width() {
+        // Constant width: one line width for the stroke, as before.
+        assert_eq!(line_widths(&stroke_for_export(Vec::new()), 1.0), vec![4.0]);
+        // Varying width: one per segment, the mean of its two ends, scaled with the page.
+        let varying = stroke_for_export(vec![0.5, 1.0, 1.5, 2.0]);
+        // (The first width is the nominal one, set before the segments set their own.)
+        let widths = line_widths(&varying, 1.0);
+        assert_eq!(widths.len(), 4, "{widths:?}");
+        for (got, want) in widths[1..].iter().zip([3.0, 5.0, 7.0]) {
+            assert!((got - want).abs() < 1e-3, "{widths:?}");
+        }
+        let scaled = line_widths(&varying, 2.0);
+        assert!((scaled.last().unwrap() - 14.0).abs() < 1e-3, "{scaled:?}");
+        // A pressure dot is a zero-length segment, as wide as it was pressed.
+        let mut dot = stroke_for_export(vec![1.5, 1.5]);
+        dot.points = vec![(0.4, 0.4), (0.4, 0.4)];
+        assert_eq!(line_widths(&dot, 1.0).last(), Some(&6.0));
     }
 
     #[test]

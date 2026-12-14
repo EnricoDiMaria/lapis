@@ -334,7 +334,14 @@ impl Lapis {
                                                             settings_subheading(ui, "Drawing");
                                                             ui.horizontal(|ui| {
                                                                 ui.label("Stroke Thickness:");
-                                                                ui.add(egui::Slider::new(&mut self.stroke_width, 1.0..=18.0).suffix(" px"))
+                                                                ui.add(
+                                                                    egui::Slider::new(
+                                                                        &mut self.stroke_width,
+                                                                        crate::annotations::MIN_STROKE_WIDTH..=crate::annotations::MAX_STROKE_WIDTH,
+                                                                    )
+                                                                    .logarithmic(true)
+                                                                    .suffix(" px"),
+                                                                )
                                                                     .on_hover_text("Measured on the page: it scales with the page and is the same in the exported PDF");
                                                             });
                                                             ui.horizontal(|ui| {
@@ -357,7 +364,10 @@ impl Lapis {
                                                                     settings_dirty = true;
                                                                 }
                                                             });
-                                                            ui.weak("Eraser size and smoothing apply to the PDF pages and to the sketch alike. At 0 % a stroke stays exactly as drawn.");
+                                                            if crate::annotations::ink::pressure_ui(ui, &mut self.app_state.settings.ink) {
+                                                                settings_dirty = true;
+                                                            }
+                                                            ui.weak("Eraser size, smoothing and pressure apply to the PDF pages and to the sketch alike. At 0 % a stroke stays exactly as drawn. Pressure needs a pen tablet; a mouse always draws the same width.");
                                                         });
 
                                                         settings_section(ui, "Active recall", "Study by hiding and revealing your own material.", |ui| {
