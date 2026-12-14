@@ -2116,7 +2116,7 @@ dependencies = [
 
 [[package]]
 name = "lapis"
-version = "1.5.2-beta.1"
+version = "1.5.2-beta.2"
 dependencies = [
  "arboard",
  "chrono",
