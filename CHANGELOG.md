@@ -15,8 +15,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Drag the page with the pen** (or a finger): with the Cursor tool, dragging the page moves it like a hand, in the single-page and continuous views, following the pen exactly. In the single-page view, pulling past the top or bottom of the page turns it, like the wheel (one page per drag). A mouse still selects text. You can turn this off, to select text with the pen too, in Settings > Page scrolling.
 
+- **The split-view pane is remembered.** Whether it is open, its page and its zoom are saved with the document and come back when it is reopened. Closing the pane and opening it again also brings back the page you left it on, instead of the page after the current one.
+
 ### Changed
 
+- The split-view pane now behaves like the main page view: its page is rendered for the size it is shown at (so zooming the pane stays sharp), the previous page stays on screen while the next one loads, you can only draw or select on a page that is fully rendered, and the pen drags the page and turns it, like the wheel, at its edges.
+- New text boxes are placed with the middle of their left edge where you click (on PDF pages and in the sketch), so the line you type starts at the pointer. A dragged rectangle starts exactly where you pressed.
 - The stroke thickness sliders are logarithmic and go from 0.5 to 18, so the default (2.5) sits a little below the middle instead of at the thin end.
 - Strokes now use every reading the pen sends between two screen refreshes instead of one per refresh, which follows the hand more closely.
 - The eraser on PDF pages now reaches exactly the circle it shows (7 px by default) instead of about 2.5 % of the page, which could erase three or more lines of handwriting at once. It follows the shape of the strokes rather than only their points, and a fast sweep can no longer skip a stroke between two frames. Outlined shapes are erased by their outline, not from anywhere inside their bounding box.

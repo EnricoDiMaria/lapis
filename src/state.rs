@@ -205,6 +205,19 @@ pub struct RecentFileEntry {
     pub pdf_dark_mode: bool,
     #[serde(default)]
     pub panel_sizes: PanelSizes,
+    /// Whether the split-view pane was open.
+    #[serde(default)]
+    pub split_view: bool,
+    /// The page shown in the split-view pane; 0 when the pane was never used on this document.
+    #[serde(default)]
+    pub split_page: u32,
+    /// The zoom of the split-view pane, relative to fitting the page in it.
+    #[serde(default = "default_split_zoom")]
+    pub split_zoom: f32,
+}
+
+fn default_split_zoom() -> f32 {
+    1.0
 }
 
 /// How tightly the whole interface is packed: bars, panels, spacing and text.
@@ -712,6 +725,41 @@ mod ink_settings_tests {
             serde_json::from_str(r#"{"ink": {"eraser_px": 12.0}}"#).unwrap();
         assert_eq!(settings.ink.eraser_px, 12.0);
         assert_eq!(settings.ink.smoothing, DEFAULT_SMOOTHING);
+    }
+
+    #[test]
+    fn saved_documents_without_split_view_info_load_with_the_pane_closed() {
+        let entry = RecentFileEntry {
+            path: "doc.pdf".into(),
+            name: "doc".into(),
+            last_page: 3,
+            total_pages: 9,
+            zoom_mode: ZoomMode::FitWidth,
+            zoom_scale: 1.0,
+            view_mode: ViewMode::SinglePage,
+            show_notes: false,
+            show_toc: false,
+            bookmarks: Vec::new(),
+            hidden_pages: HashSet::new(),
+            pdf_dark_mode: false,
+            panel_sizes: PanelSizes::default(),
+            split_view: true,
+            split_page: 4,
+            split_zoom: 1.5,
+        };
+        let json = serde_json::to_value(&entry).unwrap();
+        assert_eq!(json["split_page"], 4);
+        // An entry saved before the pane was remembered has no such fields.
+        let mut old = json.clone();
+        for key in ["split_view", "split_page", "split_zoom"] {
+            old.as_object_mut().unwrap().remove(key);
+        }
+        let loaded: RecentFileEntry = serde_json::from_value(old).unwrap();
+        assert!(!loaded.split_view);
+        assert_eq!(loaded.split_page, 0, "never used");
+        assert_eq!(loaded.split_zoom, 1.0);
+        let back: RecentFileEntry = serde_json::from_value(json).unwrap();
+        assert_eq!(back, entry);
     }
 
     #[test]

@@ -1187,6 +1187,14 @@ fn handle_input(
                             vec![(x, y), (x + TEXT_BOX_W, y)],
                         );
                         ann.font_size = st.font_size();
+                        // The click is the middle of the box's left edge, so the line being
+                        // typed starts right at the pointer.
+                        if let Some(rect) = text_rect(painter, origin, zoom, &ann) {
+                            let up = rect.height() * 0.5 / zoom;
+                            for point in &mut ann.points {
+                                point.1 -= up;
+                            }
+                        }
                         let sheet = st.sheet_mut(sketches, page);
                         sheet.strokes.push(ann);
                         let index = sheet.strokes.len() - 1;
@@ -1584,6 +1592,32 @@ mod tests {
             2,
             "one undo restores everything the drag erased"
         );
+    }
+
+    #[test]
+    fn a_new_text_box_is_centered_on_the_click() {
+        let mut h = Harness::new(400.0, 600.0);
+        // A dot with the pen at the spot tells where the click is in sketch coordinates.
+        h.st.tool = SketchTool::Pen;
+        h.click(120.0, 200.0);
+        let dot = h.strokes()[0].points[0];
+        h.st.tool = SketchTool::Text;
+        h.click(120.0, 200.0);
+        let tb = h.strokes().iter().find(|a| a.kind == AnnotationKind::TextBox).expect("a box").clone();
+        let zoom = h.st.zoom;
+        let mut height = 0.0;
+        h.ctx
+            .run_ui(RawInput::default(), |ui| {
+                height = text_rect(ui.painter(), Pos2::ZERO, zoom, &tb).unwrap().height();
+            })
+            .drop_without_applying_deltas();
+        assert!(height > 5.0);
+        assert!((tb.points[0].0 - dot.0).abs() < 1e-3, "the left edge is at the click");
+        assert!(
+            (dot.1 - tb.points[0].1 - height / zoom / 2.0).abs() < 1e-2,
+            "the middle of the left edge is at the click: {tb:?} {dot:?} {height}"
+        );
+        assert!((tb.points[1].1 - tb.points[0].1).abs() < 1e-6, "the second point keeps the same height");
     }
 
     #[test]

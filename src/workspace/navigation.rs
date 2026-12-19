@@ -349,17 +349,29 @@ impl Lapis {
         if !self.has_pdf() || self.notes_panel_resizing {
             return;
         }
-        let scale = render_scale(
+        let scale = self.page_render_scale(ctx.pixels_per_point());
+        self.viewer
+            .request_pages(self.render_view(), scale, self.pdf_dark_mode);
+    }
+
+    /// The scale to render pages at: sharp where the main view shows them and, when the split-view
+    /// pane is open, also where it shows its page (it can be much larger, after zooming it).
+    pub(super) fn page_render_scale(&self, pixels_per_point: f32) -> f32 {
+        let main = render_scale(
             self.page_pt,
             self.display_w_pt,
-            ctx.pixels_per_point(),
+            pixels_per_point,
             matches!(
                 self.view_mode,
                 ViewMode::Slideshow | ViewMode::SlideshowWithNotes
             ),
         );
-        self.viewer
-            .request_pages(self.render_view(), scale, self.pdf_dark_mode);
+        if self.split_view_enabled && self.split_display_w > 0.0 {
+            let split = render_scale(self.page_pt, self.split_display_w, pixels_per_point, false);
+            main.max(split)
+        } else {
+            main
+        }
     }
 
     pub(super) fn current_book_spread(&self) -> (Option<u32>, Option<u32>) {

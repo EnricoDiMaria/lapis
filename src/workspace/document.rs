@@ -220,6 +220,15 @@ impl Lapis {
             } else {
                 false
             };
+            // The split-view pane comes back as it was left.
+            self.split_view_enabled = entry.split_view;
+            self.split_page_chosen = entry.split_page > 0;
+            self.split_secondary_page = entry.split_page.clamp(1, total_pages);
+            self.split_secondary_zoom = if entry.split_zoom.is_finite() {
+                entry.split_zoom.clamp(0.4, 4.0)
+            } else {
+                1.0
+            };
             self.user_bookmarks = entry.bookmarks;
             self.pdf_dark_mode = entry.pdf_dark_mode;
             self.hidden_pages = entry.hidden_pages;
@@ -233,7 +242,19 @@ impl Lapis {
             self.user_bookmarks.clear();
             self.hidden_pages.clear();
             self.panel_sizes = PanelSizes::default();
+            self.split_view_enabled = false;
+            self.split_page_chosen = false;
+            self.split_secondary_page = 1;
+            self.split_secondary_zoom = 1.0;
         }
+        self.split_saved = (
+            self.split_view_enabled,
+            self.split_secondary_page,
+            self.split_secondary_zoom.to_bits(),
+        );
+        self.split_shown = None;
+        self.split_touch_pan = TouchPan::default();
+        self.split_wheel = SinglePageWheel::default();
         if self.tutorial_session.is_some() {
             self.zoom_mode = ZoomMode::FitWidth;
             self.zoom_scale = 1.0;

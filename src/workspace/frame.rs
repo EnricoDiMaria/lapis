@@ -2135,6 +2135,8 @@ impl eframe::App for Lapis {
         if self.view_mode != ViewMode::SinglePage {
             self.single_page_wheel = SinglePageWheel::default();
         }
+        // Remember the pane (open or not, its page and zoom) however the document is closed.
+        self.save_split_view_changes();
         if self.split_view_enabled && self.has_pdf() && !in_slideshow {
             egui::Panel::right("pdf_split_secondary_pane")
                 .resizable(true)
@@ -2245,9 +2247,22 @@ impl eframe::App for Lapis {
                     let avail = ui.available_size();
                     let sec_page = self.split_secondary_page;
 
-                    let tex_opt = self.viewer.page_or_thumbnail(sec_page).cloned();
+                    // Like the main view: a sharp render of this page when there is one, else a
+                    // thumbnail of it, else what the pane showed before, so that it never goes
+                    // empty while a page is rendered.
+                    let sharp = self.viewer.page(sec_page).cloned();
+                    let tex_opt = sharp
+                        .clone()
+                        .or_else(|| self.viewer.thumbnail(sec_page).cloned())
+                        .or_else(|| self.split_shown.clone());
+                    // Only a render of this very page is drawn and selected on.
+                    let ready = sharp.is_some();
+                    if ready {
+                        self.viewer.touch_page(sec_page);
+                    }
 
                     if let Some((tex, (tw, th))) = tex_opt {
+                        self.split_shown = Some((tex.clone(), (tw, th)));
                         let ar = (th as f32 / (tw as f32).max(1.0)).max(0.1);
                         let fit_w = (avail.x - 2.0).max(80.0);
                         let fit_h = fit_w * ar;
@@ -2260,35 +2275,154 @@ impl eframe::App for Lapis {
 
                         let disp_w = base_w * self.split_secondary_zoom;
                         let disp_h = base_h * self.split_secondary_zoom;
+                        // The page is rendered for the size it has here (see `page_render_scale`).
+                        self.split_display_w = disp_w;
 
-                        // Same wheel speed and middle-button drag as the main page.
+                        // Same wheel speed, middle-button drag and pen drag as the main page.
                         let pane_rect = ui.available_rect_before_wrap();
                         self.apply_wheel_speed(ui, pane_rect);
-                        let pane_pan = self.middle_drag_pan(ui, "split_secondary", pane_rect);
+                        let middle_pan = self.middle_drag_pan(ui, "split_secondary", pane_rect);
+                        let (touch_started, touch_ended, ptr_delta, primary_down) = ui.input(|i| {
+                            let (mut started, mut ended) = (false, false);
+                            for event in &i.events {
+                                if let egui::Event::Touch { phase, pos, .. } = event {
+                                    match phase {
+                                        egui::TouchPhase::Start => started |= pane_rect.contains(*pos),
+                                        egui::TouchPhase::End | egui::TouchPhase::Cancel => ended = true,
+                                        egui::TouchPhase::Move => {}
+                                    }
+                                }
+                            }
+                            (started, ended, i.pointer.delta(), i.pointer.primary_down())
+                        });
+                        let touch_pan_allowed = self.annotation_tool == AnnotationTool::Cursor
+                            && self.app_state.settings.touch_pans_page;
+                        self.split_touch_pan
+                            .update(touch_pan_allowed, touch_started, touch_ended, primary_down);
+                        let touch_dragged = self.split_touch_pan.active();
+                        let pane_pan = if middle_pan != egui::Vec2::ZERO {
+                            middle_pan
+                        } else {
+                            self.split_touch_pan.pan(ptr_delta)
+                        };
+                        if touch_dragged {
+                            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+                            ui.ctx().request_repaint();
+                        }
 
-                        egui::ScrollArea::both()
+                        // Scrolling or pulling a page past its top or bottom turns it, like in the
+                        // single-page view of the main page.
+                        let turn_allowed = !self.show_settings
+                            && !self.show_search
+                            && !self.show_command_palette
+                            && !self.show_flashcards_modal
+                            && self.radial_menu_pos.is_none()
+                            && !self.trackpad_drawing_active;
+                        let wheel_reset = std::mem::take(&mut self.split_wheel.reset_offset);
+                        let old_offset = if wheel_reset { 0.0 } else { self.split_scroll_y };
+                        let wheel = if turn_allowed {
+                            self.split_touch_pan
+                                .flip_delta(ptr_delta)
+                                .map(|d| (ui.input(|i| i.time), d))
+                                .or_else(|| {
+                                    if middle_pan != egui::Vec2::ZERO {
+                                        return None;
+                                    }
+                                    ui.input(|i| {
+                                        if i.modifiers.any()
+                                            || i.pointer.any_down()
+                                            || self.app_state.shortcuts.trackpad_draw_hold.is_held(i)
+                                        {
+                                            return None;
+                                        }
+                                        let mut d = egui::Vec2::ZERO;
+                                        for event in &i.events {
+                                            if let egui::Event::MouseWheel { unit, delta, modifiers, .. } = event
+                                                && !modifiers.any()
+                                            {
+                                                let scale = match unit {
+                                                    egui::MouseWheelUnit::Point => 1.0,
+                                                    egui::MouseWheelUnit::Line | egui::MouseWheelUnit::Page => {
+                                                        SinglePageWheel::POINTS_PER_PAGE
+                                                    }
+                                                };
+                                                d += *delta * scale;
+                                            }
+                                        }
+                                        let speed = self.wheel_speed() / state::DEFAULT_WHEEL_SCROLL_SPEED;
+                                        (d.y.abs() >= d.x.abs()).then_some((i.time, d.y * speed))
+                                    })
+                                })
+                        } else {
+                            None
+                        };
+
+                        let mut area = egui::ScrollArea::both()
                             .id_salt("split_secondary_scroll")
                             .auto_shrink([false, false])
-                            .show(ui, |ui| {
-                                if pane_pan != egui::Vec2::ZERO {
-                                    ui.scroll_with_delta(pane_pan);
-                                }
-                                let pad_x = ((avail.x - disp_w) * 0.5).max(0.0);
-                                let pad_y = ((avail.y - disp_h) * 0.5).max(0.0);
-                                ui.add_space(pad_y);
-                                ui.horizontal(|ui| {
-                                    ui.add_space(pad_x);
-                                    let sense = egui::Sense::click_and_drag();
-                                    let img_resp = ui.add(
-                                        egui::Image::new((tex.id(), egui::vec2(disp_w, disp_h)))
-                                            .sense(sense),
-                                    );
-                                    let slide_rect = img_resp.rect;
+                            .scroll_source(page_scroll_source(touch_dragged));
+                        if wheel_reset {
+                            area = area.scroll_offset(egui::Vec2::ZERO);
+                        }
+                        let instant_pan = touch_dragged && middle_pan == egui::Vec2::ZERO;
+                        let out = area.show_viewport(ui, |ui, viewport| {
+                            if pane_pan != egui::Vec2::ZERO {
+                                pan_page(ui, pane_pan, instant_pan);
+                            }
+                            self.split_scroll_y = viewport.min.y;
+                            let pad_x = ((avail.x - disp_w) * 0.5).max(0.0);
+                            let pad_y = ((avail.y - disp_h) * 0.5).max(0.0);
+                            ui.add_space(pad_y);
+                            ui.horizontal(|ui| {
+                                ui.add_space(pad_x);
+                                let sense = if ready {
+                                    egui::Sense::click_and_drag()
+                                } else {
+                                    egui::Sense::hover()
+                                };
+                                let img_resp = ui.add(
+                                    egui::Image::new((tex.id(), egui::vec2(disp_w, disp_h)))
+                                        .sense(sense),
+                                );
+                                let slide_rect = img_resp.rect;
+                                if ready {
                                     self.handle_slide_annotations(
                                         ui, sec_page, slide_rect, &img_resp,
                                     );
-                                });
+                                }
                             });
+                        });
+
+                        if let Some((time, delta)) = wheel
+                            && ui.rect_contains_pointer(out.inner_rect)
+                        {
+                            let max_y = (out.content_size.y - out.inner_rect.height()).max(0.0);
+                            let offset = old_offset.clamp(0.0, max_y);
+                            let steps = self.split_wheel.update(time, delta, offset, max_y);
+                            if steps != 0 {
+                                let target = wheel_page_target(
+                                    sec_page,
+                                    self.total_pages,
+                                    &self.hidden_pages,
+                                    steps,
+                                );
+                                if target != sec_page {
+                                    let mut gesture = self.split_wheel;
+                                    self.split_secondary_page = target;
+                                    gesture.reset_offset = true;
+                                    self.split_wheel = gesture;
+                                    // One drag turns one page.
+                                    self.split_touch_pan.page_turned();
+                                    self.split_scroll_y = 0.0;
+                                    ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
+                                    ui.ctx().request_repaint();
+                                } else {
+                                    self.split_wheel = SinglePageWheel::default();
+                                }
+                            }
+                        } else {
+                            self.split_wheel = SinglePageWheel::default();
+                        }
                     } else {
                         ui.centered_and_justified(|ui| {
                             ui.spinner();

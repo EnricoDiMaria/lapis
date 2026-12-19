@@ -1279,6 +1279,19 @@ mod touch_pan_page_view_tests {
             out.textures_delta.clear();
         }
 
+        /// Draws until the viewer has a sharp render of `page` (rendered by a worker thread).
+        fn wait_for_render(&mut self, page: u32) {
+            for _ in 0..600 {
+                self.draw(vec![]);
+                if self.app.viewer.page(page).is_some() {
+                    self.draw(vec![]);
+                    return;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            panic!("page {page} was never rendered");
+        }
+
         /// Draws until the page stops moving on its own (egui animates the scroll after a
         /// zoom change), so that what moves it afterwards is the drag.
         fn settle(&mut self) {
@@ -1437,5 +1450,167 @@ mod touch_pan_page_view_tests {
             view.pen_drag(0.0, 400.0, 8);
         }
         assert!(view.app.current_page < reached, "{} -> {}", reached, view.app.current_page);
+    }
+
+    /// The split-view pane, as wide as it opens: it is the right panel of the 1200 px window.
+    const PANE_X: f32 = 1000.0;
+
+    impl View {
+        /// Drags the pen inside the split-view pane by (`dx`, `dy`) in `frames` frames and lifts
+        /// it; returns the scroll of the pane just before the lift.
+        fn pane_drag(&mut self, dx: f32, dy: f32, frames: usize) -> f32 {
+            let (x, y) = (PANE_X, 400.0);
+            self.draw(touch(egui::TouchPhase::Start, x, y, Some(true)));
+            for i in 1..=frames {
+                let t = i as f32 / frames as f32;
+                self.draw(touch(egui::TouchPhase::Move, x + dx * t, y + dy * t, None));
+            }
+            // egui applies a frame's scroll at the start of a later one: let the last move land.
+            for _ in 0..3 {
+                self.draw(vec![]);
+            }
+            let reached = self.app.split_scroll_y;
+            self.draw(touch(egui::TouchPhase::End, x + dx, y + dy, Some(false)));
+            reached
+        }
+    }
+
+    #[test]
+    fn the_pen_drags_the_split_pane_and_turns_its_page_not_the_main_page() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(the_pen_drags_the_split_pane_and_turns_its_page_not_the_main_page);
+        let mut view = View::new(&root, 6);
+        view.app.toggle_split_view(3);
+        assert_eq!(view.app.split_secondary_page, 3);
+        view.wait_for_render(3);
+        for _ in 0..4 {
+            view.draw(vec![]);
+        }
+        assert!(view.app.split_shown.is_some(), "the pane shows the page");
+
+        // Zoomed in, the page is scrolled by exactly as much as the pen moves.
+        view.app.split_secondary_zoom = 3.0;
+        view.wait_for_render(3);
+        for _ in 0..6 {
+            view.draw(vec![]);
+        }
+        let before = view.app.split_scroll_y;
+        let reached = view.pane_drag(0.0, -80.0, 8);
+        assert!((reached - before - 80.0).abs() < 0.5, "{before} -> {reached}");
+        assert_eq!(view.app.split_secondary_page, 3, "scrolling first");
+        assert_eq!(view.app.current_page, 1, "the main page is not touched");
+
+        // A fitted page turns once per drag, in the pane only.
+        view.app.split_secondary_zoom = 1.0;
+        for _ in 0..8 {
+            view.draw(vec![]);
+        }
+        view.pane_drag(0.0, 300.0, 30);
+        assert_eq!(view.app.split_secondary_page, 2);
+        view.pane_drag(0.0, -300.0, 30);
+        assert_eq!(view.app.split_secondary_page, 3);
+        assert_eq!(view.app.current_page, 1);
+        // The pane's page is remembered for the session file.
+        view.draw(vec![]);
+        assert_eq!(view.app.split_saved.1, 3);
+    }
+
+    #[test]
+    fn the_page_shown_in_the_pane_stays_until_the_next_one_is_rendered() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(the_page_shown_in_the_pane_stays_until_the_next_one_is_rendered);
+        let mut view = View::new(&root, 6);
+        view.app.toggle_split_view(2);
+        view.wait_for_render(2);
+        let shown = view.app.split_shown.as_ref().map(|(t, _)| t.id());
+        assert!(shown.is_some());
+        // Going to a page that is not rendered yet keeps the previous image instead of a spinner.
+        view.app.split_secondary_page = 5;
+        view.draw(vec![]);
+        assert!(view.app.viewer.page(5).is_none() || view.app.split_shown.is_some());
+        assert!(view.app.split_shown.is_some(), "never empty while a page loads");
+        view.wait_for_render(5);
+        let after = view.app.split_shown.as_ref().map(|(t, _)| t.id());
+        assert!(after.is_some() && after != shown, "the new page replaced it once rendered");
+    }
+
+    #[test]
+    fn the_split_view_is_remembered_when_the_document_is_reopened() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(the_split_view_is_remembered_when_the_document_is_reopened);
+        let pdf = root.join("pan.pdf");
+        {
+            let mut view = View::new(&root, 6);
+            assert!(!view.app.split_view_enabled);
+            view.app.toggle_split_view(3);
+            view.app.split_secondary_page = 5;
+            view.app.split_secondary_zoom = 1.75;
+            view.draw(vec![]); // the change is noticed
+            view.app.flush_session_state();
+            let entry = AppState::load().find_entry(&pdf).cloned().expect("saved");
+            assert!(entry.split_view);
+            assert_eq!(entry.split_page, 5);
+            assert!((entry.split_zoom - 1.75).abs() < 1e-6);
+        }
+        // Reopened: the pane is back, on the same page and zoom.
+        {
+            let mut view = View::new(&root, 6);
+            assert!(view.app.split_view_enabled, "the pane was open");
+            assert_eq!(view.app.split_secondary_page, 5);
+            assert!((view.app.split_secondary_zoom - 1.75).abs() < 1e-6);
+            // Closing it keeps the page: it was open in the last session, and closed now.
+            view.app.toggle_split_view(1);
+            assert!(!view.app.split_view_enabled);
+            view.draw(vec![]);
+            view.app.flush_session_state();
+            let entry = AppState::load().find_entry(&pdf).cloned().unwrap();
+            assert!(!entry.split_view);
+            assert_eq!(entry.split_page, 5, "the page is remembered while the pane is closed");
+        }
+        // Reopened with the pane closed; opening it brings back page 5, not the main page + 1.
+        {
+            let mut view = View::new(&root, 6);
+            assert!(!view.app.split_view_enabled);
+            view.app.toggle_split_view(view.app.current_page + 1);
+            assert!(view.app.split_view_enabled);
+            assert_eq!(view.app.split_secondary_page, 5);
+        }
+    }
+
+    #[test]
+    fn the_first_time_the_pane_opens_on_the_page_after_the_main_one() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(the_first_time_the_pane_opens_on_the_page_after_the_main_one);
+        let mut view = View::new(&root, 6);
+        view.app.toggle_split_view(view.app.current_page + 1);
+        assert_eq!(view.app.split_secondary_page, 2);
+        // Closed and opened again in the same session: it stays where it was left.
+        view.app.split_secondary_page = 4;
+        view.app.toggle_split_view(view.app.current_page + 1);
+        view.app.toggle_split_view(view.app.current_page + 1);
+        assert_eq!(view.app.split_secondary_page, 4);
+        // Past the end of a short document it is kept inside it.
+        let mut one = View::new(&isolated_dir!(the_first_time_the_pane_opens_short), 1);
+        one.app.toggle_split_view(one.app.current_page + 1);
+        assert_eq!(one.app.split_secondary_page, 1);
+    }
+
+    #[test]
+    fn the_split_pane_is_rendered_for_the_size_it_has() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(the_split_pane_is_rendered_for_the_size_it_has);
+        let mut view = View::new(&root, 3);
+        view.app.page_pt = (612.0, 792.0);
+        view.app.display_w_pt = 600.0;
+        let main_only = view.app.page_render_scale(1.0);
+        // Closed, the pane changes nothing.
+        view.app.split_display_w = 3000.0;
+        assert_eq!(view.app.page_render_scale(1.0), main_only);
+        // Open and zoomed far beyond the main view: pages are rendered sharp enough for it.
+        view.app.split_view_enabled = true;
+        assert!(view.app.page_render_scale(1.0) > main_only);
+        // Open but small: the main view's scale still rules.
+        view.app.split_display_w = 100.0;
+        assert_eq!(view.app.page_render_scale(1.0), main_only);
     }
 }

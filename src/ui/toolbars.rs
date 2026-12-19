@@ -441,10 +441,7 @@ impl Lapis {
             if labeled {
                 ui.close();
             }
-            self.split_view_enabled = !self.split_view_enabled;
-            if self.split_view_enabled {
-                self.split_secondary_page = (self.current_page + 1).min(self.total_pages.max(1));
-            }
+            self.toggle_split_view(self.current_page + 1);
         }
     }
 

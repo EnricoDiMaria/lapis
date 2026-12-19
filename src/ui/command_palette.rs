@@ -276,10 +276,7 @@ impl Lapis {
                 }
             }
             "toggle_split" => {
-                self.split_view_enabled = !self.split_view_enabled;
-                if self.split_view_enabled {
-                    self.split_secondary_page = self.current_page;
-                }
+                self.toggle_split_view(self.current_page);
             }
             "mode_continuous" => self.set_view_mode(ViewMode::Continuous),
             "mode_book" => self.set_view_mode(ViewMode::TwoPage),

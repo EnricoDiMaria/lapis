@@ -545,8 +545,11 @@ impl Lapis {
             }
             let start_id = ui.make_persistent_id(("tb_create_start", page));
 
+            // The corner is where the pointer was pressed, not where egui noticed the drag.
             if bg.drag_started()
-                && let Some(p) = bg.interact_pointer_pos()
+                && let Some(p) = ui
+                    .input(|i| i.pointer.press_origin())
+                    .or(bg.interact_pointer_pos())
             {
                 ui.data_mut(|d| d.insert_temp(start_id, p));
             }
@@ -570,8 +573,11 @@ impl Lapis {
                     _ => None,
                 }
             } else if bg.clicked() {
+                // A click puts the middle of the box's left edge where it was made, so the line
+                // being typed starts right at the pointer. (A dragged rectangle keeps its corner.)
+                let half_h = 0.5 * textbox_line_height(ui, self.textbox_font_size, font_scale);
                 bg.interact_pointer_pos()
-                    .map(|p| egui::Rect::from_min_size(p, egui::vec2(0.0, 0.0)))
+                    .map(|p| egui::Rect::from_min_size(p - egui::vec2(0.0, half_h), egui::Vec2::ZERO))
             } else {
                 None
             };
@@ -1683,7 +1689,7 @@ impl Lapis {
                 }
 
                 // A pen or a finger drags the page instead of selecting text.
-                if img_resp.drag_started() && !self.touch_pan.active() {
+                if img_resp.drag_started() && !self.touch_pan.active() && !self.split_touch_pan.active() {
                     let origin = ui
                         .input(|i| i.pointer.press_origin())
                         .or(img_resp.interact_pointer_pos());
@@ -2728,6 +2734,23 @@ impl Lapis {
     }
 }
 
+/// Height on screen of a text box holding a single line: the line, and the padding above and
+/// below it. Computed like the box itself is, from the same font, scale and padding.
+fn textbox_line_height(ui: &egui::Ui, font_size: f32, font_scale: f32) -> f32 {
+    let screen_fs = textbox_screen_font_size(font_size, font_scale);
+    let pad = (screen_fs * 0.35).round().clamp(2.0, 64.0);
+    let line = ui.fonts_mut(|f| {
+        f.layout_no_wrap(
+            "M".to_owned(),
+            egui::FontId::monospace(screen_fs),
+            egui::Color32::WHITE,
+        )
+        .size()
+        .y
+    });
+    line + 2.0 * pad
+}
+
 /// On-screen font size of a text box: `font_size` scaled with the page. The limits only guard
 /// against absurd values, so that the text keeps its size relative to the page when it is small.
 fn textbox_screen_font_size(font_size: f32, font_scale: f32) -> f32 {
@@ -3371,6 +3394,46 @@ mod tests {
         assert!((textbox_screen_font_size(18.0, 1.0) - 18.0).abs() < 1e-4);
         assert!((textbox_screen_font_size(18.0, 160.0 / 800.0) - 3.6).abs() < 1e-4);
         assert!((textbox_screen_font_size(18.0, 2.0) - 36.0).abs() < 1e-4);
+    }
+
+    #[test]
+    fn a_clicked_text_box_is_centered_on_the_click_and_a_dragged_one_keeps_its_corner() {
+        let root = isolated_dir!(a_clicked_text_box_is_centered_on_the_click_and_a_dragged_one_keeps_its_corner);
+        // The page is 800 x 600: the text scale is 600 / 800.
+        let line_height = |h: &PageHarness| -> f32 {
+            let (size, mut out) = (h.app.textbox_font_size, 0.0);
+            h.ctx
+                .run_ui(egui::RawInput::default(), |ui| out = textbox_line_height(ui, size, 0.75))
+                .drop_without_applying_deltas();
+            out
+        };
+
+        let mut h = PageHarness::new(&root, AnnotationTool::TextBox);
+        h.tap(400.0, 300.0);
+        let boxes: Vec<_> = h.page().into_iter().filter(|a| a.kind == annotations::AnnotationKind::TextBox).collect();
+        assert_eq!(boxes.len(), 1, "a click creates a text box");
+        let (x, top) = (boxes[0].points[0].0 * 800.0, boxes[0].points[0].1 * 600.0);
+        let height = line_height(&h);
+        assert!((x - 400.0).abs() < 0.5, "the left edge is at the click: {x}");
+        assert!(height > 10.0, "{height}");
+        assert!(
+            (top + height / 2.0 - 300.0).abs() < 0.5,
+            "the middle of the left edge is at the click: top {top}, height {height}"
+        );
+
+        // A bigger font moves the top further up, to keep the middle on the click.
+        let mut big = PageHarness::new(&root, AnnotationTool::TextBox);
+        big.app.textbox_font_size = 48.0;
+        big.tap(400.0, 300.0);
+        let big_top = big.page()[0].points[0].1 * 600.0;
+        assert!(big_top < top - 5.0, "{big_top} vs {top}");
+        assert!((big_top + line_height(&big) / 2.0 - 300.0).abs() < 0.5);
+
+        // A dragged rectangle keeps its top-left corner where the drag began.
+        let mut dragged = PageHarness::new(&root, AnnotationTool::TextBox);
+        dragged.drag(&[(100.0, 100.0), (200.0, 150.0), (300.0, 200.0)]);
+        let tb = dragged.page().into_iter().find(|a| a.kind == annotations::AnnotationKind::TextBox).expect("a box");
+        assert!((tb.points[0].0 * 800.0 - 100.0).abs() < 0.5 && (tb.points[0].1 * 600.0 - 100.0).abs() < 0.5, "{:?}", tb.points);
     }
 
     #[test]

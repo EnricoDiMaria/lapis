@@ -378,6 +378,20 @@ pub(crate) struct Lapis {
     split_view_enabled: bool,
     split_secondary_page: u32,
     split_secondary_zoom: f32,
+    /// The pane has been shown before, so its page is remembered rather than set to the main page.
+    split_page_chosen: bool,
+    /// `(enabled, page, zoom)` as last handed to the saved session.
+    split_saved: (bool, u32, u32),
+    /// What the pane showed last, kept on screen while the next page is being rendered.
+    split_shown: Option<(egui::TextureHandle, (u32, u32))>,
+    /// Width of the page in the pane, in points: the render scale follows it.
+    split_display_w: f32,
+    /// Vertical scroll of the pane before the current frame.
+    split_scroll_y: f32,
+    /// A pen or finger dragging the page in the pane (see `touch_pan`).
+    split_touch_pan: TouchPan,
+    /// Turning the page of the pane by scrolling or pulling past its edges.
+    split_wheel: SinglePageWheel,
     undo_stack: HashMap<u32, Vec<Vec<annotations::PageAnnotation>>>,
     redo_stack: HashMap<u32, Vec<Vec<annotations::PageAnnotation>>>,
     /// Set of `(page_num, annotation_idx)` occlusion tapes currently peeked/revealed
@@ -599,6 +613,13 @@ impl Lapis {
             split_view_enabled: false,
             split_secondary_page: 1,
             split_secondary_zoom: 1.0,
+            split_page_chosen: false,
+            split_saved: (false, 1, 1.0_f32.to_bits()),
+            split_shown: None,
+            split_display_w: 0.0,
+            split_scroll_y: 0.0,
+            split_touch_pan: TouchPan::default(),
+            split_wheel: SinglePageWheel::default(),
             undo_stack: HashMap::new(),
             redo_stack: HashMap::new(),
             revealed_tapes: HashSet::new(),

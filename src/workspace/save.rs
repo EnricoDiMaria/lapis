@@ -50,10 +50,39 @@ impl Lapis {
             view_mode,
             pdf_dark_mode: self.pdf_dark_mode,
             panel_sizes: self.panel_sizes,
+            split_view: self.split_view_enabled,
+            split_page: if self.split_page_chosen { self.split_secondary_page } else { 0 },
+            split_zoom: self.split_secondary_zoom,
         });
         if changed {
             self.session_save_due
                 .get_or_insert_with(|| Instant::now() + SESSION_SAVE_INTERVAL);
+        }
+    }
+
+    /// Opens or closes the split-view pane. The first time, it shows `first_page`; after that it
+    /// shows the page it was last left on, also after the document was closed and reopened.
+    pub(super) fn toggle_split_view(&mut self, first_page: u32) {
+        self.split_view_enabled = !self.split_view_enabled;
+        if self.split_view_enabled {
+            if !self.split_page_chosen {
+                self.split_secondary_page = first_page.clamp(1, self.total_pages.max(1));
+            }
+            self.split_page_chosen = true;
+        }
+    }
+
+    /// Saves the session when the split-view pane changed (opened, closed, other page or zoom),
+    /// so that it is remembered however the document ends up closed.
+    pub(super) fn save_split_view_changes(&mut self) {
+        let now = (
+            self.split_view_enabled,
+            self.split_secondary_page,
+            self.split_secondary_zoom.to_bits(),
+        );
+        if now != self.split_saved {
+            self.split_saved = now;
+            self.save_session_state();
         }
     }
 
