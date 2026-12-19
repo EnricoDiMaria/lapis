@@ -64,6 +64,145 @@ mod fit_notes_layout_tests {
 }
 
 #[cfg(test)]
+mod touch_pan_tests {
+    use super::{SinglePageWheel, TouchPan, wheel_page_target};
+    use eframe::egui::{Vec2, vec2};
+    use std::collections::HashSet;
+
+    /// A drag that has just started on the page, with the Cursor tool.
+    fn dragging() -> TouchPan {
+        let mut pan = TouchPan::default();
+        pan.update(true, true, false, true);
+        pan.update(true, false, false, true); // the frame after the touch landed
+        pan
+    }
+
+    /// Feeds a drag of `frames` frames of `delta` each to the page turning, like the page view
+    /// does, with the page scrolled to `offset` of `max_offset`; returns the pages turned.
+    fn drag(pan: &mut TouchPan, delta: Vec2, frames: usize, offset: f32, max_offset: f32) -> i32 {
+        let mut wheel = SinglePageWheel::default();
+        let mut turned = 0;
+        for frame in 0..frames {
+            if let Some(d) = pan.flip_delta(delta) {
+                let steps = wheel.update(1.0 + frame as f64 * 0.016, d, offset, max_offset);
+                if steps != 0 {
+                    turned += steps;
+                    pan.page_turned();
+                }
+            }
+        }
+        turned
+    }
+
+    #[test]
+    fn a_touch_on_the_page_starts_a_drag_and_lifting_ends_it() {
+        let mut pan = TouchPan::default();
+        assert!(!pan.active());
+        pan.update(true, true, false, true);
+        assert!(pan.active());
+        pan.update(true, false, false, true); // still down, moving
+        assert!(pan.active());
+        pan.update(true, false, true, false); // lifted
+        assert!(!pan.active());
+        // A tap (touch and lift in the same frame) is no drag.
+        pan.update(true, true, true, false);
+        assert!(!pan.active());
+        // A pen that vanished without a lift (the button is up) does not leave the page stuck.
+        pan.update(true, true, false, true);
+        pan.update(true, false, false, false);
+        assert!(!pan.active());
+    }
+
+    #[test]
+    fn the_jump_of_the_pointer_to_a_new_touch_is_not_a_movement_of_the_hand() {
+        let mut pan = TouchPan::default();
+        // The frame the touch lands: the pointer came from far away.
+        pan.update(true, true, false, true);
+        assert!(pan.active());
+        assert_eq!(pan.pan(vec2(400.0, -300.0)), Vec2::ZERO);
+        assert_eq!(pan.flip_delta(vec2(0.0, 300.0)), None);
+        // From the next frame on, it follows the hand.
+        pan.update(true, false, false, true);
+        assert_eq!(pan.pan(vec2(4.0, -3.0)), vec2(4.0, -3.0));
+        assert_eq!(pan.flip_delta(vec2(0.0, 3.0)), Some(3.0));
+    }
+
+    #[test]
+    fn a_mouse_never_drags_the_page() {
+        // A mouse has no touch: the primary button is down, but nothing started.
+        let mut pan = TouchPan::default();
+        pan.update(true, false, false, true);
+        pan.update(true, false, false, true);
+        assert!(!pan.active());
+        assert_eq!(pan.pan(vec2(5.0, 5.0)), Vec2::ZERO);
+        assert_eq!(pan.flip_delta(vec2(0.0, 5.0)), None);
+    }
+
+    #[test]
+    fn only_the_cursor_tool_and_the_setting_allow_it() {
+        let mut pan = dragging();
+        // Another tool, the setting off, or a slideshow: not allowed, and a drag in progress ends.
+        pan.update(false, false, false, true);
+        assert!(!pan.active());
+        pan.update(false, true, false, true);
+        assert!(!pan.active(), "a touch while not allowed does nothing");
+        // Allowed again, but a drag has to start with a new touch.
+        pan.update(true, false, false, true);
+        assert!(!pan.active());
+    }
+
+    #[test]
+    fn the_page_follows_the_pen_exactly() {
+        let pan = dragging();
+        assert_eq!(pan.pan(vec2(3.0, -7.5)), vec2(3.0, -7.5));
+        assert_eq!(TouchPan::default().pan(vec2(3.0, -7.5)), Vec2::ZERO);
+    }
+
+    #[test]
+    fn pulling_down_from_the_top_turns_to_the_previous_page_once_per_drag() {
+        let mut pan = dragging();
+        // A fitted page (nothing to scroll): 120 px of dragging down would be 2 turns with a
+        // wheel, but one drag turns one page.
+        let turned = drag(&mut pan, vec2(0.0, 6.0), 20, 0.0, 0.0);
+        assert_eq!(turned, -1);
+        assert_eq!(wheel_page_target(5, 10, &HashSet::new(), turned), 4);
+        // Lifting the pen and dragging again turns once more.
+        pan.update(true, false, true, false);
+        pan.update(true, true, false, true);
+        pan.update(true, false, false, true); // the frame after the touch landed
+        assert_eq!(drag(&mut pan, vec2(0.0, 6.0), 20, 0.0, 0.0), -1);
+    }
+
+    #[test]
+    fn pulling_up_from_the_bottom_turns_to_the_next_page() {
+        let mut pan = dragging();
+        let turned = drag(&mut pan, vec2(0.0, -6.0), 20, 300.0, 300.0);
+        assert_eq!(turned, 1);
+        assert_eq!(wheel_page_target(5, 10, &HashSet::new(), turned), 6);
+    }
+
+    #[test]
+    fn a_zoomed_page_is_scrolled_before_it_turns() {
+        // In the middle of a tall page the drag only scrolls: nothing is turned.
+        let mut pan = dragging();
+        assert_eq!(drag(&mut pan, vec2(0.0, 6.0), 20, 150.0, 300.0), 0);
+        assert_eq!(drag(&mut pan, vec2(0.0, -6.0), 20, 150.0, 300.0), 0);
+        // Dragging towards the content at the top (the page moves up) turns nothing either.
+        assert_eq!(drag(&mut pan, vec2(0.0, -6.0), 20, 0.0, 300.0), 0);
+    }
+
+    #[test]
+    fn a_short_pull_or_a_sideways_drag_does_not_turn_the_page() {
+        let mut pan = dragging();
+        assert_eq!(drag(&mut pan, vec2(0.0, 6.0), 5, 0.0, 0.0), 0, "30 px is not enough");
+        assert_eq!(dragging().flip_delta(vec2(10.0, 3.0)), None, "mostly sideways");
+        assert_eq!(dragging().flip_delta(vec2(3.0, 10.0)), Some(10.0));
+        let mut pan = dragging();
+        assert_eq!(drag(&mut pan, vec2(12.0, 5.0), 40, 0.0, 0.0), 0, "panning a zoomed page sideways");
+    }
+}
+
+#[cfg(test)]
 mod single_page_wheel_tests {
     use super::{SinglePageWheel, wheel_page_target};
     use std::collections::HashSet;
@@ -1071,5 +1210,232 @@ fn leaving_slideshow_with_notes_opens_notes_in_each_reading_view() {
         app.set_view_mode(ViewMode::SlideshowWithNotes);
         app.set_view_mode(mode);
         assert!(app.show_notes);
+    }
+}
+
+#[cfg(test)]
+mod touch_pan_page_view_tests {
+    use super::*;
+
+    /// A pen (or finger) on the page view: touches with a force, the emulated pointer events and
+    /// the button, as egui-winit reports them.
+    fn touch(phase: egui::TouchPhase, x: f32, y: f32, button: Option<bool>) -> Vec<egui::Event> {
+        let pos = egui::pos2(x, y);
+        let mut events = vec![
+            egui::Event::Touch {
+                device_id: egui::TouchDeviceId(0),
+                id: egui::TouchId(1),
+                phase,
+                pos,
+                force: Some(0.4),
+            },
+            egui::Event::PointerMoved(pos),
+        ];
+        if let Some(pressed) = button {
+            events.push(egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            });
+        }
+        events
+    }
+
+    struct View {
+        ctx: egui::Context,
+        app: Lapis,
+        frame: eframe::Frame,
+        time: f64,
+    }
+
+    impl View {
+        fn new(root: &std::path::Path, pages: u32) -> Self {
+            let pdf = root.join("pan.pdf");
+            notes::tests::write_save_fixture_pdf(&pdf, pages, 0, false);
+            let ctx = egui::Context::default();
+            let mut app = Lapis::new(
+                &eframe::CreationContext::_new_kittest(ctx.clone()),
+                Some(pdf),
+            );
+            app.annotation_tool = AnnotationTool::Cursor;
+            let mut view = Self { ctx, app, frame: eframe::Frame::_new_kittest(), time: 0.0 };
+            for _ in 0..4 {
+                view.draw(vec![]);
+            }
+            view
+        }
+
+        fn draw(&mut self, events: Vec<egui::Event>) {
+            self.time += 0.016;
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 720.0))),
+                time: Some(self.time),
+                events,
+                ..Default::default()
+            };
+            let (app, frame) = (&mut self.app, &mut self.frame);
+            let mut out = self.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, frame));
+            out.textures_delta.clear();
+        }
+
+        /// Draws until the page stops moving on its own (egui animates the scroll after a
+        /// zoom change), so that what moves it afterwards is the drag.
+        fn settle(&mut self) {
+            let mut still = 0;
+            let mut last = self.app.pdf_scroll_offset;
+            for _ in 0..300 {
+                self.draw(vec![]);
+                if self.app.pdf_scroll_offset == last {
+                    still += 1;
+                    if still >= 5 {
+                        return;
+                    }
+                } else {
+                    still = 0;
+                    last = self.app.pdf_scroll_offset;
+                }
+            }
+            panic!("the page never settled");
+        }
+
+        /// The canvas center, where the drags happen.
+        fn center(&self) -> (f32, f32) {
+            let c = self.app.canvas_rect.center();
+            (c.x, c.y)
+        }
+
+        /// Puts the pen down at the center and drags it by (`dx`, `dy`) in `frames` frames, then
+        /// lifts it. Returns the page scroll offset reached just before the lift.
+        fn pen_drag(&mut self, dx: f32, dy: f32, frames: usize) -> egui::Vec2 {
+            let (x, y) = self.center();
+            self.draw(touch(egui::TouchPhase::Start, x, y, Some(true)));
+            for i in 1..=frames {
+                let t = i as f32 / frames as f32;
+                self.draw(touch(egui::TouchPhase::Move, x + dx * t, y + dy * t, None));
+            }
+            // The offset is recorded before a frame moves the page: let the last move show.
+            self.draw(vec![]);
+            let reached = self.app.pdf_scroll_offset;
+            self.draw(touch(egui::TouchPhase::End, x + dx, y + dy, Some(false)));
+            reached
+        }
+    }
+
+    fn single_page_zoomed(view: &mut View) {
+        view.app.set_view_mode(ViewMode::SinglePage);
+        view.app.zoom_mode = ZoomMode::Custom;
+        view.app.zoom_scale = 3.0; // much larger than the 1200 x 720 window
+        view.settle();
+    }
+
+    #[test]
+    fn the_pen_drags_the_page_like_a_hand_with_the_cursor_tool() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(the_pen_drags_the_page_like_a_hand_with_the_cursor_tool);
+        let mut view = View::new(&root, 3);
+        single_page_zoomed(&mut view);
+        let start = view.app.pdf_scroll_offset;
+        assert!(start.x > 100.0 && start.y > 100.0, "room to move the page: {start:?}");
+        // The page follows the pen exactly: dragging it down and to the right moves the page
+        // down and to the right, so the view moves up and to the left by as much as the pen did.
+        let reached = view.pen_drag(60.0, 90.0, 6);
+        assert!((start.y - reached.y - 90.0).abs() < 0.5, "{start:?} -> {reached:?}");
+        assert!((start.x - reached.x - 60.0).abs() < 0.5, "{start:?} -> {reached:?}");
+        assert!(!view.app.touch_pan.active(), "lifting the pen ends the drag");
+        assert_eq!(view.app.current_page, 1, "a zoomed page is scrolled before it is turned");
+        // And back: up and to the left.
+        let back = view.pen_drag(-60.0, -90.0, 6);
+        assert!((back.y - reached.y - 90.0).abs() < 0.5, "{reached:?} -> {back:?}");
+    }
+
+    #[test]
+    fn only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off);
+        let mut view = View::new(&root, 3);
+        single_page_zoomed(&mut view);
+        let (x, y) = view.center();
+        // A mouse: a press and a drag without touches.
+        view.draw(vec![
+            egui::Event::PointerMoved(egui::pos2(x, y)),
+            egui::Event::PointerButton {
+                pos: egui::pos2(x, y),
+                button: egui::PointerButton::Primary,
+                pressed: true,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]);
+        view.draw(vec![egui::Event::PointerMoved(egui::pos2(x, y - 80.0))]);
+        assert!(!view.app.touch_pan.active(), "a mouse does not drag the page");
+        view.draw(vec![egui::Event::PointerButton {
+            pos: egui::pos2(x, y - 80.0),
+            button: egui::PointerButton::Primary,
+            pressed: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        // Another tool, and the setting off.
+        view.app.annotation_tool = AnnotationTool::Draw;
+        view.draw(touch(egui::TouchPhase::Start, x, y, Some(true)));
+        assert!(!view.app.touch_pan.active(), "the pen draws with the pen tool");
+        view.draw(touch(egui::TouchPhase::End, x, y, Some(false)));
+        view.app.annotation_tool = AnnotationTool::Cursor;
+        view.app.app_state.settings.touch_pans_page = false;
+        view.draw(touch(egui::TouchPhase::Start, x, y, Some(true)));
+        assert!(!view.app.touch_pan.active(), "switched off in the settings");
+        view.draw(touch(egui::TouchPhase::End, x, y, Some(false)));
+        view.app.app_state.settings.touch_pans_page = true;
+        view.draw(touch(egui::TouchPhase::Start, x, y, Some(true)));
+        assert!(view.app.touch_pan.active(), "and on again");
+    }
+
+    #[test]
+    fn dragging_a_fitted_page_turns_it_once_per_drag() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(dragging_a_fitted_page_turns_it_once_per_drag);
+        let mut view = View::new(&root, 6);
+        view.app.set_view_mode(ViewMode::SinglePage);
+        view.app.zoom_mode = ZoomMode::FitPage;
+        for _ in 0..4 {
+            view.draw(vec![]);
+        }
+        view.app.go_to_page(3, &view.ctx.clone());
+        for _ in 0..4 {
+            view.draw(vec![]);
+        }
+        assert_eq!(view.app.current_page, 3);
+        // Pulling down turns to the previous page, however far the drag goes.
+        view.pen_drag(0.0, 300.0, 30);
+        assert_eq!(view.app.current_page, 2, "one drag turns one page");
+        // Pulling up turns to the next one.
+        view.pen_drag(0.0, -300.0, 30);
+        assert_eq!(view.app.current_page, 3);
+        // A short pull is only a nudge.
+        view.pen_drag(0.0, 20.0, 4);
+        assert_eq!(view.app.current_page, 3);
+    }
+
+    #[test]
+    fn a_drag_in_the_continuous_view_scrolls_through_the_pages() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(a_drag_in_the_continuous_view_scrolls_through_the_pages);
+        let mut view = View::new(&root, 6);
+        view.app.set_view_mode(ViewMode::Continuous);
+        view.app.zoom_mode = ZoomMode::FitWidth;
+        for _ in 0..6 {
+            view.draw(vec![]);
+        }
+        assert_eq!(view.app.current_page, 1);
+        // Pen strokes upwards, again and again: like scrolling, the view reaches later pages.
+        for _ in 0..12 {
+            view.pen_drag(0.0, -400.0, 8);
+        }
+        assert!(view.app.current_page >= 3, "reached page {}", view.app.current_page);
+        // And back down.
+        let reached = view.app.current_page;
+        for _ in 0..12 {
+            view.pen_drag(0.0, 400.0, 8);
+        }
+        assert!(view.app.current_page < reached, "{} -> {}", reached, view.app.current_page);
     }
 }

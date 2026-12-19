@@ -52,7 +52,9 @@ mod ui;
 use document::{
     SignedPageOp, has_extra_study_content, merge_imported_notes, page_has_notes_or_sketch,
 };
-use navigation::{SinglePageWheel, clamp_scroll_offset, wheel_page_target, zoom_scroll_offset};
+use navigation::{
+    SinglePageWheel, TouchPan, clamp_scroll_offset, wheel_page_target, zoom_scroll_offset,
+};
 use pdf_text::{PdfSearchIndex, TextCaret, TextSelection};
 use save::{PdfSaveFailure, PdfSaveJob};
 use ui::{
@@ -273,6 +275,8 @@ pub(crate) struct Lapis {
     /// x, and y relative to the top of the current page.
     mode_switch_offset: Option<egui::Vec2>,
     single_page_wheel: SinglePageWheel,
+    /// A pen or finger dragging the page with the Cursor tool.
+    touch_pan: TouchPan,
     continuous_scroll_delta: f32,
     viewer: Viewer,
     is_rendering: bool,
@@ -505,6 +509,7 @@ impl Lapis {
             continuous_scroll_to_page: None,
             mode_switch_offset: None,
             single_page_wheel: SinglePageWheel::default(),
+            touch_pan: TouchPan::default(),
             continuous_scroll_delta: 0.0,
             viewer: Viewer::default(),
             is_rendering: false,

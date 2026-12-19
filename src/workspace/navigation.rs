@@ -66,6 +66,72 @@ impl SinglePageWheel {
     }
 }
 
+/// Dragging the page with a pen or a finger while the Cursor tool is active, like the hand of the
+/// sketch: the page follows the pen exactly, and in the single-page view, pulling past the top
+/// or the bottom of the page turns it, like the wheel does. A mouse is not a touch and keeps
+/// selecting text.
+#[derive(Clone, Copy, Default, Debug)]
+pub(super) struct TouchPan {
+    active: bool,
+    /// The page was turned during this drag: one drag turns one page.
+    flipped: bool,
+    /// The touch began this frame: the pointer jumped to it from wherever it was, and that jump
+    /// is not a movement of the hand.
+    landing: bool,
+}
+
+impl TouchPan {
+    /// Follows this frame's touches. `allowed` says the Cursor tool is active in a view whose
+    /// page can be dragged; `started` that a touch began on the page, `ended` that one ended or
+    /// was cancelled, and `down` that the primary button is still held.
+    pub(super) fn update(&mut self, allowed: bool, started: bool, ended: bool, down: bool) {
+        if !allowed {
+            *self = Self::default();
+            return;
+        }
+        self.landing = false;
+        if started {
+            self.active = true;
+            self.flipped = false;
+            self.landing = true;
+        }
+        if ended || !down {
+            self.active = false;
+            self.flipped = false;
+            self.landing = false;
+        }
+    }
+
+    pub(super) fn active(&self) -> bool {
+        self.active
+    }
+
+    /// How far the page moves for a pointer movement: exactly as far as the pen.
+    pub(super) fn pan(&self, pointer_delta: egui::Vec2) -> egui::Vec2 {
+        if self.active && !self.landing {
+            pointer_delta
+        } else {
+            egui::Vec2::ZERO
+        }
+    }
+
+    /// The vertical drag that may turn the page (see [`SinglePageWheel::update`]; dragging
+    /// down is scrolling up). None once this drag has turned a page, and for drags that are
+    /// mostly sideways, so that panning a zoomed page cannot turn it by accident.
+    pub(super) fn flip_delta(&self, pointer_delta: egui::Vec2) -> Option<f32> {
+        (self.active
+            && !self.landing
+            && !self.flipped
+            && pointer_delta.y.abs() >= pointer_delta.x.abs())
+        .then_some(pointer_delta.y)
+    }
+
+    /// The page was turned: no more turns until the pen is lifted.
+    pub(super) fn page_turned(&mut self) {
+        self.flipped = true;
+    }
+}
+
 pub(super) fn wheel_page_target(
     current: u32,
     total: u32,

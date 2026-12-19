@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **Pressure-sensitive strokes** with a pen tablet: the stroke gets wider the harder you press, on PDF pages and in the sketch. Switch it off, or choose how strongly the width follows the pressure, in Settings > Drawing; switched off, every stroke has the same width as before. A mouse draws the same width everywhere. A tap with the pen leaves a dot as large as it was pressed, and the width is kept when the notes are exported to PDF (a PDF ink annotation, which has a single width, gets the average).
 
+- **Drag the page with the pen** (or a finger): with the Cursor tool, dragging the page moves it like a hand, in the single-page and continuous views, following the pen exactly. In the single-page view, pulling past the top or bottom of the page turns it, like the wheel (one page per drag). A mouse still selects text. You can turn this off, to select text with the pen too, in Settings > Page scrolling.
+
 ### Changed
 
 - The stroke thickness sliders are logarithmic and go from 0.5 to 18, so the default (2.5) sits a little below the middle instead of at the thin end.

@@ -547,9 +547,18 @@ impl Lapis {
                                                             });
                                                             ui.weak("How far the page moves per pixel you drag with the middle button held down. 1× follows the pointer exactly.");
                                                             ui.add_space(6.0);
+                                                            if ui
+                                                                .checkbox(&mut self.app_state.settings.touch_pans_page, "Drag the page with a pen or finger")
+                                                                .changed()
+                                                            {
+                                                                settings_dirty = true;
+                                                            }
+                                                            ui.weak("With the Cursor tool, dragging with the pen (or a finger) moves the page like a hand, and in the single-page view pulling it past its top or bottom turns the page. A mouse still selects text; turn this off to select text with the pen too.");
+                                                            ui.add_space(6.0);
                                                             if ui.button("Restore scrolling defaults").clicked() {
                                                                 self.app_state.settings.wheel_scroll_speed = state::DEFAULT_WHEEL_SCROLL_SPEED;
                                                                 self.app_state.settings.pan_scroll_speed = state::DEFAULT_PAN_SCROLL_SPEED;
+                                                                self.app_state.settings.touch_pans_page = true;
                                                                 settings_dirty = true;
                                                             }
                                                         });

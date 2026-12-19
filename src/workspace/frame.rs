@@ -70,6 +70,31 @@ fn outline_rows(
     target
 }
 
+/// Moves the page view by `delta`. A pen or finger must track the hand exactly, so it scrolls
+/// instantly; the middle button keeps egui's scroll animation.
+fn pan_page(ui: &egui::Ui, delta: egui::Vec2, instant: bool) {
+    if instant {
+        ui.scroll_with_delta_animation(delta, egui::style::ScrollAnimation::none());
+    } else {
+        ui.scroll_with_delta(delta);
+    }
+}
+
+/// Where a page view may be scrolled from. While the page is being dragged by a pen, a finger or
+/// the middle button the view must not also follow egui's own drag-to-scroll, or the page would
+/// move twice as far as the pointer.
+fn page_scroll_source(page_dragged: bool) -> ScrollSource {
+    if page_dragged {
+        ScrollSource {
+            drag: DragScroll::Never,
+            scroll_bar: true,
+            mouse_wheel: true,
+        }
+    } else {
+        ScrollSource::ALL
+    }
+}
+
 impl eframe::App for Lapis {
     fn on_exit(&mut self) {
         if !self.allow_window_close && !self.finish_audio_before_transition() {
@@ -3106,21 +3131,46 @@ impl eframe::App for Lapis {
             if !mid_down {
                 self.pdf_panning = false;
             }
+            // A pen or a finger drags the page with the Cursor tool, like the hand of the sketch.
+            // Only touches do: a mouse keeps selecting text.
+            let (touch_started, touch_ended) = ui.input(|i| {
+                let (mut started, mut ended) = (false, false);
+                for event in &i.events {
+                    if let egui::Event::Touch { phase, pos, .. } = event {
+                        match phase {
+                            egui::TouchPhase::Start => started |= self.canvas_rect.contains(*pos),
+                            egui::TouchPhase::End | egui::TouchPhase::Cancel => ended = true,
+                            egui::TouchPhase::Move => {}
+                        }
+                    }
+                }
+                (started, ended)
+            });
+            let touch_pan_allowed = !in_slideshow
+                && self.annotation_tool == AnnotationTool::Cursor
+                && self.app_state.settings.touch_pans_page;
+            let primary_down = ui.input(|i| i.pointer.primary_down());
+            self.touch_pan
+                .update(touch_pan_allowed, touch_started, touch_ended, primary_down);
+            let page_dragged = self.pdf_panning || self.touch_pan.active();
+            let instant_pan = self.touch_pan.active() && !self.pdf_panning;
+
             let pan_speed = self.pan_speed();
             let pan_delta = if self.pdf_panning {
                 ptr_delta * pan_speed
             } else {
-                egui::Vec2::ZERO
+                // The page follows the pen exactly (the speed setting is for the middle button).
+                self.touch_pan.pan(ptr_delta)
             };
             // One wheel speed for every page view (single, continuous and book).
             if !in_slideshow
-                && !self.pdf_panning
+                && !page_dragged
                 && ptr_pos.is_some_and(|p| self.canvas_rect.contains(p))
             {
                 self.apply_wheel_speed(ui, self.canvas_rect);
             }
 
-                if self.pdf_panning {
+                if page_dragged {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
                     ui.ctx().request_repaint();
                 }
@@ -3242,15 +3292,7 @@ impl eframe::App for Lapis {
     let mut best_page_by_dist: Option<(u32, f32)> = None;
     let mut vis_range: Option<(u32, u32)> = None;
 
-    let scroll_src = if self.pdf_panning {
-        ScrollSource {
-            drag: DragScroll::Never,
-            scroll_bar: true,
-            mouse_wheel: true,
-        }
-    } else {
-        ScrollSource::ALL
-    };
+    let scroll_src = page_scroll_source(page_dragged);
 
     let mut scroll_area = egui::ScrollArea::both()
         .id_salt("pdf_continuous_scroll")
@@ -3384,7 +3426,7 @@ impl eframe::App for Lapis {
     scroll_area = scroll_area.id_salt(("pdf_continuous_scroll", self.scroll_epoch));
     let out = scroll_area.show_rows(ui, row_h, total_rows, |ui, row_range| {
         if pan_delta != egui::Vec2::ZERO {
-            ui.scroll_with_delta(pan_delta);
+            pan_page(ui, pan_delta, instant_pan);
             self.jump_lock_y = None;
             self.reanchor_left = 0;
         }
@@ -3584,9 +3626,10 @@ impl eframe::App for Lapis {
                     let book_out = egui::ScrollArea::both()
                         .id_salt("pdf_book_twopage_scroll")
                         .auto_shrink([false, false])
+                        .scroll_source(page_scroll_source(page_dragged))
                         .show(ui, |ui| {
                             if pan_delta != egui::Vec2::ZERO {
-                                ui.scroll_with_delta(pan_delta);
+                                pan_page(ui, pan_delta, instant_pan);
                             }
                             if effective_zoom == ZoomMode::FitPage {
                                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -3702,7 +3745,8 @@ impl eframe::App for Lapis {
                 if self.view_mode == ViewMode::SinglePage || self.view_mode == ViewMode::Slideshow || self.view_mode == ViewMode::SlideshowWithNotes  {
                     let mut canvas_scroll = egui::ScrollArea::both()
                         .id_salt("pdf_canvas_scroll")
-                        .auto_shrink([false, false]);
+                        .auto_shrink([false, false])
+                        .scroll_source(page_scroll_source(page_dragged));
 
                     if let Some((opt_anchor, old)) = zoom_fix {
                         // `old` = (display_w, display_h, visible_w, visible_h) of the previous frame.
@@ -3786,9 +3830,22 @@ impl eframe::App for Lapis {
                     } else {
                         None
                     };
+                    // Pulling a dragged page past its top or bottom turns it, like the wheel.
+                    let wheel = if self.view_mode == ViewMode::SinglePage
+                        && !zoom_changed
+                        && zoom_fix.is_none()
+                        && pending_offset.is_none()
+                    {
+                        self.touch_pan
+                            .flip_delta(ptr_delta)
+                            .map(|d| (ui.input(|i| i.time), d))
+                            .or(wheel)
+                    } else {
+                        wheel
+                    };
                     let out = canvas_scroll.show_viewport(ui, |ui, viewport| {
                         if pan_delta != egui::Vec2::ZERO {
-                            ui.scroll_with_delta(pan_delta);
+                            pan_page(ui, pan_delta, instant_pan);
                         }
                         self.pdf_scroll_offset = viewport.min.to_vec2();
 
@@ -3875,6 +3932,8 @@ impl eframe::App for Lapis {
                                 self.go_to_page(target, ui.ctx());
                                 gesture.reset_offset = true;
                                 self.single_page_wheel = gesture;
+                                // One drag turns one page.
+                                self.touch_pan.page_turned();
                                 self.pdf_scroll_offset = egui::Vec2::ZERO;
                                 ui.input_mut(|i| i.smooth_scroll_delta = egui::Vec2::ZERO);
                                 ui.ctx().request_repaint();

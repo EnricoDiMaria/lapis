@@ -1682,7 +1682,8 @@ impl Lapis {
                     ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
                 }
 
-                if img_resp.drag_started() {
+                // A pen or a finger drags the page instead of selecting text.
+                if img_resp.drag_started() && !self.touch_pan.active() {
                     let origin = ui
                         .input(|i| i.pointer.press_origin())
                         .or(img_resp.interact_pointer_pos());

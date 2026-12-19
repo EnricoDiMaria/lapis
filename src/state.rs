@@ -419,6 +419,9 @@ pub struct AppSettings {
     pub pan_scroll_speed: f32,
     /// Eraser size and stroke smoothing, the same on the PDF pages and in the sketch.
     pub ink: crate::annotations::ink::InkPrefs,
+    /// With the Cursor tool, a pen or a finger drags the page (and turns it at its edges) instead
+    /// of selecting text. A mouse is not affected.
+    pub touch_pans_page: bool,
 }
 
 /// Default mouse-wheel scroll multiplier (the former Continuous Scroll value).
@@ -456,6 +459,7 @@ impl Default for AppSettings {
             wheel_scroll_speed: DEFAULT_WHEEL_SCROLL_SPEED,
             pan_scroll_speed: DEFAULT_PAN_SCROLL_SPEED,
             ink: Default::default(),
+            touch_pans_page: true,
         }
     }
 }
@@ -708,6 +712,14 @@ mod ink_settings_tests {
             serde_json::from_str(r#"{"ink": {"eraser_px": 12.0}}"#).unwrap();
         assert_eq!(settings.ink.eraser_px, 12.0);
         assert_eq!(settings.ink.smoothing, DEFAULT_SMOOTHING);
+    }
+
+    #[test]
+    fn dragging_the_page_with_a_pen_is_on_unless_switched_off() {
+        let settings: AppSettings = serde_json::from_str(r#"{"note_font_size": 16.0}"#).unwrap();
+        assert!(settings.touch_pans_page);
+        let off: AppSettings = serde_json::from_str(r#"{"touch_pans_page": false}"#).unwrap();
+        assert!(!off.touch_pans_page);
     }
 
     #[test]
