@@ -17,6 +17,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - **The split-view pane is remembered.** Whether it is open, its page and its zoom are saved with the document and come back when it is reopened. Closing the pane and opening it again also brings back the page you left it on, instead of the page after the current one.
 
+- **Pasted images travel with the PDF.** Screenshots and snips pasted on a page are saved in the PDF as standard stamp annotations, so they show in any PDF viewer and load on other devices. Images in notes are saved as hidden file attachments on the page of the note, and the note refers to them by name instead of by the path on your computer. When a document is opened on a device that does not have an image yet, it is restored from the PDF. Notes and PDFs saved by earlier versions keep working, and their images are embedded the next time the document is saved. Versions of Lapis without this feature show the images of such notes as missing.
+
 ### Changed
 
 - The split-view pane now behaves like the main page view: its page is rendered for the size it is shown at (so zooming the pane stays sharp), the previous page stays on screen while the next one loads, you can only draw or select on a page that is fully rendered, and the pen drags the page and turns it, like the wheel, at its edges.

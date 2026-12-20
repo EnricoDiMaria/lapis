@@ -12,6 +12,7 @@ mod docid;
 mod export;
 mod flashcards;
 mod markdown;
+mod media;
 mod notes;
 mod paths;
 mod persistence;

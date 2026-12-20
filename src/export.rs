@@ -1552,7 +1552,7 @@ fn percent_decode(s: &str) -> String {
 
 /// Local path of an image URL used in the notes (`file://` URIs, with or without `%20`, and
 /// absolute paths). Remote images are not exported.
-fn note_image_path(url: &str) -> Option<std::path::PathBuf> {
+pub(crate) fn note_image_path(url: &str) -> Option<std::path::PathBuf> {
     let url = url.trim();
     if let Some(rest) = url.strip_prefix("file://") {
         let dec = percent_decode(rest);

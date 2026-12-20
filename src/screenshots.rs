@@ -220,6 +220,19 @@ pub fn save_png(shot: &Shot, dir: &Path) -> io::Result<PathBuf> {
     Ok(path)
 }
 
+/// The PNG file of a picture, as `save_png` writes it.
+pub fn encode_png(shot: &Shot) -> io::Result<Vec<u8>> {
+    use image::{
+        ExtendedColorType, ImageEncoder,
+        codecs::png::{CompressionType, FilterType, PngEncoder},
+    };
+    let mut bytes = Vec::new();
+    PngEncoder::new_with_quality(&mut bytes, CompressionType::Fast, FilterType::Sub)
+        .write_image(&shot.rgba, shot.width, shot.height, ExtendedColorType::Rgba8)
+        .map_err(io::Error::other)?;
+    Ok(bytes)
+}
+
 pub fn markdown_image(path: &Path) -> String {
     let clean = crate::paths::file_uri(path).replace(' ', "%20");
     format!("![image]({clean})")

@@ -1,8 +1,9 @@
 use crate::annotations::{AnnotationKind, NativeAnnotationSource, PageAnnotation};
+use crate::media;
 use crate::paths::{replace_file, replace_file_checked, write_atomic, write_synced};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -1248,9 +1249,16 @@ fn ensure_not_signed(doc: &lopdf::Document, allow_signature_loss: bool) -> io::R
     Ok(())
 }
 
+/// Whether two sets of notes are the same, however their images are written (see `media`).
+fn same_notes(a: &HashMap<u32, String>, b: &HashMap<u32, String>) -> bool {
+    a.len() == b.len()
+        && a.iter()
+            .all(|(page, text)| b.get(page).is_some_and(|other| media::same_note(text, other)))
+}
+
 fn same_content(a: &DocData, b: &DocData) -> bool {
     a.blank_pages == b.blank_pages
-        && a.notes == b.notes
+        && same_notes(&a.notes, &b.notes)
         && a.annotations == b.annotations
         && a.sketches == b.sketches
 }
@@ -1330,10 +1338,179 @@ fn read_trailing_doc_data(pdf_path: &Path) -> Option<DocData> {
 fn portable(data: &DocData) -> DocData {
     let mut d = data.clone();
     d.source_path = None;
+    // The images of the notes are named, not located: a path means nothing on another device.
+    for text in d.notes.values_mut() {
+        if let std::borrow::Cow::Owned(portable) = media::portable_note(text) {
+            *text = portable;
+        }
+    }
     d
 }
 
+/// Names of the stored images the data refers to and this device does not have.
+fn missing_media(data: &DocData, screenshots: &Path) -> HashSet<String> {
+    let pictures = data
+        .annotations
+        .values()
+        .flatten()
+        .filter(|ann| ann.kind == AnnotationKind::Image)
+        .map(|ann| ann.text.clone())
+        .filter(|name| media::is_media_name(name));
+    let in_notes = data.notes.values().flat_map(|text| media::note_media_names(text));
+    pictures
+        .chain(in_notes)
+        .filter(|name| !screenshots.join(name).is_file())
+        .collect()
+}
+
+/// What an image object of the PDF shows: the pixels of an image written by Lapis (raw colour
+/// and an alpha mask) or of one that another tool compressed as a JPEG.
+fn decode_pdf_image(doc: &lopdf::Document, image: &lopdf::Stream) -> Option<crate::screenshots::Shot> {
+    use lopdf::Object;
+    let int = |key: &[u8]| image.dict.get(key).ok().and_then(|o| o.as_i64().ok());
+    let (w, h) = (u32::try_from(int(b"Width")?).ok()?, u32::try_from(int(b"Height")?).ok()?);
+    let count = (w as usize).checked_mul(h as usize)?;
+    let filter = |stream: &lopdf::Stream| {
+        stream
+            .dict
+            .get(b"Filter")
+            .ok()
+            .and_then(|f| match f {
+                Object::Name(name) => Some(name.clone()),
+                Object::Array(list) => list.last().and_then(|o| o.as_name().ok()).map(<[u8]>::to_vec),
+                _ => None,
+            })
+            .unwrap_or_default()
+    };
+    let gray_of = |stream: &lopdf::Stream| -> Option<Vec<u8>> {
+        let data = stream.decompressed_content().ok()?;
+        (data.len() == count).then_some(data)
+    };
+    let mut rgba: Vec<u8> = if filter(image) == b"DCTDecode" {
+        // A JPEG: let the image library read it.
+        let img = ::image::load_from_memory(&image.content).ok()?.to_rgba8();
+        if (img.width(), img.height()) != (w, h) {
+            return None;
+        }
+        img.into_raw()
+    } else {
+        let data = image.decompressed_content().ok()?;
+        let space = image.dict.get(b"ColorSpace").ok().and_then(|o| o.as_name().ok());
+        match space {
+            Some(b"DeviceGray") if data.len() == count => {
+                data.iter().flat_map(|&g| [g, g, g, 255]).collect()
+            }
+            _ if data.len() == count.checked_mul(3)? => {
+                data.chunks_exact(3).flat_map(|p| [p[0], p[1], p[2], 255]).collect()
+            }
+            _ => return None,
+        }
+    };
+    // The alpha of the picture, when it has one.
+    if let Ok(mask) = image.dict.get(b"SMask")
+        && let Ok(Object::Stream(mask)) = doc.dereference(mask).map(|(_, o)| o.clone())
+        && let Some(alpha) = gray_of(&mask)
+    {
+        for (px, a) in rgba.chunks_exact_mut(4).zip(alpha) {
+            px[3] = a;
+        }
+    }
+    Some(crate::screenshots::Shot { width: w, height: h, rgba })
+}
+
+/// The bytes of a stored image as carried by `annot`, a stamp or a file attachment written by
+/// Lapis: the PNG itself for an attachment, a PNG of the picture shown by a stamp.
+fn embedded_media_bytes(doc: &lopdf::Document, annot: &lopdf::Dictionary) -> Option<Vec<u8>> {
+    use lopdf::Object;
+    let resolve = |object: &Object| doc.dereference(object).ok().map(|(_, o)| o.clone());
+    let subtype = annot.get(b"Subtype").ok()?.as_name().ok()?;
+    if subtype == b"FileAttachment" {
+        let spec = resolve(annot.get(b"FS").ok()?)?;
+        let files = resolve(spec.as_dict().ok()?.get(b"EF").ok()?)?;
+        let Object::Stream(file) = resolve(files.as_dict().ok()?.get(b"F").ok()?)? else {
+            return None;
+        };
+        return Some(file.decompressed_content().unwrap_or(file.content));
+    }
+    if subtype == b"Stamp" {
+        let appearance = resolve(annot.get(b"AP").ok()?)?;
+        let Object::Stream(form) = resolve(appearance.as_dict().ok()?.get(b"N").ok()?)? else {
+            return None;
+        };
+        let resources = resolve(form.dict.get(b"Resources").ok()?)?;
+        let objects = resolve(resources.as_dict().ok()?.get(b"XObject").ok()?)?;
+        let (_, first) = objects.as_dict().ok()?.iter().next()?;
+        let Object::Stream(image) = resolve(first)? else { return None };
+        let shot = decode_pdf_image(doc, &image)?;
+        return crate::screenshots::encode_png(&shot).ok();
+    }
+    None
+}
+
+/// Writes the stored images the data refers to, and this device lacks, from the PDF: the file
+/// attachments and stamps that Lapis saved them in. Nothing is read when nothing is missing.
+fn restore_embedded_media(pdf_path: &Path, data: &DocData, screenshots: &Path) {
+    let mut wanted = missing_media(data, screenshots);
+    if wanted.is_empty() {
+        return;
+    }
+    let Ok(bytes) = fs::read(pdf_path) else { return };
+    let Ok(doc) = lopdf::Document::load_mem(&bytes) else { return };
+    for page_id in doc.get_pages().into_values() {
+        let Ok(page) = doc.get_dictionary(page_id) else { continue };
+        let Some(annots) = page
+            .get(b"Annots")
+            .ok()
+            .and_then(|a| doc.dereference(a).ok())
+            .and_then(|(_, a)| a.as_array().ok())
+        else {
+            continue;
+        };
+        for annot in annots {
+            let Some(dict) = doc.dereference(annot).ok().and_then(|(_, a)| a.as_dict().ok()) else {
+                continue;
+            };
+            let Some(name) = dict
+                .get(b"LapisMedia")
+                .ok()
+                .and_then(|n| n.as_str().ok())
+                .and_then(|n| std::str::from_utf8(n).ok())
+            else {
+                continue;
+            };
+            if !wanted.contains(name) {
+                continue;
+            }
+            if let Some(content) = embedded_media_bytes(&doc, dict)
+                && fs::create_dir_all(screenshots).is_ok()
+                && crate::paths::write_atomic(&screenshots.join(name), &content).is_ok()
+            {
+                wanted.remove(name);
+            }
+        }
+        if wanted.is_empty() {
+            break;
+        }
+    }
+}
+
 pub fn load_doc_data(pdf_path: &Path) -> DocData {
+    let mut data = load_stored_doc_data(pdf_path);
+    if !pdf_path.as_os_str().is_empty() {
+        // The images of the notes are stored by name: bring them to this device if they are not
+        // here yet, and point the notes at them.
+        let screenshots = screenshots_dir(pdf_path);
+        restore_embedded_media(pdf_path, &data, &screenshots);
+        for text in data.notes.values_mut() {
+            if let std::borrow::Cow::Owned(local) = media::local_note(text, &screenshots) {
+                *text = local;
+            }
+        }
+    }
+    data
+}
+
+fn load_stored_doc_data(pdf_path: &Path) -> DocData {
     if pdf_path.as_os_str().is_empty() {
         return DocData::default();
     }
@@ -1707,7 +1884,8 @@ fn commit_with_base(
         ),
     };
     drop(base);
-    export_pdf_annotations(&mut incremental, &data.annotations)
+    let page_media = PageMedia::for_document(pdf_path, &data);
+    export_pdf_annotations(&mut incremental, &data.annotations, &page_media)
         .map_err(|e| io::Error::other(format!("cannot export PDF annotations: {e}")))?;
 
     // Always commit an incremental revision: the uncompressed, unreferenced stream
@@ -2620,6 +2798,151 @@ fn pdf_point_array(points:&[(f32,f32)], page_rect:[f32;4], rotation:i32) -> lopd
 struct PdfAnnotationObject {
     object: lopdf::Object,
     appearance: Option<lopdf::Stream>,
+    /// An image the annotation shows or carries, read from the media folder when it is written.
+    media: Option<AnnotationMedia>,
+}
+
+/// What an annotation needs from the media folder to be written.
+enum AnnotationMedia {
+    /// The picture of an Image annotation, shown by the appearance of a stamp. `width` and
+    /// `height` are its size on the displayed page, in points.
+    Image { name: String, width: f32, height: f32, rotation: i32 },
+    /// An image of a note, carried by a (hidden) file attachment of the page of the note.
+    File { name: String, path: std::path::PathBuf },
+}
+
+/// The images of the media folder that the saved annotations and notes refer to.
+#[derive(Default)]
+struct PageMedia {
+    /// Where the pictures of Image annotations are.
+    screenshots: std::path::PathBuf,
+    /// The images each note refers to, by page of the note.
+    notes: BTreeMap<u32, Vec<media::MediaRef>>,
+}
+
+impl PageMedia {
+    fn for_document(pdf_path: &Path, data: &DocData) -> Self {
+        let screenshots = screenshots_dir(pdf_path);
+        let notes = data
+            .notes
+            .iter()
+            .filter_map(|(page, text)| {
+                let found = media::note_media(text, &screenshots);
+                (!found.is_empty()).then_some((*page, found))
+            })
+            .collect();
+        Self { screenshots, notes }
+    }
+}
+
+/// The folder of this document's stored images (see `screenshots::save_png`).
+fn screenshots_dir(pdf_path: &Path) -> std::path::PathBuf {
+    crate::audio::AudioDocIndex::media_dir_for_pdf(pdf_path).join("screenshots")
+}
+
+/// The stamp that shows an Image annotation on the page, in any PDF viewer.
+fn image_stamp(
+    ann: &PageAnnotation,
+    page_rect: [f32; 4],
+    rotation: i32,
+    sig: &str,
+    kind_name: &str,
+) -> Option<PdfAnnotationObject> {
+    use lopdf::{Object, dictionary};
+    if !media::is_media_name(&ann.text) || ann.points.len() < 2 {
+        return None;
+    }
+    let corners = [ann.points[0], *ann.points.last()?];
+    let r = pdf_rect_for_points(&corners, page_rect, rotation)?;
+    let (w, h) = (r[2] - r[0], r[3] - r[1]);
+    if w < 1.0 || h < 1.0 {
+        return None;
+    }
+    // The picture is upright on the displayed page, which a rotated page turns.
+    let (width, height) = if rotation % 180 == 0 { (w, h) } else { (h, w) };
+    Some(PdfAnnotationObject {
+        object: Object::Dictionary(dictionary! {
+            "Type" => "Annot", "Subtype" => "Stamp",
+            "Rect" => vec![r[0].into(), r[1].into(), r[2].into(), r[3].into()],
+            "F" => 4, "Contents" => Object::string_literal("Image"),
+            "LapisExported" => true,
+            "LapisSig" => Object::string_literal(sig.as_bytes().to_vec()),
+            "LapisKind" => Object::string_literal(kind_name.as_bytes().to_vec()),
+            "LapisMedia" => Object::string_literal(ann.text.as_bytes().to_vec()),
+        }),
+        appearance: None,
+        media: Some(AnnotationMedia::Image { name: ann.text.clone(), width, height, rotation }),
+    })
+}
+
+/// The hidden file attachment that carries an image of a note on the page of the note.
+fn note_image_attachment(page_rect: [f32; 4], image: &media::MediaRef) -> PdfAnnotationObject {
+    use lopdf::{Object, dictionary};
+    let (x, y) = (page_rect[0], page_rect[1]);
+    PdfAnnotationObject {
+        object: Object::Dictionary(dictionary! {
+            "Type" => "Annot", "Subtype" => "FileAttachment",
+            "Rect" => vec![x.into(), y.into(), (x + 1.0).into(), (y + 1.0).into()],
+            // Hidden: the file is there for Lapis, and shows in the attachments of a viewer.
+            "F" => 2, "Name" => "Paperclip",
+            "Contents" => Object::string_literal(format!("Image of a note: {}", image.name).into_bytes()),
+            "LapisExported" => true,
+            "LapisSig" => Object::string_literal(image.name.as_bytes().to_vec()),
+            "LapisKind" => Object::string_literal(b"NoteImage".to_vec()),
+            "LapisMedia" => Object::string_literal(image.name.as_bytes().to_vec()),
+        }),
+        appearance: None,
+        media: Some(AnnotationMedia::File { name: image.name.clone(), path: image.path.clone() }),
+    }
+}
+
+/// The appearance of a stamp: the image object, drawn over the whole box. `rotation` is the one
+/// of the page: the box is turned the other way, so that the picture is upright once displayed.
+fn image_appearance(image: lopdf::ObjectId, width: f32, height: f32, rotation: i32) -> lopdf::Stream {
+    use lopdf::{Object, Stream, dictionary};
+    let [a, b, c, d]: [f32; 4] = match rotation {
+        90 => [0.0, 1.0, -1.0, 0.0],
+        180 => [-1.0, 0.0, 0.0, -1.0],
+        270 => [0.0, -1.0, 1.0, 0.0],
+        _ => [1.0, 0.0, 0.0, 1.0],
+    };
+    Stream::new(
+        dictionary! {
+            "Type" => "XObject", "Subtype" => "Form", "FormType" => 1,
+            "BBox" => vec![0.0.into(), 0.0.into(), width.into(), height.into()],
+            "Matrix" => vec![a.into(), b.into(), c.into(), d.into(), 0.0.into(), 0.0.into()],
+            "Resources" => dictionary! {
+                "XObject" => dictionary! { "Im0" => Object::Reference(image) },
+            },
+        },
+        format!("q {width} 0 0 {height} 0 0 cm /Im0 Do Q").into_bytes(),
+    )
+}
+
+/// A file embedded in the PDF as the object a file attachment refers to.
+fn add_embedded_file(doc: &mut lopdf::Document, name: &str, bytes: Vec<u8>) -> lopdf::ObjectId {
+    use lopdf::{Object, Stream, dictionary};
+    let mime = match name.rsplit('.').next().map(str::to_ascii_lowercase).as_deref() {
+        Some("jpg" | "jpeg") => "image/jpeg",
+        Some("webp") => "image/webp",
+        _ => "image/png",
+    };
+    let size = bytes.len() as i64;
+    // Images are compressed already: the bytes are the file, as they are.
+    let stream_id = doc.add_object(Stream::new(
+        dictionary! {
+            "Type" => "EmbeddedFile",
+            "Subtype" => Object::Name(mime.as_bytes().to_vec()),
+            "Params" => dictionary! { "Size" => size },
+        },
+        bytes,
+    ));
+    doc.add_object(dictionary! {
+        "Type" => "Filespec",
+        "F" => Object::string_literal(name.as_bytes().to_vec()),
+        "UF" => Object::string_literal(name.as_bytes().to_vec()),
+        "EF" => dictionary! { "F" => Object::Reference(stream_id) },
+    })
 }
 
 fn wrap_annotation_text(
@@ -2706,7 +3029,10 @@ fn annotation_to_pdf_objects(ann:&PageAnnotation, page_rect:[f32;4], rotation:i3
     use lopdf::{Object, dictionary};
     let sig = annotation_signature(ann);
     let kind_name = annotation_kind_name(ann.kind);
-    if ann.points.is_empty() || ann.kind == AnnotationKind::Image { return Vec::new(); }
+    if ann.kind == AnnotationKind::Image {
+        return image_stamp(ann, page_rect, rotation, &sig, kind_name).into_iter().collect();
+    }
+    if ann.points.is_empty() { return Vec::new(); }
     let rgb:Vec<Object> = ann.color.iter().map(|c|Object::Real(*c as f32/255.0)).collect();
     let mut paths:Vec<Vec<(f32,f32)>> = Vec::new();
     match ann.kind {
@@ -2723,7 +3049,7 @@ fn annotation_to_pdf_objects(ann:&PageAnnotation, page_rect:[f32;4], rotation:i3
                 "Type"=>"Annot", "Subtype"=>"Highlight", "Rect"=>vec![r[0].into(),r[1].into(),r[2].into(),r[3].into()],
                 "QuadPoints"=>q, "C"=>rgb, "CA"=>Object::Real(0.38), "F"=>4, "LapisExported"=>true,
                 "LapisSig"=>Object::string_literal(sig.into_bytes()), "LapisKind"=>Object::string_literal(kind_name.as_bytes().to_vec()),
-            }), appearance: None }];
+            }), appearance: None, media: None }];
         }
         AnnotationKind::TextBox => {
                 let Some(mut r) = pdf_rect_for_points(&ann.points, page_rect, rotation) else {
@@ -2783,7 +3109,7 @@ fn annotation_to_pdf_objects(ann:&PageAnnotation, page_rect:[f32;4], rotation:i3
                 // Interior color: viewers that redraw the box keep its background.
                 annot.set("IC", vec![Object::Real(c[0] as f32 / 255.0), Object::Real(c[1] as f32 / 255.0), Object::Real(c[2] as f32 / 255.0)]);
             }
-            return vec![PdfAnnotationObject { object: Object::Dictionary(annot), appearance: Some(appearance) }];
+            return vec![PdfAnnotationObject { object: Object::Dictionary(annot), appearance: Some(appearance), media: None }];
         }
         AnnotationKind::Rect | AnnotationKind::Tape => {
             if ann.points.len()<2 { return Vec::new(); }
@@ -2813,7 +3139,7 @@ fn annotation_to_pdf_objects(ann:&PageAnnotation, page_rect:[f32;4], rotation:i3
             "InkList"=>vec![coords], "C"=>rgb.clone(), "BS"=>dictionary!{"W"=>(ann.stroke_width*ann.mean_width_factor()).clamp(0.5,24.0)},
             "CA"=>Object::Real(1.0), "F"=>4, "LapisExported"=>true,
             "LapisSig"=>Object::string_literal(sig.clone().into_bytes()), "LapisKind"=>Object::string_literal(kind_name.as_bytes().to_vec()),
-        }), appearance: None });
+        }), appearance: None, media: None });
     }
     out
 }
@@ -2924,6 +3250,7 @@ pub(crate) fn export_textboxes(
 fn export_pdf_annotations(
     incremental: &mut lopdf::IncrementalDocument,
     annotations: &HashMap<u32, Vec<PageAnnotation>>,
+    media: &PageMedia,
 ) -> Result<bool, String> {
     use lopdf::Object;
     let pages = incremental.get_prev_documents().get_pages();
@@ -2990,6 +3317,14 @@ fn export_pdf_annotations(
             .filter(|(index, _)| !keep_native.contains(index))
             .map(|(_, annotation)| annotation)
             .flat_map(|ann| annotation_to_pdf_objects(ann, rect, rotation))
+            .chain(
+                media
+                    .notes
+                    .get(&page_num)
+                    .into_iter()
+                    .flatten()
+                    .map(|image| note_image_attachment(rect, image)),
+            )
             .collect();
         if !had_lapis_export && !removed_native && new_objects.is_empty() {
             continue;
@@ -2998,6 +3333,28 @@ fn export_pdf_annotations(
             .opt_clone_object_to_new_document(page_id)
             .map_err(|e| e.to_string())?;
         for mut exported in new_objects {
+            match exported.media.take() {
+                Some(AnnotationMedia::Image { name, width, height, rotation }) => {
+                    let Some(shot) = crate::screenshots::Shot::from_file(&media.screenshots.join(&name))
+                    else {
+                        // The picture is not here: nothing to show, and nothing to lose, the
+                        // annotation itself is saved with the notes.
+                        continue;
+                    };
+                    let image = add_image_xobject(&mut incremental.new_document, &shot);
+                    exported.appearance = Some(image_appearance(image, width, height, rotation));
+                }
+                Some(AnnotationMedia::File { name, path }) => {
+                    let Ok(bytes) = fs::read(&path) else { continue };
+                    let file = add_embedded_file(&mut incremental.new_document, &name, bytes);
+                    exported
+                        .object
+                        .as_dict_mut()
+                        .map_err(|e| e.to_string())?
+                        .set("FS", Object::Reference(file));
+                }
+                None => {}
+            }
             if let Some(appearance) = exported.appearance.take() {
                 let appearance_id = incremental
                     .new_document
@@ -3748,7 +4105,7 @@ pub(crate) mod tests {
         let base = fs::read(path).unwrap();
         let mut incremental =
             lopdf::IncrementalDocument::load_from(std::io::Cursor::new(base)).unwrap();
-        assert!(export_pdf_annotations(&mut incremental, annotations).unwrap());
+        assert!(export_pdf_annotations(&mut incremental, annotations, &PageMedia::default()).unwrap());
         let mut out = Vec::new();
         incremental.save_to(&mut out).unwrap();
         fs::write(path, out).unwrap();
@@ -5269,5 +5626,445 @@ mod pressure_tests {
             native_projection_signature(&stroke(vec![0.5, 1.0, 1.5])),
             native_projection_signature(&stroke(Vec::new()))
         );
+    }
+}
+
+#[cfg(test)]
+mod embedded_media_tests {
+    use super::*;
+    use crate::screenshots::Shot;
+    use crate::test_support::isolated_dir;
+    use lopdf::{Object, Stream, dictionary};
+
+    /// A page of 612 x 792 points turned by `rotate`, with `extra` annotations on it.
+    fn write_pdf(path: &Path, rotate: i32, extra: Vec<Object>) {
+        let mut doc = lopdf::Document::with_version("1.5");
+        let pages_id = doc.new_object_id();
+        let content = doc.add_object(Stream::new(dictionary! {}, b"q Q".to_vec()));
+        let mut page = dictionary! {
+            "Type" => "Page", "Parent" => Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Resources" => dictionary! {}, "Contents" => Object::Reference(content),
+        };
+        if rotate != 0 {
+            page.set("Rotate", rotate);
+        }
+        if !extra.is_empty() {
+            page.set("Annots", extra);
+        }
+        let page_id = doc.add_object(page);
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! {
+                "Type" => "Pages", "Kids" => vec![Object::Reference(page_id)], "Count" => 1,
+            }),
+        );
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => Object::Reference(pages_id) });
+        doc.trailer.set("Root", catalog);
+        doc.save(path).unwrap();
+    }
+
+    /// Four colored quarters: red and green on top, blue and yellow below.
+    fn quarters() -> Shot {
+        let (w, h) = (16u32, 16u32);
+        let mut rgba = Vec::new();
+        for y in 0..h {
+            for x in 0..w {
+                rgba.extend_from_slice(match (x < w / 2, y < h / 2) {
+                    (true, true) => &[255, 0, 0, 255],
+                    (false, true) => &[0, 255, 0, 255],
+                    (true, false) => &[0, 0, 255, 255],
+                    (false, false) => &[255, 255, 0, 255],
+                });
+            }
+        }
+        Shot { width: w, height: h, rgba }
+    }
+
+    fn store(pdf: &Path, name: &str, shot: &Shot) -> Vec<u8> {
+        let dir = screenshots_dir(pdf);
+        fs::create_dir_all(&dir).unwrap();
+        let png = crate::screenshots::encode_png(shot).unwrap();
+        fs::write(dir.join(name), &png).unwrap();
+        png
+    }
+
+    fn image_annotation(name: &str, points: Vec<(f32, f32)>) -> PageAnnotation {
+        PageAnnotation {
+            kind: AnnotationKind::Image,
+            color: [0, 0, 0],
+            points,
+            widths: Vec::new(),
+            text: name.to_owned(),
+            font_size: 16.0,
+            bold: false,
+            italic: false,
+            stroke_width: 2.5,
+            native_source: None,
+        }
+    }
+
+    fn commit(pdf: &Path, notes: &[(u32, String)], annotations: Vec<PageAnnotation>) {
+        // Opening the document is what lets Lapis save into it.
+        load_doc_data(pdf);
+        let notes: HashMap<u32, String> = notes.iter().cloned().collect();
+        let annotations = HashMap::from([(1, annotations)]);
+        commit_doc_data(pdf, &notes, &annotations, HashSet::new(), &HashMap::new()).unwrap();
+    }
+
+    /// The annotations of page 1 of the PDF, as dictionaries.
+    fn annots_of(pdf: &Path) -> Vec<lopdf::Dictionary> {
+        let doc = lopdf::Document::load(pdf).unwrap();
+        let page = doc.get_dictionary(*doc.get_pages().get(&1).unwrap()).unwrap();
+        let Ok(list) = page.get(b"Annots").and_then(|a| doc.dereference(a)).map(|(_, a)| a.clone()) else {
+            return Vec::new();
+        };
+        list.as_array()
+            .map(|array| {
+                array
+                    .iter()
+                    .filter_map(|a| doc.dereference(a).ok()?.1.as_dict().ok().cloned())
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    fn subtype(dict: &lopdf::Dictionary) -> String {
+        dict.get(b"Subtype").ok().and_then(|s| s.as_name().ok()).map(|s| String::from_utf8_lossy(s).into_owned()).unwrap_or_default()
+    }
+
+    /// Another device: it has the PDF, and neither the images nor Lapis's local backup.
+    fn become_another_device(pdf: &Path) {
+        let _ = fs::remove_dir_all(screenshots_dir(pdf));
+        let _ = fs::remove_file(get_backup_path(pdf));
+    }
+
+    #[test]
+    fn a_pasted_image_on_a_page_travels_with_the_pdf() {
+        let root = isolated_dir!(a_pasted_image_on_a_page_travels_with_the_pdf);
+        let pdf = root.join("doc.pdf");
+        write_pdf(&pdf, 0, Vec::new());
+        let shot = quarters();
+        store(&pdf, "shot_1.png", &shot);
+        commit(&pdf, &[], vec![image_annotation("shot_1.png", vec![(0.2, 0.2), (0.6, 0.5)])]);
+
+        // It is a standard stamp that any viewer shows.
+        let annots = annots_of(&pdf);
+        let stamp = annots.iter().find(|a| subtype(a) == "Stamp").expect("a stamp");
+        assert_eq!(stamp.get(b"LapisMedia").unwrap().as_str().unwrap(), b"shot_1.png");
+        assert_eq!(stamp.get(b"F").unwrap().as_i64().unwrap(), 4, "printed");
+        assert!(stamp.get(b"AP").is_ok(), "with an appearance");
+
+        // Another device has the PDF and not the picture.
+        become_another_device(&pdf);
+        let data = load_doc_data(&pdf);
+        let image = &data.annotations[&1][0];
+        assert_eq!((image.kind, image.text.as_str()), (AnnotationKind::Image, "shot_1.png"));
+        let restored = Shot::from_file(&screenshots_dir(&pdf).join("shot_1.png")).expect("the picture is back");
+        assert_eq!((restored.width, restored.height), (shot.width, shot.height));
+        assert_eq!(restored.rgba, shot.rgba, "pixel for pixel");
+    }
+
+    #[test]
+    fn transparency_survives_the_trip() {
+        let root = isolated_dir!(transparency_survives_the_trip);
+        let pdf = root.join("doc.pdf");
+        write_pdf(&pdf, 0, Vec::new());
+        let mut shot = quarters();
+        for (i, px) in shot.rgba.chunks_exact_mut(4).enumerate() {
+            px[3] = if i % 3 == 0 { 0 } else if i % 3 == 1 { 128 } else { 255 };
+        }
+        store(&pdf, "shot_2.png", &shot);
+        commit(&pdf, &[], vec![image_annotation("shot_2.png", vec![(0.1, 0.1), (0.5, 0.4)])]);
+        become_another_device(&pdf);
+        load_doc_data(&pdf);
+        let restored = Shot::from_file(&screenshots_dir(&pdf).join("shot_2.png")).unwrap();
+        assert_eq!(restored.rgba, shot.rgba);
+    }
+
+    #[test]
+    fn an_image_of_a_note_travels_as_an_attachment_and_the_note_is_portable() {
+        let root = isolated_dir!(an_image_of_a_note_travels_as_an_attachment_and_the_note_is_portable);
+        let pdf = root.join("doc.pdf");
+        write_pdf(&pdf, 0, Vec::new());
+        let png = store(&pdf, "shot_3.png", &quarters());
+        let path = screenshots_dir(&pdf).join("shot_3.png");
+        let note = format!("Look:\n![image]({})\nDone", crate::paths::file_uri(&path));
+        commit(&pdf, &[(1, note.clone())], Vec::new());
+
+        // The PDF names the image; the path of this device is nowhere in it.
+        let bytes = fs::read(&pdf).unwrap();
+        let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+        assert!(has(b"lapis-media:shot_3.png"));
+        assert!(!has(screenshots_dir(&pdf).to_string_lossy().as_bytes()), "no path of this device");
+        // The image is a hidden standard file attachment.
+        let annots = annots_of(&pdf);
+        let attachment = annots.iter().find(|a| subtype(a) == "FileAttachment").expect("an attachment");
+        assert_eq!(attachment.get(b"F").unwrap().as_i64().unwrap(), 2, "hidden");
+
+        // On another device the note points at that device's folder, and the image is there.
+        become_another_device(&pdf);
+        let data = load_doc_data(&pdf);
+        assert_eq!(data.notes[&1], note, "the note reads as it was written");
+        assert_eq!(fs::read(&path).unwrap(), png, "the very file");
+    }
+
+    #[test]
+    fn loading_and_saving_again_does_not_rewrite_the_pdf() {
+        let root = isolated_dir!(loading_and_saving_again_does_not_rewrite_the_pdf);
+        let pdf = root.join("doc.pdf");
+        write_pdf(&pdf, 0, Vec::new());
+        store(&pdf, "shot_4.png", &quarters());
+        let path = screenshots_dir(&pdf).join("shot_4.png");
+        let note = format!("![image]({})", crate::paths::file_uri(&path));
+        commit(&pdf, &[(1, note)], vec![image_annotation("shot_4.png", vec![(0.2, 0.2), (0.6, 0.5)])]);
+        let saved = fs::read(&pdf).unwrap();
+
+        // Open it, change nothing, save: the file is left alone (the images are spelled
+        // differently in memory and in the file, which must not count as a change).
+        let data = load_doc_data(&pdf);
+        commit_doc_data(&pdf, &data.notes, &data.annotations, data.blank_pages.clone(), &data.sketches).unwrap();
+        assert_eq!(fs::read(&pdf).unwrap(), saved);
+    }
+
+    #[test]
+    fn an_edit_by_another_tool_neither_duplicates_nor_loses_the_images() {
+        let root = isolated_dir!(an_edit_by_another_tool_neither_duplicates_nor_loses_the_images);
+        let pdf = root.join("doc.pdf");
+        write_pdf(&pdf, 0, Vec::new());
+        store(&pdf, "shot_12.png", &quarters());
+        let path = screenshots_dir(&pdf).join("shot_12.png");
+        let note = format!("![image]({})", crate::paths::file_uri(&path));
+        commit(&pdf, &[(1, note.clone())], vec![image_annotation("shot_12.png", vec![(0.2, 0.2), (0.6, 0.5)])]);
+
+        // Another program adds an annotation of its own and saves the whole file again.
+        let mut doc = lopdf::Document::load(&pdf).unwrap();
+        let page_id = *doc.get_pages().get(&1).unwrap();
+        let theirs = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Square",
+            "Rect" => vec![100.into(), 100.into(), 150.into(), 150.into()],
+            "Contents" => Object::string_literal("Theirs"),
+        });
+        let mut list = doc
+            .get_dictionary(page_id)
+            .unwrap()
+            .get(b"Annots")
+            .ok()
+            .and_then(|a| a.as_array().ok())
+            .cloned()
+            .unwrap_or_default();
+        list.push(Object::Reference(theirs));
+        doc.get_object_mut(page_id).unwrap().as_dict_mut().unwrap().set("Annots", list);
+        doc.save(&pdf).unwrap();
+
+        become_another_device(&pdf);
+        let data = load_doc_data(&pdf);
+        let images = data.annotations.get(&1).map_or(0, |list| list.iter().filter(|a| a.kind == AnnotationKind::Image).count());
+        assert_eq!(images, 1, "not lost, not duplicated: {:?}", data.annotations.get(&1).map(Vec::len));
+        assert!(screenshots_dir(&pdf).join("shot_12.png").is_file(), "the picture is back");
+
+        // Saving after that keeps one stamp and one attachment, and the other program's annotation.
+        let notes = data.notes.iter().map(|(p, t)| (*p, t.clone())).collect::<Vec<_>>();
+        commit(&pdf, &notes, data.annotations.get(&1).cloned().unwrap_or_default());
+        let annots = annots_of(&pdf);
+        assert_eq!(annots.iter().filter(|a| subtype(a) == "Stamp").count(), 1);
+        assert_eq!(annots.iter().filter(|a| subtype(a) == "FileAttachment").count(), 1);
+        assert!(annots.iter().any(|a| a.get(b"Contents").ok().and_then(|c| c.as_str().ok()) == Some(b"Theirs")));
+    }
+
+    #[test]
+    fn removing_an_image_from_a_note_removes_its_attachment() {
+        let root = isolated_dir!(removing_an_image_from_a_note_removes_its_attachment);
+        let pdf = root.join("doc.pdf");
+        write_pdf(&pdf, 0, Vec::new());
+        store(&pdf, "shot_5.png", &quarters());
+        let path = screenshots_dir(&pdf).join("shot_5.png");
+        let note = format!("![image]({})", crate::paths::file_uri(&path));
+        commit(&pdf, &[(1, note)], Vec::new());
+        assert!(annots_of(&pdf).iter().any(|a| subtype(a) == "FileAttachment"));
+        commit(&pdf, &[(1, "just text".to_owned())], Vec::new());
+        assert!(!annots_of(&pdf).iter().any(|a| subtype(a) == "FileAttachment"), "no stale image");
+        // Same for a picture on the page.
+        commit(&pdf, &[], vec![image_annotation("shot_5.png", vec![(0.2, 0.2), (0.6, 0.5)])]);
+        assert!(annots_of(&pdf).iter().any(|a| subtype(a) == "Stamp"));
+        commit(&pdf, &[], Vec::new());
+        assert!(!annots_of(&pdf).iter().any(|a| subtype(a) == "Stamp"));
+    }
+
+    #[test]
+    fn a_picture_that_is_missing_does_not_stop_the_save() {
+        let root = isolated_dir!(a_picture_that_is_missing_does_not_stop_the_save);
+        let pdf = root.join("doc.pdf");
+        write_pdf(&pdf, 0, Vec::new());
+        commit(
+            &pdf,
+            &[(1, "![x](lapis-media:shot_9.png)".to_owned())],
+            vec![
+                image_annotation("shot_9.png", vec![(0.2, 0.2), (0.6, 0.5)]),
+                image_annotation("../../etc/passwd", vec![(0.2, 0.2), (0.6, 0.5)]),
+            ],
+        );
+        assert!(annots_of(&pdf).iter().all(|a| subtype(a) != "Stamp" && subtype(a) != "FileAttachment"));
+        // The annotation is kept in the saved data, for when the picture is back.
+        let data = load_doc_data(&pdf);
+        assert_eq!(data.annotations[&1].len(), 2);
+        assert!(!screenshots_dir(&pdf).join("shot_9.png").exists());
+    }
+
+    #[test]
+    fn stamps_and_attachments_of_other_tools_are_left_alone() {
+        let root = isolated_dir!(stamps_and_attachments_of_other_tools_are_left_alone);
+        let pdf = root.join("doc.pdf");
+        let foreign = Object::Dictionary(dictionary! {
+            "Type" => "Annot", "Subtype" => "Stamp",
+            "Rect" => vec![10.into(), 10.into(), 60.into(), 40.into()],
+            "Contents" => Object::string_literal("Approved"),
+        });
+        write_pdf(&pdf, 0, vec![foreign]);
+        store(&pdf, "shot_6.png", &quarters());
+        commit(&pdf, &[], vec![image_annotation("shot_6.png", vec![(0.2, 0.2), (0.6, 0.5)])]);
+        let annots = annots_of(&pdf);
+        let stamps = annots.iter().filter(|a| subtype(a) == "Stamp").count();
+        assert_eq!(stamps, 2, "theirs and ours");
+        assert!(annots.iter().any(|a| a.get(b"Contents").ok().and_then(|c| c.as_str().ok()) == Some(b"Approved")));
+        // Saving again does not multiply ours.
+        commit(&pdf, &[], vec![image_annotation("shot_6.png", vec![(0.2, 0.2), (0.6, 0.5)])]);
+        assert_eq!(annots_of(&pdf).iter().filter(|a| subtype(a) == "Stamp").count(), 2);
+    }
+
+    /// The color of the pixel at (`x`, `y`) of a rendering.
+    fn pixel(pixmap: &mupdf::Pixmap, x: u32, y: u32) -> [u8; 3] {
+        let n = pixmap.n() as usize;
+        let at = (y as usize * pixmap.width() as usize + x as usize) * n;
+        let s = pixmap.samples();
+        [s[at], s[at + 1], s[at + 2]]
+    }
+
+    fn near(a: [u8; 3], b: [u8; 3]) -> bool {
+        a.iter().zip(b).all(|(x, y)| x.abs_diff(y) < 40)
+    }
+
+    #[test]
+    fn another_viewer_shows_the_picture_upright_in_place_on_rotated_pages_too() {
+        let root = isolated_dir!(another_viewer_shows_the_picture_upright_in_place_on_rotated_pages_too);
+        // Where the picture is on the displayed page, as fractions of it.
+        let (x0, y0, x1, y1) = (0.2f32, 0.25f32, 0.7f32, 0.6f32);
+        for rotate in [0, 90, 180, 270] {
+            let pdf = root.join(format!("doc{rotate}.pdf"));
+            write_pdf(&pdf, rotate, Vec::new());
+            store(&pdf, "shot_7.png", &quarters());
+            commit(&pdf, &[], vec![image_annotation("shot_7.png", vec![(x0, y0), (x1, y1)])]);
+
+            // Rendered by mupdf as a viewer would, with the annotations.
+            let bytes = fs::read(&pdf).unwrap();
+            let doc = mupdf::Document::from_bytes(&bytes, "pdf").unwrap();
+            let page = doc.load_page(0).unwrap();
+            let pixmap = page
+                .to_pixmap(&mupdf::Matrix::new_scale(1.0, 1.0), &mupdf::Colorspace::device_rgb(), false, true)
+                .unwrap();
+            let (w, h) = (pixmap.width() as f32, pixmap.height() as f32);
+            let expect_size = if rotate % 180 == 0 { (612.0, 792.0) } else { (792.0, 612.0) };
+            assert!((w - expect_size.0).abs() < 2.0 && (h - expect_size.1).abs() < 2.0, "{rotate}: {w}x{h}");
+            // The middle of each quarter of the picture.
+            let at = |fx: f32, fy: f32| pixel(&pixmap, (fx * w) as u32, (fy * h) as u32);
+            let (mx, my) = ((x0 + x1) / 2.0, (y0 + y1) / 2.0);
+            let (qx0, qx1) = ((x0 + mx) / 2.0, (mx + x1) / 2.0);
+            let (qy0, qy1) = ((y0 + my) / 2.0, (my + y1) / 2.0);
+            assert!(near(at(qx0, qy0), [255, 0, 0]), "{rotate}: top left is red, got {:?}", at(qx0, qy0));
+            assert!(near(at(qx1, qy0), [0, 255, 0]), "{rotate}: top right is green, got {:?}", at(qx1, qy0));
+            assert!(near(at(qx0, qy1), [0, 0, 255]), "{rotate}: bottom left is blue, got {:?}", at(qx0, qy1));
+            assert!(near(at(qx1, qy1), [255, 255, 0]), "{rotate}: bottom right is yellow, got {:?}", at(qx1, qy1));
+            // And nothing around it.
+            assert!(near(at(x0 / 2.0, y0 / 2.0), [255, 255, 255]), "{rotate}: white outside");
+            assert!(near(at((x1 + 1.0) / 2.0, (y1 + 1.0) / 2.0), [255, 255, 255]), "{rotate}: white outside");
+        }
+    }
+
+    #[test]
+    fn a_picture_that_another_tool_compressed_as_a_jpeg_is_still_restored() {
+        let root = isolated_dir!(a_picture_that_another_tool_compressed_as_a_jpeg_is_still_restored);
+        let pdf = root.join("doc.pdf");
+        let shot = quarters();
+        // What a tool that optimises the PDF might leave: the same picture as a JPEG.
+        let mut jpeg = Vec::new();
+        let rgb: Vec<u8> = shot.rgba.chunks_exact(4).flat_map(|p| [p[0], p[1], p[2]]).collect();
+        image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95)
+            .encode(&rgb, shot.width, shot.height, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        let mut doc = lopdf::Document::with_version("1.5");
+        let image = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Image", "Width" => 16, "Height" => 16,
+                "ColorSpace" => "DeviceRGB", "BitsPerComponent" => 8, "Filter" => "DCTDecode",
+            },
+            jpeg,
+        ));
+        let form = doc.add_object(Stream::new(
+            dictionary! {
+                "Type" => "XObject", "Subtype" => "Form",
+                "BBox" => vec![0.into(), 0.into(), 10.into(), 10.into()],
+                "Resources" => dictionary! { "XObject" => dictionary! { "Im0" => Object::Reference(image) } },
+            },
+            b"q 10 0 0 10 0 0 cm /Im0 Do Q".to_vec(),
+        ));
+        let annot = doc.add_object(dictionary! {
+            "Type" => "Annot", "Subtype" => "Stamp",
+            "Rect" => vec![10.into(), 10.into(), 60.into(), 60.into()],
+            "AP" => dictionary! { "N" => Object::Reference(form) },
+            "LapisExported" => true,
+            "LapisMedia" => Object::string_literal("shot_8.png"),
+        });
+        // A page for it.
+        let pages_id = doc.new_object_id();
+        let page = doc.add_object(dictionary! {
+            "Type" => "Page", "Parent" => Object::Reference(pages_id),
+            "MediaBox" => vec![0.into(), 0.into(), 612.into(), 792.into()],
+            "Annots" => vec![Object::Reference(annot)],
+        });
+        doc.objects.insert(
+            pages_id,
+            Object::Dictionary(dictionary! { "Type" => "Pages", "Kids" => vec![Object::Reference(page)], "Count" => 1 }),
+        );
+        let catalog = doc.add_object(dictionary! { "Type" => "Catalog", "Pages" => Object::Reference(pages_id) });
+        doc.trailer.set("Root", catalog);
+        doc.save(&pdf).unwrap();
+
+        let data = DocData {
+            annotations: HashMap::from([(1, vec![image_annotation("shot_8.png", vec![(0.1, 0.1), (0.3, 0.3)])])]),
+            ..DocData::default()
+        };
+        restore_embedded_media(&pdf, &data, &screenshots_dir(&pdf));
+        let restored = Shot::from_file(&screenshots_dir(&pdf).join("shot_8.png")).expect("restored");
+        assert_eq!((restored.width, restored.height), (16, 16));
+        let corner = |x: usize, y: usize| {
+            let at = (y * 16 + x) * 4;
+            [restored.rgba[at], restored.rgba[at + 1], restored.rgba[at + 2]]
+        };
+        assert!(near(corner(2, 2), [255, 0, 0]) && near(corner(13, 13), [255, 255, 0]));
+    }
+
+    #[test]
+    fn only_wanted_names_are_ever_written() {
+        let root = isolated_dir!(only_wanted_names_are_ever_written);
+        let pdf = root.join("doc.pdf");
+        write_pdf(&pdf, 0, Vec::new());
+        store(&pdf, "shot_10.png", &quarters());
+        commit(&pdf, &[], vec![image_annotation("shot_10.png", vec![(0.2, 0.2), (0.6, 0.5)])]);
+        fs::remove_dir_all(screenshots_dir(&pdf)).unwrap();
+        // Data that wants some other image restores nothing of what the PDF carries.
+        let data = DocData {
+            annotations: HashMap::from([(1, vec![image_annotation("shot_11.png", vec![(0.1, 0.1), (0.3, 0.3)])])]),
+            ..DocData::default()
+        };
+        restore_embedded_media(&pdf, &data, &screenshots_dir(&pdf));
+        assert!(!screenshots_dir(&pdf).join("shot_10.png").exists());
+        assert!(!screenshots_dir(&pdf).join("shot_11.png").exists());
+        // Data whose names are not plain file names wants nothing at all.
+        let sneaky = DocData {
+            annotations: HashMap::from([(1, vec![image_annotation("../escape.png", vec![(0.1, 0.1), (0.3, 0.3)])])]),
+            notes: HashMap::from([(1, "![x](lapis-media:../escape2.png)".to_owned())]),
+            ..DocData::default()
+        };
+        assert!(missing_media(&sneaky, &screenshots_dir(&pdf)).is_empty());
     }
 }
