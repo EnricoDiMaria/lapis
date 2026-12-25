@@ -114,6 +114,7 @@ impl eframe::App for Lapis {
             return;
         }
         self.finish_sketch_edit();
+        self.save_session_state();
         self.sync_and_save();
         if self.has_pdf() {
             for reader in self.retire_windows_pdf_readers() {

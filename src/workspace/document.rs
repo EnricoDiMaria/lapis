@@ -208,7 +208,12 @@ impl Lapis {
             .is_none()
             .then(|| crate::docid::resolve_key(&path));
         let record = self.doc_key.as_deref().and_then(doc_store::load);
-        self.doc_overrides = record.as_ref().map(|r| r.overrides).unwrap_or_default();
+        let shared = doc_data.study.filter(|_| self.tutorial_session.is_none());
+        self.doc_overrides = shared
+            .as_ref()
+            .map(|s| s.overrides)
+            .or_else(|| record.as_ref().map(|r| r.overrides))
+            .unwrap_or_default();
         self.saved_record = None;
         self.record_dirty = false;
         self.apply_effective_prefs();
@@ -260,6 +265,15 @@ impl Lapis {
             self.split_page_chosen = false;
             self.split_secondary_page = 1;
             self.split_secondary_zoom = 1.0;
+        }
+        // What is embedded in the PDF wins over this computer's record.
+        if let Some(study) = shared {
+            self.hidden_pages = study
+                .hidden_pages
+                .into_iter()
+                .filter(|p| (1..=total_pages).contains(p))
+                .collect();
+            self.user_bookmarks = study.bookmarks;
         }
         self.split_saved = (
             self.split_view_enabled,

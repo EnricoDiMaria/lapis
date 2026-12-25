@@ -5,14 +5,14 @@
 //! `docid.rs`). One file per document also means windows cannot overwrite each other's records:
 //! a document is open in one window at a time.
 
-use std::collections::VecDeque;
+use std::collections::{BTreeSet, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use crate::state::RecentFileEntry;
+use crate::state::{BookmarkItem, RecentFileEntry};
 
 /// Choices that apply to one document only. Unset values follow the global settings.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
@@ -30,6 +30,40 @@ pub struct DocRecord {
     pub entry: RecentFileEntry,
     #[serde(default)]
     pub overrides: DocOverrides,
+}
+
+/// The part of a record that belongs to the document rather than to this computer. It is also
+/// embedded in the PDF, with the notes, so it travels with the file.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DocStudy {
+    pub hidden_pages: BTreeSet<u32>,
+    pub bookmarks: Vec<BookmarkItem>,
+    pub overrides: DocOverrides,
+}
+
+impl DocStudy {
+    /// Follows a page insertion, deletion or reorder; `map` returns `None` for a removed page.
+    pub fn remap(&mut self, map: &dyn Fn(u32) -> Option<u32>) {
+        self.hidden_pages = self.hidden_pages.iter().filter_map(|&p| map(p)).collect();
+        self.bookmarks.retain_mut(|b| match map(b.page) {
+            Some(page) => {
+                b.page = page;
+                true
+            }
+            None => false,
+        });
+    }
+}
+
+impl DocRecord {
+    pub fn study(&self) -> DocStudy {
+        DocStudy {
+            hidden_pages: self.entry.hidden_pages.iter().copied().collect(),
+            bookmarks: self.entry.bookmarks.clone(),
+            overrides: self.overrides,
+        }
+    }
 }
 
 fn dir() -> PathBuf {

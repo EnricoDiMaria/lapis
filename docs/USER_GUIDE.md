@@ -62,7 +62,9 @@ Lapis remembers, for each document, the page, zoom, view mode, and the size of t
 
 Hidden pages, bookmarks, night mode, the Split View pane and the pen, eraser and spellcheck choices of a document are remembered too. They are kept for every document, not only the recent ones, and clearing the recent files list does not remove them.
 
-Renaming or moving a PDF keeps all of this. For a PDF that has no Lapis data saved inside it, the file must be byte-for-byte unchanged since Lapis last closed it, and no longer exist at the old location. A copy starts fresh while the original is still there.
+**Hidden pages, bookmarks and the document's pen, eraser and spellcheck choices are also saved inside the PDF** when you save or close it, so they come along when you copy or send the file. Anyone who opens that PDF in Lapis sees them. The page you were on, zoom and layout stay on your computer.
+
+Renaming or moving a PDF keeps all of this. For a PDF that has no Lapis data saved inside it, the file must be byte-for-byte unchanged since Lapis last closed it, and no longer exist at the old location. While the original is still there, a copy gets only what is saved inside the PDF.
 
 ---
 

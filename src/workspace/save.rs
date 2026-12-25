@@ -62,6 +62,14 @@ impl Lapis {
         if self.saved_record.as_ref() == Some(&record) {
             return;
         }
+        // Hidden pages, bookmarks and overrides also go into the PDF.
+        if self
+            .saved_record
+            .as_ref()
+            .is_some_and(|old| old.study() != record.study())
+        {
+            self.mark_study_changed();
+        }
         self.app_state.upsert_recent(record.entry.clone());
         self.saved_record = Some(record);
         self.record_dirty = true;
@@ -218,6 +226,9 @@ impl Lapis {
         if !self.has_pdf() {
             return Ok(());
         }
+        // The checkpoint reads the shared part from the record, so write that first.
+        self.save_session_state();
+        self.flush_session_state();
         if self.editor_has_changes() {
             if self.current_note.trim().is_empty() {
                 self.notes.remove(&self.note_page);
@@ -259,6 +270,7 @@ impl Lapis {
             return;
         }
         self.finish_sketch_edit();
+        self.save_session_state();
         if self.has_uncheckpointed_edits()
             && let Err(err) = self.sync_local_checkpoint()
         {

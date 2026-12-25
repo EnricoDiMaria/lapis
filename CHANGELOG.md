@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 
 - **Global defaults with per-document overrides:** pen and eraser sizes set in Settings apply to every document; sizes changed on the annotation bar apply to the open document only.
+- **Hidden pages, bookmarks and per-document pen, eraser and spellcheck choices are saved inside the PDF**, so they travel with the file.
 - **Disable spellcheck for this document** in Settings > Dictionaries, next to the switch for all documents.
 
 - Initial native Wayland support for Wacom tablets and stylus input on Linux.

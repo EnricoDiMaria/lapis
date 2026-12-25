@@ -93,6 +93,9 @@ pub struct DocData {
     /// Per-page sketch sheets (notes panel "Sketch" tab).
     #[serde(default)]
     pub sketches: HashMap<u32, SketchPage>,
+    /// Hidden pages, bookmarks and per-document choices. `None` when never set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub study: Option<crate::doc_store::DocStudy>,
     #[serde(default)]
     pub source_path: Option<PathBuf>,
     /// Stable document identity (see docid.rs). Travels with the PDF.
@@ -804,6 +807,9 @@ pub fn insert_blank_page_with_style_into_pdf(
             &mut data.sketches,
             actual_new_page_num,
         );
+        if let Some(study) = &mut data.study {
+            study.remap(&|page| PageChange::Insert(actual_new_page_num).map(page));
+        }
     });
     let rewrite = PageRewrite {
         source,
@@ -846,7 +852,10 @@ pub fn delete_page_from_pdf(
 
     let change = PageChange::Delete(page_to_delete);
     let notes = rebase_embedded_notes(pdf_path, &notes, |data| {
-        remap_doc_data_pages(data, &|page| change.map(page))
+        remap_doc_data_pages(data, &|page| change.map(page));
+        if let Some(study) = &mut data.study {
+            study.remap(&|page| change.map(page));
+        }
     });
     save_pdf_with_notes(
         &mut doc,
@@ -967,7 +976,10 @@ pub fn reorder_pages_in_pdf(
         to: to_page,
     };
     let notes = rebase_embedded_notes(pdf_path, &notes, |data| {
-        remap_doc_data_pages(data, &|page| change.map(page))
+        remap_doc_data_pages(data, &|page| change.map(page));
+        if let Some(study) = &mut data.study {
+            study.remap(&|page| change.map(page));
+        }
     });
     save_pdf_with_notes(
         &mut doc,
@@ -1261,13 +1273,17 @@ fn same_content(a: &DocData, b: &DocData) -> bool {
         && same_notes(&a.notes, &b.notes)
         && a.annotations == b.annotations
         && a.sketches == b.sketches
+        && a.study.clone().unwrap_or_default() == b.study.clone().unwrap_or_default()
 }
 
 /// When one version wins over the other, the loser is kept (if different and not empty) as
 /// `notes/<id>.conflict-<ms>.bak` (newest 5 kept) so a wrong choice never loses data.
 /// The `.bak` extension keeps these files out of the storage manager list.
 fn stash_conflict(pdf_path: &Path, key: &str, lost: &DocData, kept: &DocData) {
-    if (lost.notes.is_empty() && lost.annotations.is_empty() && lost.sketches.is_empty())
+    if (lost.notes.is_empty()
+        && lost.annotations.is_empty()
+        && lost.sketches.is_empty()
+        && lost.study.clone().unwrap_or_default() == Default::default())
         || same_content(lost, kept)
     {
         return;
@@ -1581,6 +1597,7 @@ fn load_stored_doc_data(pdf_path: &Path) -> DocData {
                 b.sketches.entry(k).or_insert(v);
             }
             b.blank_pages.extend(p.blank_pages);
+            b.study = b.study.or(p.study);
             b
         }
         (Some(b), None) => b,
@@ -1713,12 +1730,21 @@ fn collect_doc_data(
     // again here would turn every autosave into an unnecessary full-file scan.
     let pdf_annots_imported = previous_backup.is_some_and(|d| d.pdf_annots_imported);
     let pdf_annots_file_len = previous_backup.map(|d| d.pdf_annots_file_len).unwrap_or(0);
+    let doc_id = crate::docid::resolve_key(pdf_path);
+    // The app writes the record before each checkpoint. An empty value is kept once one was
+    // stored, so that removing the last bookmark or hidden page reaches other computers too.
+    let previous_study = previous_backup.and_then(|d| d.study.clone());
+    let study = crate::doc_store::load(&doc_id)
+        .map(|record| record.study())
+        .filter(|study| previous_study.is_some() || *study != Default::default())
+        .or(previous_study);
     DocData {
+        study,
         notes: clean_notes,
         annotations: clean_anns,
         blank_pages: clean_pages,
         sketches: clean_sketches,
-        doc_id: Some(crate::docid::resolve_key(pdf_path)),
+        doc_id: Some(doc_id),
         rev: next_rev(pdf_path),
         pdf_annots_imported,
         pdf_annots_file_len,

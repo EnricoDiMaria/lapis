@@ -187,6 +187,56 @@ mod tests {
     }
 
     #[test]
+    fn hidden_pages_and_bookmarks_travel_inside_the_pdf() {
+        let root = isolated_dir!(hidden_pages_and_bookmarks_travel_inside_the_pdf);
+        let ctx = egui::Context::default();
+        let mut first_run = app(&ctx);
+        let original = root.join("original.pdf");
+        pdf(&original, "shared");
+        assert!(first_run.open_pdf(original.clone(), &ctx));
+        first_run.hidden_pages.insert(2);
+        first_run.add_or_update_bookmark(3, "Exam".into());
+        first_run.doc_overrides.spellcheck_off = true;
+        commit(&mut first_run);
+        first_run.close_pdf();
+        drop(first_run);
+
+        // Another computer: the file arrives, none of the local data does.
+        let copy = root.join("copy.pdf");
+        std::fs::copy(&original, &copy).unwrap();
+        std::fs::remove_dir_all(crate::paths::data_dir()).unwrap();
+        std::fs::remove_dir_all(crate::paths::config_dir()).unwrap();
+        let mut other = app(&ctx);
+        assert!(other.open_pdf(copy.clone(), &ctx));
+        assert!(other.hidden_pages.contains(&2));
+        assert_eq!(other.user_bookmarks[0].title, "Exam");
+        assert!(other.doc_overrides.spellcheck_off);
+
+        // Removing them is saved in the file too.
+        other.hidden_pages.clear();
+        other.remove_bookmark(3);
+        commit(&mut other);
+        other.close_pdf();
+        std::fs::remove_dir_all(crate::paths::data_dir()).unwrap();
+        let mut third = app(&ctx);
+        assert!(third.open_pdf(copy, &ctx));
+        assert!(third.hidden_pages.is_empty() && third.user_bookmarks.is_empty());
+    }
+
+    /// What Save and closing do, without the background worker.
+    fn commit(app: &mut Lapis) {
+        app.sync_local_checkpoint().unwrap();
+        notes::commit_doc_data(
+            &app.pdf_path,
+            &app.notes,
+            &app.annotations,
+            app.blank_pages.clone(),
+            &app.sketches,
+        )
+        .unwrap();
+    }
+
+    #[test]
     fn a_second_window_does_not_undo_the_first() {
         let root = isolated_dir!(a_second_window_does_not_undo_the_first);
         let mut first = AppState::load();
