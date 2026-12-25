@@ -15,6 +15,7 @@ use crate::audio::*;
 use crate::clipboard::*;
 use crate::dialogs::{AsrRetry, DialogKind, DialogSpec, Dialogs};
 use crate::doc_store::{self, DocOverrides, DocRecord};
+use crate::sketch::SketchTool;
 use crate::persistence::{self, AfterPdfSave};
 use crate::screenshots::{ShotJobs, ShotRead, ShotTarget};
 use crate::shortcuts::{self, *};
@@ -44,6 +45,7 @@ mod tests;
 // Feature UI implementations use the workspace's private state.
 #[path = "../annotations/workspace.rs"]
 mod annotation_tools;
+pub(crate) use annotation_tools::paint_tool_cursor;
 #[path = "../flashcards/trainer.rs"]
 mod flashcards_trainer;
 #[path = "../markdown/preview.rs"]
@@ -896,12 +898,56 @@ impl Lapis {
         egui::Id::unique(("lapis_note_editor", self.note_editor_epoch, self.note_page))
     }
 
-    fn apply_history_shortcut(&mut self, redo: bool) {
-        if self.sketch_enabled()
+    /// The sketch is visible and was used last: tool shortcuts act on it, not on the page.
+    fn sketch_focused(&self) -> bool {
+        self.sketch_enabled()
             && self.show_notes
             && self.note_mode == NoteMode::Sketch
-            && self.sketch.has_focus(self.note_page)
-        {
+            && self.sketch.is_in_use()
+    }
+
+    /// Selects a tool where the user is working: the sketch or the PDF page.
+    fn choose_tool(&mut self, tool: AnnotationTool) {
+        if !self.sketch_focused() {
+            self.annotation_tool = tool;
+            return;
+        }
+        let sketch_tool = match tool {
+            AnnotationTool::Cursor => SketchTool::Hand,
+            AnnotationTool::Draw => SketchTool::Pen,
+            AnnotationTool::Eraser => SketchTool::Eraser,
+            AnnotationTool::TextBox => SketchTool::Text,
+            AnnotationTool::Shape => match self.shape_kind {
+                ShapeKind::Rect => SketchTool::Rect,
+                ShapeKind::Circle => SketchTool::Circle,
+                ShapeKind::Line => SketchTool::Line,
+                ShapeKind::Arrow => SketchTool::Arrow,
+            },
+            _ => {
+                let message = "This tool is not available in the sketch";
+                self.toast_message = Some((message.into(), std::time::Instant::now()));
+                return;
+            }
+        };
+        self.sketch.set_tool(sketch_tool);
+    }
+
+    fn choose_shape(&mut self, shape: ShapeKind) {
+        if self.sketch_focused() {
+            self.sketch.set_tool(match shape {
+                ShapeKind::Rect => SketchTool::Rect,
+                ShapeKind::Circle => SketchTool::Circle,
+                ShapeKind::Line => SketchTool::Line,
+                ShapeKind::Arrow => SketchTool::Arrow,
+            });
+        } else {
+            self.shape_kind = shape;
+            self.annotation_tool = AnnotationTool::Shape;
+        }
+    }
+
+    fn apply_history_shortcut(&mut self, redo: bool) {
+        if self.sketch_focused() {
             let changed = if redo {
                 self.sketch.redo(self.note_page, &mut self.sketches)
             } else {

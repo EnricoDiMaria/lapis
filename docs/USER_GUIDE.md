@@ -395,11 +395,18 @@ like notes.
 The canvas fills the whole panel below its toolbar and grows as you draw, so there are no page edges and it
 works the same in a narrow side panel and in a wide bottom panel (moving the panel never changes what you
 drew, it only shows a different part of the canvas). To move around use the **hand** tool, drag with the middle
-mouse button, or scroll with the wheel / trackpad; the canvas also scrolls by itself when you draw close to the edge
-of the panel. A thin scroll bar at the edge shows where you are and whether there is more canvas. `Ctrl + wheel` or
+mouse button, or scroll with the wheel / trackpad. The canvas never scrolls on its own while you are drawing. A thin scroll bar at the edge shows where you are and whether there is more canvas. `Ctrl + wheel` or
 pinch zooms around the cursor.
 
 Hold **Spacebar** and move the pointer to draw in the Sketch canvas without clicking. Release Space to finish the stroke. This works with the pen, shape tools, and eraser; the hand and text tools keep their normal interaction.
+
+**Shortcuts and pointers:** shortcuts act on whichever you used last, the sketch or the PDF page. After you click in the Sketch canvas or its toolbar:
+
+- The cursor, pen, eraser, text, rectangle, circle, line and arrow shortcuts change the sketch tool (the cursor shortcut selects the hand). Highlighter, underline, snip and tape do not exist in the sketch, and their shortcuts change nothing.
+- `Ctrl + Plus`, `Ctrl + Minus` and `Ctrl + 0` zoom the sketch.
+- The radial menu and the command palette choose sketch tools too.
+
+Click the PDF page or a tool on the PDF annotation bar to send shortcuts back to the page. Drawing tools show the same pointers as on the page.
 
 **Toolbar:**
 
@@ -407,7 +414,7 @@ Hold **Spacebar** and move the pointer to draw in the Sketch canvas without clic
   whole strokes; the text tool creates a box where you click (click it again to edit it).
 - **Colors and sizes:** six colors and four sizes, which also set the text size. In a very narrow panel they
   collapse into a single button.
-- **Undo / Redo:** the Sketch toolbar uses the sketch page's history, including when the notes panel is locked to a different page. Outside a text editor, `Ctrl + Z` and `Ctrl + Y` use Sketch history after you interact with that sketch. Click the PDF canvas to send those shortcuts back to the PDF page.
+- **Undo / Redo:** the Sketch toolbar uses the sketch page's history, including when the notes panel is locked to a different page. Outside a text editor, `Ctrl + Z` and `Ctrl + Y` use Sketch history after you interact with that sketch.
 - **Menu (`…`):** the background (blank, ruled, grid, dotted) for this page, zoom and *Clear sketch*
   (which can be undone).
 

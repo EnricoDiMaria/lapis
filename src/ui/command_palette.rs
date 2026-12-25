@@ -331,15 +331,15 @@ impl Lapis {
                 self.sync_and_save();
                 self.export_anki_dialog(ctx);
             }
-            "tool_cursor" => self.annotation_tool = AnnotationTool::Cursor,
-            "tool_pen" => self.annotation_tool = AnnotationTool::Draw,
-            "tool_highlight" => self.annotation_tool = AnnotationTool::Highlight,
-            "tool_tape" => self.annotation_tool = AnnotationTool::Tape,
-            "tool_laser" => self.annotation_tool = AnnotationTool::Laser,
-            "tool_snip" => self.annotation_tool = AnnotationTool::Snip,
-            "tool_eraser" => self.annotation_tool = AnnotationTool::Eraser,
-            "undo" => self.undo_annotation(self.current_page),
-            "redo" => self.redo_annotation(self.current_page),
+            "tool_cursor" => self.choose_tool(AnnotationTool::Cursor),
+            "tool_pen" => self.choose_tool(AnnotationTool::Draw),
+            "tool_highlight" => self.choose_tool(AnnotationTool::Highlight),
+            "tool_tape" => self.choose_tool(AnnotationTool::Tape),
+            "tool_laser" => self.choose_tool(AnnotationTool::Laser),
+            "tool_snip" => self.choose_tool(AnnotationTool::Snip),
+            "tool_eraser" => self.choose_tool(AnnotationTool::Eraser),
+            "undo" => self.apply_history_shortcut(false),
+            "redo" => self.apply_history_shortcut(true),
             "paste_screenshot" => {
                 let page = self.current_page;
                 self.shots.request_clipboard(

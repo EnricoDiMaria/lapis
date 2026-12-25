@@ -34,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Tool shortcuts, Ctrl zoom, the radial menu and the command palette now act on the Sketch canvas when it was used last, instead of changing the PDF tool.
+- The Sketch canvas no longer scrolls on its own while a stroke is in progress.
+- Sketch drawing tools use the same pointers as the PDF page.
 - **Per-document state is no longer lost.** Hidden pages, bookmarks, reading position and layout were kept only for the 15 most recent files, and were lost when the recent list was cleared. Each document now has its own record.
 - **Renaming or moving a PDF keeps its state**, including a PDF with no saved Lapis data, as long as its content is unchanged.
 - With several windows open, one window no longer overwrites the settings and recent files saved by another.

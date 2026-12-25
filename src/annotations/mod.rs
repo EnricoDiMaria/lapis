@@ -92,7 +92,7 @@ fn default_annotation_stroke_width() -> f32 {
 }
 
 /// Annotation tools anchored at the bottom of the Notes panel.
-#[derive(PartialEq, Clone, Copy)]
+#[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum AnnotationTool {
     Cursor,
     Highlight,

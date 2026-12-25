@@ -370,6 +370,8 @@ impl eframe::App for Lapis {
             && !toggle_palette
             && self.rebinding_action.is_none()
         {
+            // Ctrl + Plus / Minus / 0 zoom whichever of the two is in use.
+            let sketch_focused = self.sketch_focused();
             ui.input_mut(|i| {
                 shortcuts::track_key_presses(i);
                 // 1. Trackpad pinch or Ctrl + wheel zoom
@@ -405,22 +407,34 @@ impl eframe::App for Lapis {
                     egui::Modifiers::COMMAND,
                     egui::Key::Equals,
                 )) {
-                    self.enter_custom_zoom();
-                    self.zoom_scale = (self.zoom_scale + 0.1).min(3.0);
+                    if sketch_focused {
+                        self.sketch.zoom_by(1.2);
+                    } else {
+                        self.enter_custom_zoom();
+                        self.zoom_scale = (self.zoom_scale + 0.1).min(3.0);
+                    }
                 }
                 if i.consume_shortcut(&egui::KeyboardShortcut::new(
                     egui::Modifiers::COMMAND,
                     egui::Key::Minus,
                 )) {
-                    self.enter_custom_zoom();
-                    self.zoom_scale = (self.zoom_scale - 0.1).max(0.3);
+                    if sketch_focused {
+                        self.sketch.zoom_by(1.0 / 1.2);
+                    } else {
+                        self.enter_custom_zoom();
+                        self.zoom_scale = (self.zoom_scale - 0.1).max(0.3);
+                    }
                 }
                 if i.consume_shortcut(&egui::KeyboardShortcut::new(
                     egui::Modifiers::COMMAND,
                     egui::Key::Num0,
                 )) {
-                    self.zoom_scale = 1.0;
-                    self.zoom_mode = ZoomMode::Custom;
+                    if sketch_focused {
+                        self.sketch.reset_zoom();
+                    } else {
+                        self.zoom_scale = 1.0;
+                        self.zoom_mode = ZoomMode::Custom;
+                    }
                 }
 
                 // Configurable workspace and annotation shortcuts.
@@ -643,11 +657,10 @@ impl eframe::App for Lapis {
             self.toggle_sketch_tab();
         }
         if let Some(tool) = act_tool {
-            self.annotation_tool = tool;
+            self.choose_tool(tool);
         }
         if let Some(shape) = act_shape {
-            self.shape_kind = shape;
-            self.annotation_tool = AnnotationTool::Shape;
+            self.choose_shape(shape);
         }
         if act_fit_width {
             self.zoom_mode = ZoomMode::FitWidth;

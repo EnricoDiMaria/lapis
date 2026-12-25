@@ -16,10 +16,6 @@ use std::collections::HashMap;
 /// Mouse wheel / trackpad scrolling speed of the canvas (the egui default is 1.0).
 const WHEEL_SPEED: f32 = 3.0;
 const PAN_SPEED: f32 = 3.0;
-/// While drawing, the canvas scrolls by itself when the pointer is this close to an edge...
-const AUTOSCROLL_EDGE_PX: f32 = 40.0;
-/// ...at up to this many pixels per frame.
-const AUTOSCROLL_MAX_PX: f32 = 20.0;
 const MIN_ZOOM: f32 = 0.25;
 const MAX_ZOOM: f32 = 4.0;
 const UNDO_LIMIT: usize = 40;
@@ -175,8 +171,24 @@ impl SketchState {
         self.undo.get(&page).is_some_and(|s| !s.is_empty())
     }
 
-    pub(crate) fn has_focus(&self, page: u32) -> bool {
-        self.focused_page == Some(page)
+    /// The sketch was used after the PDF page, on this or another note page.
+    pub(crate) fn is_in_use(&self) -> bool {
+        self.focused_page.is_some()
+    }
+
+    /// Tool change from a shortcut or menu: like the toolbar, drops a half-drawn shape.
+    pub(crate) fn set_tool(&mut self, tool: SketchTool) {
+        self.active = None;
+        self.tool = tool;
+    }
+
+    /// Zoom about the middle of the panel on the next frame.
+    pub(crate) fn zoom_by(&mut self, factor: f32) {
+        self.zoom_request = Some(ZoomRequest::Step(factor));
+    }
+
+    pub(crate) fn reset_zoom(&mut self) {
+        self.zoom_request = Some(ZoomRequest::Reset);
     }
 
     pub(crate) fn clear_focus(&mut self) {
@@ -427,8 +439,8 @@ fn toolbar(
             if icon_button(ui, icon, st.tool == tool, true, tip).clicked() {
                 // Switching tool drops a half-drawn shape; an open text box commits by itself
                 // when it loses the focus.
-                st.active = None;
-                st.tool = tool;
+                st.set_tool(tool);
+                st.focused_page = Some(page);
             }
         }
 
@@ -765,6 +777,56 @@ fn text_rect(
     ))
 }
 
+/// Same pointers as on the PDF page.
+#[allow(clippy::too_many_arguments)]
+fn paint_cursor(
+    ui: &egui::Ui,
+    st: &SketchState,
+    page: u32,
+    sketches: &HashMap<u32, SketchPage>,
+    origin: Pos2,
+    painter: &egui::Painter,
+    pointer: Option<Pos2>,
+    ink: &annotations::ink::InkPrefs,
+) {
+    use crate::annotations::AnnotationTool;
+    let (tool, glyph) = match st.tool {
+        SketchTool::Hand => return ui.ctx().set_cursor_icon(egui::CursorIcon::Grab),
+        SketchTool::Pen => (AnnotationTool::Draw, ""),
+        SketchTool::Eraser => (AnnotationTool::Eraser, ""),
+        SketchTool::Line => (AnnotationTool::Shape, "󰕞"),
+        SketchTool::Arrow => (AnnotationTool::Shape, "󰁔"),
+        SketchTool::Rect => (AnnotationTool::Shape, "󰝣"),
+        SketchTool::Circle => (AnnotationTool::Shape, "󰝥"),
+        SketchTool::Text => (AnnotationTool::TextBox, "󰊄"),
+    };
+    let Some(pos) = pointer else {
+        return;
+    };
+    let over_text = st.tool == SketchTool::Text
+        && sketches.get(&page).is_some_and(|sheet| {
+            sheet.strokes.iter().any(|a| {
+                a.kind == AnnotationKind::TextBox
+                    && text_rect(painter, origin, st.zoom, a)
+                        .is_some_and(|r| r.expand(3.0).contains(pos))
+            })
+        });
+    if over_text {
+        return ui.ctx().set_cursor_icon(egui::CursorIcon::Text);
+    }
+    ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+    if tool == AnnotationTool::Eraser {
+        painter.circle_stroke(
+            pos,
+            ink.eraser_radius() * st.zoom,
+            Stroke::new(1.0, Color32::from_black_alpha(140)),
+        );
+        return;
+    }
+    let color = Color32::from_rgb(st.color[0], st.color[1], st.color[2]);
+    crate::workspace::paint_tool_cursor(ui.ctx(), ui.layer_id(), pos, tool, color, glyph);
+}
+
 fn canvas_area(
     ui: &mut egui::Ui,
     st: &mut SketchState,
@@ -918,31 +980,14 @@ fn canvas_area(
             changed |= st.commit_pending(sketches);
         }
 
-        // Cursor and eraser preview.
-        if resp.hovered() {
-            ui.ctx().set_cursor_icon(match st.tool {
-                SketchTool::Hand if resp.dragged() => egui::CursorIcon::Grabbing,
-                SketchTool::Hand => egui::CursorIcon::Grab,
-                SketchTool::Text => egui::CursorIcon::Text,
-                _ => egui::CursorIcon::Crosshair,
-            });
-            if st.tool == SketchTool::Eraser
-                && let Some(p) = pointer
-            {
-                painter.circle_stroke(
-                    p,
-                    ink.eraser_radius() * zoom,
-                    Stroke::new(1.0, Color32::from_black_alpha(140)),
-                );
-            }
-        }
-
         // The hand tool, or a middle-button drag, moves the canvas.
         let panning = resp.dragged_by(PointerButton::Middle)
             || (st.tool == SketchTool::Hand && resp.dragged_by(PointerButton::Primary));
         if panning {
             ui.scroll_with_delta(resp.drag_delta() * PAN_SPEED);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        } else if resp.hovered() {
+            paint_cursor(ui, st, page, sketches, origin, &painter, pointer, ink);
         }
 
         changed |= handle_input(
@@ -995,29 +1040,18 @@ fn handle_input(
         || resp.clicked_by(primary)
     {
         st.focused_page = Some(page);
-    }
-
-    // Drawing near the edge of the panel scrolls the canvas along, so a stroke can go on.
-    if st.active.is_some()
-        && drawing
-        && let Some(p) = pos
-    {
-        let view = ui.clip_rect();
-        let speed = |dist_to_edge: f32| {
-            ((AUTOSCROLL_EDGE_PX - dist_to_edge).clamp(0.0, AUTOSCROLL_EDGE_PX)
-                / AUTOSCROLL_EDGE_PX)
-                * AUTOSCROLL_MAX_PX
-        };
-        let delta = vec2(
-            speed(p.x - view.left()) - speed(view.right() - p.x),
-            speed(p.y - view.top()) - speed(view.bottom() - p.y),
-        );
-        if delta != Vec2::ZERO {
-            ui.scroll_with_delta(delta);
-            ui.ctx().request_repaint();
+        // Otherwise an editor left focused would swallow the plain-key tool shortcuts.
+        if st.edit.is_none() {
+            ui.memory_mut(|m| {
+                if let Some(id) = m.focused() {
+                    m.surrender_focus(id);
+                }
+            });
         }
     }
 
+    // The canvas never scrolls on its own while a stroke is in progress: it would move the page
+    // from under the pen. Wheel, hand tool and scroll bars still move it.
     // Follow the pen from the moment it touches down: egui only reports a drag after a few
     // pixels of movement, and the start of the stroke would be lost.
     // Every reading of the pen during this frame, with its pressure when the device has one (a
@@ -1334,6 +1368,21 @@ mod tests {
         fn strokes(&self) -> &[PageAnnotation] {
             self.sketches.get(&1).map_or(&[][..], |s| &s.strokes)
         }
+    }
+
+    #[test]
+    fn the_canvas_stays_still_while_drawing_at_its_edge() {
+        let mut h = Harness::new(400.0, 600.0);
+        make_scrollable(&mut h);
+        let base = h.st.scroll_offset;
+        h.st.tool = SketchTool::Pen;
+        h.moved(200.0, 200.0);
+        h.button(200.0, 200.0, true);
+        for _ in 0..10 {
+            h.moved(200.0, 596.0);
+        }
+        assert_eq!(h.st.scroll_offset, base);
+        h.button(200.0, 596.0, false);
     }
 
     #[test]
@@ -1821,29 +1870,6 @@ mod tests {
             h.strokes().len(),
             1,
             "only the line made by make_scrollable"
-        );
-    }
-
-    #[test]
-    fn drawing_near_the_edge_scrolls_the_canvas_along() {
-        let mut h = Harness::new(400.0, 600.0);
-        make_scrollable(&mut h);
-        let base = h.st.scroll_offset.y;
-        h.st.tool = SketchTool::Pen;
-        h.moved(200.0, 300.0);
-        h.button(200.0, 300.0, true);
-        h.moved(200.0, 450.0);
-        // Keep the pointer at the bottom edge: the canvas keeps scrolling.
-        for _ in 0..12 {
-            h.moved(200.0, 596.0);
-        }
-        let offset = h.st.scroll_offset.y;
-        h.button(200.0, 596.0, false);
-        assert!(offset > base + 20.0, "scrolled from {base} to {offset}");
-        let stroke = h.strokes().last().unwrap();
-        assert!(
-            stroke.points.last().unwrap().1 > stroke.points[0].1 + 200.0,
-            "the stroke follows the scroll"
         );
     }
 

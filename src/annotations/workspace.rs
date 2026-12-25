@@ -74,6 +74,59 @@ fn paint_laser_spot(painter: &egui::Painter, pos: egui::Pos2, alpha: u8) {
     );
 }
 
+/// Draws the pointer of a drawing tool, shared by the PDF page and the sketch. The caller hides
+/// the system cursor; the eraser has no pointer of its own, only its reach circle.
+pub(crate) fn paint_tool_cursor(
+    ctx: &egui::Context,
+    layer: egui::LayerId,
+    pos: egui::Pos2,
+    tool: AnnotationTool,
+    color: egui::Color32,
+    glyph: &str,
+) {
+    let painter = ctx.layer_painter(layer).with_clip_rect(ctx.content_rect());
+    if tool == AnnotationTool::Laser {
+        paint_laser_spot(&painter, pos, 255);
+        return;
+    }
+    // Snap the painted cursor, not the annotation coordinates.
+    let ppp = ctx.pixels_per_point();
+    let pos = egui::pos2((pos.x * ppp).round() / ppp, (pos.y * ppp).round() / ppp);
+    if tool == AnnotationTool::Draw {
+        painter.circle_stroke(pos, 3.0, egui::Stroke::new(1.5, egui::Color32::BLACK));
+        painter.circle_stroke(pos, 3.0, egui::Stroke::new(0.75, color));
+        return;
+    }
+    let line = |a: (f32, f32), b: (f32, f32)| {
+        let points = [pos + egui::vec2(a.0, a.1), pos + egui::vec2(b.0, b.1)];
+        painter.line_segment(points, egui::Stroke::new(1.5, egui::Color32::BLACK));
+        painter.line_segment(points, egui::Stroke::new(0.75, color));
+    };
+    if tool == AnnotationTool::Highlight {
+        let corners = [(-7.0, 3.0), (3.0, -7.0), (7.0, -3.0), (-3.0, 7.0)];
+        let points = corners
+            .iter()
+            .map(|&(x, y)| pos + egui::vec2(x, y))
+            .collect();
+        painter.add(egui::Shape::convex_polygon(
+            points,
+            color,
+            egui::Stroke::new(0.9, egui::Color32::BLACK),
+        ));
+        return;
+    }
+    line((-5.0, 0.0), (5.0, 0.0));
+    line((0.0, -5.0), (0.0, 5.0));
+    // Keep the glyph at a fixed offset instead of flipping at screen edges.
+    painter.text(
+        pos + egui::vec2(12.0, 12.0),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        egui::FontId::proportional(13.0),
+        color,
+    );
+}
+
 impl Lapis {
     pub(super) fn annotation_color(&self) -> [u8; 3] {
         self.pending_annotation_color.unwrap_or_else(|| {
@@ -1476,51 +1529,18 @@ impl Lapis {
             return;
         }
         ctx.set_cursor_icon(egui::CursorIcon::None);
-        let painter = ctx.layer_painter(layer).with_clip_rect(ctx.content_rect());
-        if self.annotation_tool == AnnotationTool::Laser {
-            paint_laser_spot(&painter, pos, 255);
-            return;
-        }
         let color = if self.annotation_tool.color_slot().is_some() {
             rgb(self.annotation_color())
         } else {
             egui::Color32::WHITE
         };
-        // Snap the painted cursor, not the annotation coordinates.
-        let ppp = ctx.pixels_per_point();
-        let pos = egui::pos2((pos.x * ppp).round() / ppp, (pos.y * ppp).round() / ppp);
-        if self.annotation_tool == AnnotationTool::Draw {
-            painter.circle_stroke(pos, 3.0, egui::Stroke::new(1.5, egui::Color32::BLACK));
-            painter.circle_stroke(pos, 3.0, egui::Stroke::new(0.75, color));
-            return;
-        }
-        let line = |a: (f32, f32), b: (f32, f32)| {
-            let points = [pos + egui::vec2(a.0, a.1), pos + egui::vec2(b.0, b.1)];
-            painter.line_segment(points, egui::Stroke::new(1.5, egui::Color32::BLACK));
-            painter.line_segment(points, egui::Stroke::new(0.75, color));
-        };
-        if self.annotation_tool == AnnotationTool::Highlight {
-            let corners = [(-7.0, 3.0), (3.0, -7.0), (7.0, -3.0), (-3.0, 7.0)];
-            let points = corners
-                .iter()
-                .map(|&(x, y)| pos + egui::vec2(x, y))
-                .collect();
-            painter.add(egui::Shape::convex_polygon(
-                points,
-                color,
-                egui::Stroke::new(0.9, egui::Color32::BLACK),
-            ));
-            return;
-        }
-        line((-5.0, 0.0), (5.0, 0.0));
-        line((0.0, -5.0), (0.0, 5.0));
-        // Keep the glyph at a fixed offset instead of flipping at screen edges.
-        painter.text(
-            pos + egui::vec2(12.0, 12.0),
-            egui::Align2::CENTER_CENTER,
-            self.annotation_cursor_icon(),
-            egui::FontId::proportional(13.0),
+        paint_tool_cursor(
+            ctx,
+            layer,
+            pos,
+            self.annotation_tool,
             color,
+            self.annotation_cursor_icon(),
         );
     }
 
@@ -1534,7 +1554,8 @@ impl Lapis {
         if self.pdf_panning {
             return;
         }
-        if img_resp.clicked() || img_resp.drag_started() {
+        // Right-click too: the radial menu it opens must act on the page.
+        if img_resp.clicked() || img_resp.secondary_clicked() || img_resp.drag_started() {
             self.sketch.clear_focus();
         }
         // Screenshots are painted first so that text boxes (drawn right after) always end up on top.

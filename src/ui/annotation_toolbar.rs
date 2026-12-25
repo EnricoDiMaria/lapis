@@ -147,6 +147,7 @@ impl Lapis {
                                 .clicked()
                             {
                                 self.annotation_tool = tool;
+                                self.sketch.clear_focus();
                                 ui.close();
                             }
                         }
@@ -254,6 +255,7 @@ impl Lapis {
         response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, label));
         if response.clicked() {
             self.annotation_tool = tool;
+            self.sketch.clear_focus();
         }
         if tool == AnnotationTool::Shape
             && let Some(align) = shape_popup

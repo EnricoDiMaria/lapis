@@ -223,6 +223,39 @@ mod tests {
         assert!(third.hidden_pages.is_empty() && third.user_bookmarks.is_empty());
     }
 
+    #[test]
+    fn tool_choices_go_to_the_sketch_or_the_page_in_use() {
+        let root = isolated_dir!(tool_choices_go_to_the_sketch_or_the_page_in_use);
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx);
+        let file = root.join("a.pdf");
+        pdf(&file, "tools");
+        assert!(app.open_pdf(file, &ctx));
+        app.show_notes = true;
+        app.note_mode = NoteMode::Sketch;
+        app.annotation_tool = AnnotationTool::Cursor;
+
+        app.sketch.seed_undo_for_test(app.note_page);
+        app.choose_tool(AnnotationTool::Eraser);
+        assert_eq!(app.sketch.tool, SketchTool::Eraser);
+        app.choose_shape(ShapeKind::Arrow);
+        assert_eq!(app.sketch.tool, SketchTool::Arrow);
+        app.choose_tool(AnnotationTool::Highlight);
+        assert_eq!(app.sketch.tool, SketchTool::Arrow);
+        assert_eq!(app.annotation_tool, AnnotationTool::Cursor);
+
+        // Turning the page does not hand the shortcuts back to the PDF.
+        app.note_page += 1;
+        app.choose_tool(AnnotationTool::Eraser);
+        assert_eq!(app.sketch.tool, SketchTool::Eraser);
+        app.choose_shape(ShapeKind::Arrow);
+
+        app.sketch.clear_focus();
+        app.choose_tool(AnnotationTool::Draw);
+        assert_eq!(app.annotation_tool, AnnotationTool::Draw);
+        assert_eq!(app.sketch.tool, SketchTool::Arrow);
+    }
+
     /// What Save and closing do, without the background worker.
     fn commit(app: &mut Lapis) {
         app.sync_local_checkpoint().unwrap();

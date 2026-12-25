@@ -1027,8 +1027,7 @@ impl Lapis {
                                 Some(shape_shortcut_hint(&self.app_state.shortcuts, *sk, lbl));
                         }
                         if clicked && is_hov {
-                            self.shape_kind = *sk;
-                            self.annotation_tool = AnnotationTool::Shape;
+                            self.choose_shape(*sk);
                             close_menu = left_clicked;
                         }
                     }
@@ -1057,7 +1056,11 @@ impl Lapis {
                             label_hover = Some(name.to_string());
                         }
                         if clicked && is_hov {
-                            self.pending_annotation_color = Some(col);
+                            if self.sketch_focused() {
+                                self.sketch.color = col;
+                            } else {
+                                self.pending_annotation_color = Some(col);
+                            }
                             close_menu = left_clicked;
                         }
                     }
@@ -1140,7 +1143,7 @@ impl Lapis {
                     }
 
                     if clicked && is_hov {
-                        self.annotation_tool = tool;
+                        self.choose_tool(tool);
                         if tool == AnnotationTool::Shape {
                             // Shape picker stays open so its shape can be chosen next.
                             ui.data_mut(|d| d.insert_temp(pick_id, raw_center));
