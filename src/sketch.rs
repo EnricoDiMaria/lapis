@@ -16,6 +16,12 @@ use std::collections::HashMap;
 /// Mouse wheel / trackpad scrolling speed of the canvas (the egui default is 1.0).
 const WHEEL_SPEED: f32 = 3.0;
 const PAN_SPEED: f32 = 3.0;
+/// Auto-pan: a stroke ending this close to the right or bottom edge asks for more room...
+const PAN_EDGE_PX: f32 = 25.0;
+/// ...granted after this pause without a new stroke...
+const PAN_DELAY_SECS: f64 = 0.1;
+/// ...by gliding until the stroke's end sits at this fraction of the panel.
+const PAN_TARGET: f32 = 0.75;
 const MIN_ZOOM: f32 = 0.25;
 const MAX_ZOOM: f32 = 4.0;
 const UNDO_LIMIT: usize = 40;
@@ -86,6 +92,15 @@ struct TextEditState {
     focus_requested: bool,
 }
 
+/// A pan waiting for its pause, or gliding.
+struct AutoPan {
+    page: u32,
+    due: f64,
+    /// Scroll distance still to cover, in screen pixels.
+    remaining: Vec2,
+    started: bool,
+}
+
 #[derive(Clone, Copy)]
 enum ZoomRequest {
     /// Multiply the zoom (toolbar + and -).
@@ -118,6 +133,10 @@ pub struct SketchState {
     pending_scroll: Option<Vec2>,
     /// Where the canvas is scrolled to (from the last frame).
     pub scroll_offset: Vec2,
+    pub auto_pan: bool,
+    pan: Option<AutoPan>,
+    /// Right and bottom extent, in sketch units, of a stroke committed during this frame.
+    stroke_end: Option<(f32, f32)>,
 }
 
 impl Default for SketchState {
@@ -139,6 +158,9 @@ impl Default for SketchState {
             zoom_request: None,
             pending_scroll: None,
             scroll_offset: Vec2::ZERO,
+            auto_pan: true,
+            pan: None,
+            stroke_end: None,
         }
     }
 }
@@ -165,6 +187,8 @@ impl SketchState {
         self.zoom_request = None;
         self.pending_scroll = None;
         self.scroll_offset = Vec2::ZERO;
+        self.pan = None;
+        self.stroke_end = None;
     }
 
     fn can_undo(&self, page: u32) -> bool {
@@ -827,6 +851,87 @@ fn paint_cursor(
     crate::workspace::paint_tool_cursor(ui.ctx(), ui.layer_id(), pos, tool, color, glyph);
 }
 
+/// Makes room after writing near an edge. It waits for a pause, so the canvas never moves from
+/// under the pen, and any new input from the person cancels it.
+fn auto_pan(
+    ui: &egui::Ui,
+    st: &mut SketchState,
+    page: u32,
+    origin: Pos2,
+    content: Vec2,
+    draw_hold: &crate::shortcuts::ShortcutBinding,
+) {
+    let view = ui.clip_rect();
+    let (now, dt) = ui.input(|i| (i.time, i.stable_dt.min(0.1)));
+    let ended = st.stroke_end.take();
+    if !st.auto_pan {
+        st.pan = None;
+        return;
+    }
+    if let Some(end) = ended {
+        let end = to_screen(origin, st.zoom, end);
+        // The zone and target shrink with the panel, so a small panel does not pan at once.
+        let room = |end: f32, min: f32, size: f32| {
+            if end > min + size - PAN_EDGE_PX.min(size * 0.25) {
+                end - (min + size * PAN_TARGET)
+            } else {
+                0.0
+            }
+        };
+        let wanted = vec2(
+            room(end.x, view.left(), view.width()),
+            room(end.y, view.top(), view.height()),
+        );
+        st.pan = (wanted != Vec2::ZERO).then_some(AutoPan {
+            page,
+            due: now + PAN_DELAY_SECS,
+            remaining: wanted,
+            started: false,
+        });
+        if st.pan.is_some() {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_secs_f64(PAN_DELAY_SECS));
+        }
+        return;
+    }
+
+    let interrupted = st.active.is_some()
+        || st.edit.is_some()
+        || st.pending_scroll.is_some()
+        || ui.input(|i| {
+            i.pointer.any_pressed()
+                || i.pointer.any_down()
+                || i.smooth_scroll_delta != Vec2::ZERO
+                || draw_hold.is_held(i)
+        });
+    let Some(pan) = st.pan.as_mut() else {
+        return;
+    };
+    // A pan whose time passed while the sketch was hidden is stale.
+    if interrupted || pan.page != page || (!pan.started && now > pan.due + 1.0) {
+        st.pan = None;
+        return;
+    }
+    if now < pan.due {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_secs_f64(pan.due - now));
+        return;
+    }
+    pan.started = true;
+    let mut step = pan.remaining * (1.0 - (-10.0 * dt).exp());
+    if pan.remaining.length() < 1.0 {
+        step = pan.remaining;
+    }
+    pan.remaining -= step;
+    let done = pan.remaining == Vec2::ZERO;
+    let max = (content - view.size()).max(Vec2::ZERO);
+    st.pending_scroll = Some((view.min - origin + step).clamp(Vec2::ZERO, max));
+    if done {
+        st.pan = None;
+    }
+    ui.ctx().request_repaint();
+}
+
 fn canvas_area(
     ui: &mut egui::Ui,
     st: &mut SketchState,
@@ -993,6 +1098,7 @@ fn canvas_area(
         changed |= handle_input(
             ui, st, page, sketches, &resp, origin, zoom, &painter, draw_hold, ink,
         );
+        auto_pan(ui, st, page, origin, content, draw_hold);
         changed
     });
     st.scroll_offset = output.state.clamped_offset();
@@ -1278,6 +1384,11 @@ fn commit_stroke(
         .map(|s| s.strokes.clone())
         .unwrap_or_default();
     st.push_undo(page, before);
+    st.stroke_end = stroke
+        .points
+        .iter()
+        .copied()
+        .reduce(|a, b| (a.0.max(b.0), a.1.max(b.1)));
     st.sheet_mut(sketches, page).strokes.push(stroke);
     true
 }
@@ -1871,6 +1982,38 @@ mod tests {
             1,
             "only the line made by make_scrollable"
         );
+    }
+
+    /// Lets `seconds` pass without input.
+    fn wait(h: &mut Harness, seconds: f64) {
+        for _ in 0..(seconds / 0.05).ceil() as usize {
+            h.frame(vec![]);
+        }
+    }
+
+    #[test]
+    fn the_canvas_pans_after_a_pause_following_a_stroke_near_the_edge() {
+        let mut h = Harness::new(400.0, 600.0);
+        h.drag((100.0, 450.0), (150.0, 580.0));
+        wait(&mut h, 0.3);
+        assert_eq!(h.st.scroll_offset, Vec2::ZERO, "not before the pause is over");
+        wait(&mut h, 2.0);
+        assert!(h.st.scroll_offset.y > 100.0, "{:?}", h.st.scroll_offset);
+        assert_eq!(h.st.scroll_offset.x, 0.0);
+    }
+
+    #[test]
+    fn a_new_stroke_or_the_setting_cancels_the_pan() {
+        let mut h = Harness::new(400.0, 600.0);
+        h.drag((100.0, 450.0), (150.0, 580.0));
+        h.drag((100.0, 200.0), (150.0, 220.0));
+        wait(&mut h, 2.0);
+        assert_eq!(h.st.scroll_offset, Vec2::ZERO);
+
+        h.st.auto_pan = false;
+        h.drag((100.0, 450.0), (150.0, 580.0));
+        wait(&mut h, 2.0);
+        assert_eq!(h.st.scroll_offset, Vec2::ZERO);
     }
 
     #[test]

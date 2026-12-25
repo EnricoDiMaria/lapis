@@ -421,6 +421,8 @@ pub struct AppSettings {
     pub default_page_style: crate::notes::BlankPageStyle,
     /// Show the per-page Sketch tab in the notes panel (and include sketches in exports).
     pub sketch_enabled: bool,
+    /// Move the sketch canvas after a stroke ends near its right or bottom edge.
+    pub sketch_auto_pan: bool,
     /// Density of the whole interface (`compact_topbar` was the former boolean key).
     #[serde(alias = "compact_topbar", alias = "topbar_density")]
     pub ui_density: UiDensity,
@@ -468,6 +470,7 @@ impl Default for AppSettings {
             bottom_notes: true,
             default_page_style: crate::notes::BlankPageStyle::Ruled,
             sketch_enabled: true,
+            sketch_auto_pan: true,
             ui_density: UiDensity::Standard,
             topbar_auto_hide: false,
             topbar_position: TopbarPosition::Top,

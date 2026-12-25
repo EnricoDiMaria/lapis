@@ -376,6 +376,7 @@ impl Lapis {
                     if self.note_mode == NoteMode::Sketch {
                         let sketch_page = self.note_page;
                         let ink_before = self.ink();
+                        self.sketch.auto_pan = self.app_state.settings.sketch_auto_pan;
                         let mut ink = ink_before;
                         if sketch::show(
                             ui,

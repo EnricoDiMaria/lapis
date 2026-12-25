@@ -395,7 +395,11 @@ like notes.
 The canvas fills the whole panel below its toolbar and grows as you draw, so there are no page edges and it
 works the same in a narrow side panel and in a wide bottom panel (moving the panel never changes what you
 drew, it only shows a different part of the canvas). To move around use the **hand** tool, drag with the middle
-mouse button, or scroll with the wheel / trackpad. The canvas never scrolls on its own while you are drawing. A thin scroll bar at the edge shows where you are and whether there is more canvas. `Ctrl + wheel` or
+mouse button, or scroll with the wheel / trackpad. The canvas never scrolls on its own while you are drawing.
+
+**Auto-pan:** end a stroke near the right or bottom edge and pause for a moment, and the canvas glides to make room. Starting another stroke, clicking or scrolling cancels the movement. To turn it off, open **Settings** and switch off **Auto-pan the Sketch canvas**, next to the Sketch tab option.
+
+A thin scroll bar at the edge shows where you are and whether there is more canvas. `Ctrl + wheel` or
 pinch zooms around the cursor.
 
 Hold **Spacebar** and move the pointer to draw in the Sketch canvas without clicking. Release Space to finish the stroke. This works with the pen, shape tools, and eraser; the hand and text tools keep their normal interaction.

@@ -499,6 +499,17 @@ impl Lapis {
                                                                     }
                                                                 }
                                                             }
+                                                            if self.app_state.settings.sketch_enabled
+                                                                && settings_toggle(
+                                                                    ui,
+                                                                    &mut self.app_state.settings.sketch_auto_pan,
+                                                                    "Auto-pan the Sketch canvas",
+                                                                    "After a stroke near the right or bottom edge, a short pause makes room by moving the canvas.",
+                                                                )
+                                                                .changed()
+                                                            {
+                                                                settings_dirty = true;
+                                                            }
                                                         });
 
                                                         settings_section(ui, "Audio", "Voice memos and lesson recordings.", |ui| {
