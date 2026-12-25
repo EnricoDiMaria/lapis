@@ -164,8 +164,9 @@ pub(crate) fn annotation_kind_color_slot(kind: AnnotationKind) -> Option<usize> 
     }
 }
 
-#[derive(PartialEq, Clone, Copy)]
+#[derive(Debug, Default, PartialEq, Clone, Copy, serde::Serialize, serde::Deserialize)]
 pub(crate) enum ShapeKind {
+    #[default]
     Rect,
     Circle,
     Line,

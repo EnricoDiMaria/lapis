@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Global defaults with per-document overrides:** pen and eraser sizes set in Settings apply to every document; sizes changed on the annotation bar apply to the open document only.
+- **Disable spellcheck for this document** in Settings > Dictionaries, next to the switch for all documents.
+
 - Initial native Wayland support for Wacom tablets and stylus input on Linux.
 - Choose the **Eraser size** (2-40 px) in Settings > Drawing, or with the slider on the annotation bar while the eraser is selected. The sketch eraser has the same slider. The size is shared by the PDF pages and the sketch.
 - Choose the **Stroke smoothing** (0-100 %) in Settings > Drawing. At 0 % a stroke stays exactly as drawn.
@@ -29,6 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stroke smoothing is gentler by default and works in screen pixels, so it no longer depends on the page size or shape. PDF pages and the sketch now share the same smoothing, tap and eraser behavior.
 
 ### Fixed
+
+- **Per-document state is no longer lost.** Hidden pages, bookmarks, reading position and layout were kept only for the 15 most recent files, and were lost when the recent list was cleared. Each document now has its own record.
+- **Renaming or moving a PDF keeps its state**, including a PDF with no saved Lapis data, as long as its content is unchanged.
+- With several windows open, one window no longer overwrites the settings and recent files saved by another.
+- The pen width, shape, text box style, book cover mode, sidebar tab and flashcard auto-sync are remembered between sessions.
+- View changes such as zoom, night mode and panel visibility are saved as they happen, not only when the document is closed.
 
 - Pen strokes, shapes, arrowheads, dots and the eraser now keep their size relative to the page when the page is resized or zoomed. They used to keep a fixed size on screen, so a smaller page made the ink look larger. Stroke widths are measured in points of the page, as in the exported PDF, so the screen and the export now agree; the eraser size is measured at 100 % zoom. The sketch eraser follows the zoom too.
 - Text on small pages (PDF text boxes and sketch text) is no longer held at a minimum of 6 px, which made it grow relative to the page, and sketch text boxes wrap the same at any zoom.

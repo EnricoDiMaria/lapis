@@ -1272,6 +1272,8 @@ mod touch_pan_page_view_tests {
                 screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1200.0, 720.0))),
                 time: Some(self.time),
                 events,
+                // As on real hardware: a zoomed page render can exceed the 2048 px default.
+                max_texture_side: Some(8192),
                 ..Default::default()
             };
             let (app, frame) = (&mut self.app, &mut self.frame);

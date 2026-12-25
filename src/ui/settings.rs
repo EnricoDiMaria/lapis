@@ -334,15 +334,19 @@ impl Lapis {
                                                             settings_subheading(ui, "Drawing");
                                                             ui.horizontal(|ui| {
                                                                 ui.label("Stroke Thickness:");
-                                                                ui.add(
-                                                                    egui::Slider::new(
-                                                                        &mut self.stroke_width,
-                                                                        crate::annotations::MIN_STROKE_WIDTH..=crate::annotations::MAX_STROKE_WIDTH,
+                                                                let slider = ui
+                                                                    .add(
+                                                                        egui::Slider::new(
+                                                                            &mut self.app_state.tools.pen_width,
+                                                                            crate::annotations::MIN_STROKE_WIDTH..=crate::annotations::MAX_STROKE_WIDTH,
+                                                                        )
+                                                                        .logarithmic(true)
+                                                                        .suffix(" px"),
                                                                     )
-                                                                    .logarithmic(true)
-                                                                    .suffix(" px"),
-                                                                )
-                                                                    .on_hover_text("Measured on the page: it scales with the page and is the same in the exported PDF");
+                                                                    .on_hover_text("Default for all documents. Measured on the page: it scales with the page and is the same in the exported PDF");
+                                                                if slider.changed() {
+                                                                    settings_dirty = true;
+                                                                }
                                                             });
                                                             ui.horizontal(|ui| {
                                                                 ui.label("Eraser size:");
@@ -354,6 +358,16 @@ impl Lapis {
                                                                     settings_dirty = true;
                                                                 }
                                                             });
+                                                            if self.doc_overrides.pen_width.is_some() || self.doc_overrides.eraser_px.is_some() {
+                                                                ui.horizontal_wrapped(|ui| {
+                                                                    ui.weak("This document has its own pen or eraser size.");
+                                                                    if ui.button("Use the global sizes here").clicked() {
+                                                                        self.doc_overrides.pen_width = None;
+                                                                        self.doc_overrides.eraser_px = None;
+                                                                    }
+                                                                });
+                                                            }
+                                                            self.apply_effective_prefs();
                                                             ui.horizontal(|ui| {
                                                                 ui.label("Stroke smoothing:");
                                                                 if crate::annotations::ink::smoothing_ui(ui, &mut self.app_state.settings.ink) {
@@ -1451,6 +1465,8 @@ let state_path = crate::state::AppState::config_path();
                                                                 }
                                                                 StorageAction::ClearRecent => {
                                                                     self.app_state.recent_files.clear();
+                                                                    // Lets the open document join the list again.
+                                                                    self.saved_record = None;
                                                                     settings_dirty = true;
                                                                     "󰄬 Recent files list cleared".to_string()
                                                                 }
@@ -1509,13 +1525,24 @@ let state_path = crate::state::AppState::config_path();
                                                         if settings_toggle(
                                                                 ui,
                                                                 &mut self.app_state.settings.spellcheck_enabled,
-                                                                "Enable offline spellcheck in Markdown notes",
+                                                                "Enable offline spellcheck in Markdown notes (all documents)",
                                                                 "Underlines unknown words in the notes editor; right-click one for suggestions.",
                                                             )
                                                             .changed()
                                                         {
-                                                            self.spellchecker.enabled = self.app_state.settings.spellcheck_enabled;
+                                                            self.apply_effective_prefs();
                                                             settings_dirty = true;
+                                                        }
+                                                        if self.has_pdf()
+                                                            && settings_toggle(
+                                                                ui,
+                                                                &mut self.doc_overrides.spellcheck_off,
+                                                                "Disable spellcheck for this document",
+                                                                "Remembered with this PDF only.",
+                                                            )
+                                                            .changed()
+                                                        {
+                                                            self.apply_effective_prefs();
                                                         }
 
                                                         ui.add_space(6.0);

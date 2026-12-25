@@ -1,0 +1,204 @@
+//! Global defaults, per-document overrides and their persistence.
+use super::*;
+use crate::annotations::ink::InkPrefs;
+use crate::annotations::{MAX_STROKE_WIDTH, MIN_STROKE_WIDTH};
+
+impl Lapis {
+    /// Ink settings in effect: the global ones, with this document's eraser size if it has one.
+    pub(super) fn ink(&self) -> InkPrefs {
+        let mut ink = self.app_state.settings.ink;
+        if let Some(px) = self.doc_overrides.eraser_px {
+            ink.eraser_px = px;
+        }
+        ink
+    }
+
+    /// Stores an edit made next to the page (annotation bar, sketch). The eraser size belongs to
+    /// the open document; the other ink options are global.
+    pub(super) fn apply_ink_edit(&mut self, mut edited: InkPrefs) {
+        let current = self.ink();
+        if self.has_pdf() {
+            if edited.eraser_px != current.eraser_px {
+                self.doc_overrides.eraser_px = Some(edited.eraser_px);
+            }
+            edited.eraser_px = self.app_state.settings.ink.eraser_px;
+        }
+        if edited != self.app_state.settings.ink {
+            self.app_state.settings.ink = edited;
+            self.app_state.save();
+        }
+    }
+
+    /// Applies "global default unless this document overrides it" to the live values.
+    pub(super) fn apply_effective_prefs(&mut self) {
+        let width = self
+            .doc_overrides
+            .pen_width
+            .unwrap_or(self.app_state.tools.pen_width);
+        self.stroke_width = if width.is_finite() {
+            width.clamp(MIN_STROKE_WIDTH, MAX_STROKE_WIDTH)
+        } else {
+            crate::annotations::DEFAULT_ANNOTATION_STROKE_WIDTH
+        };
+        self.spellchecker.enabled =
+            self.app_state.settings.spellcheck_enabled && !self.doc_overrides.spellcheck_off;
+    }
+
+    /// Restores the global tool choices at startup.
+    pub(super) fn restore_tool_prefs(&mut self) {
+        let tools = self.app_state.tools;
+        self.shape_kind = tools.shape_kind;
+        self.textbox_font_size = tools.textbox_font_size;
+        self.textbox_bold = tools.textbox_bold;
+        self.textbox_italic = tools.textbox_italic;
+        self.book_cover_mode = tools.book_cover_mode;
+        self.flashcard_sync_slide = tools.flashcard_sync_slide;
+        self.sidebar_tab = if tools.sidebar_outline {
+            SidebarTab::Outline
+        } else {
+            SidebarTab::Thumbnails
+        };
+        self.apply_effective_prefs();
+    }
+
+    /// Saves whatever changed during the frame. Comparing the values here covers every button,
+    /// menu and shortcut, so none of them has to remember to save.
+    pub(super) fn sync_preferences(&mut self) {
+        let tools = state::ToolPrefs {
+            pen_width: self.app_state.tools.pen_width,
+            shape_kind: self.shape_kind,
+            textbox_font_size: self.textbox_font_size,
+            textbox_bold: self.textbox_bold,
+            textbox_italic: self.textbox_italic,
+            book_cover_mode: self.book_cover_mode,
+            flashcard_sync_slide: self.flashcard_sync_slide,
+            sidebar_outline: self.sidebar_tab == SidebarTab::Outline,
+        };
+        if tools != self.app_state.tools {
+            self.app_state.tools = tools;
+            self.app_state.save();
+        }
+        self.save_session_state();
+    }
+
+    /// Records what the open file looks like now, to recognise it after a rename.
+    pub(super) fn remember_document_content(&self) {
+        if self.has_pdf() && self.tutorial_session.is_none() {
+            crate::docid::remember_content(&self.pdf_path);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::state::AppState;
+    use crate::test_support::isolated_dir;
+
+    fn app(ctx: &egui::Context) -> Lapis {
+        Lapis::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None)
+    }
+
+    /// A small PDF; `tag` makes its bytes unique.
+    fn pdf(path: &Path, tag: &str) {
+        let mut doc = mupdf::pdf::PdfDocument::new();
+        for _ in 0..3 {
+            doc.new_page(mupdf::Size::A4).unwrap();
+        }
+        doc.save(path.to_str().unwrap()).unwrap();
+        let mut bytes = std::fs::read(path).unwrap();
+        bytes.extend_from_slice(format!("\n%{tag}\n").as_bytes());
+        std::fs::write(path, bytes).unwrap();
+    }
+
+    #[test]
+    fn state_outlives_the_recent_list() {
+        let root = isolated_dir!(state_outlives_the_recent_list);
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx);
+        let first = root.join("first.pdf");
+        pdf(&first, "first");
+        assert!(app.open_pdf(first.clone(), &ctx));
+        app.hidden_pages.insert(2);
+        app.close_pdf();
+        // More documents than the recent list holds, then the list is cleared.
+        for i in 0..16 {
+            let other = root.join(format!("{i}.pdf"));
+            pdf(&other, &i.to_string());
+            assert!(app.open_pdf(other, &ctx));
+            app.close_pdf();
+        }
+        app.app_state.recent_files.clear();
+        assert!(app.open_pdf(first, &ctx));
+        assert!(app.hidden_pages.contains(&2));
+    }
+
+    #[test]
+    fn renamed_and_moved_files_keep_their_state() {
+        let root = isolated_dir!(renamed_and_moved_files_keep_their_state);
+        let ctx = egui::Context::default();
+        let mut first_run = app(&ctx);
+        let old = root.join("old.pdf");
+        pdf(&old, "moving");
+        assert!(first_run.open_pdf(old.clone(), &ctx));
+        first_run.current_page = 3;
+        first_run.hidden_pages.insert(1);
+        first_run.doc_overrides.spellcheck_off = true;
+        first_run.close_pdf();
+        drop(first_run);
+
+        std::fs::create_dir(root.join("sub")).unwrap();
+        let new = root.join("sub").join("new.pdf");
+        std::fs::rename(&old, &new).unwrap();
+        let mut second_run = app(&ctx);
+        assert!(second_run.open_pdf(new, &ctx));
+        assert_eq!(second_run.current_page, 3);
+        assert!(second_run.hidden_pages.contains(&1));
+        assert!(!second_run.spellchecker.enabled);
+    }
+
+    #[test]
+    fn documents_override_the_global_sizes_and_spellcheck() {
+        let root = isolated_dir!(documents_override_the_global_sizes_and_spellcheck);
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx);
+        let (a, b) = (root.join("a.pdf"), root.join("b.pdf"));
+        pdf(&a, "a");
+        pdf(&b, "b");
+        app.app_state.tools.pen_width = 4.0;
+        app.app_state.settings.ink.eraser_px = 20.0;
+
+        assert!(app.open_pdf(a.clone(), &ctx));
+        assert_eq!((app.stroke_width, app.ink().eraser_px), (4.0, 20.0));
+        app.doc_overrides.pen_width = Some(9.0);
+        let mut ink = app.ink();
+        ink.eraser_px = 30.0;
+        app.apply_ink_edit(ink);
+        app.doc_overrides.spellcheck_off = true;
+        app.apply_effective_prefs();
+
+        assert!(app.open_pdf(b, &ctx));
+        assert_eq!((app.stroke_width, app.ink().eraser_px), (4.0, 20.0));
+        assert!(app.spellchecker.enabled);
+
+        assert!(app.open_pdf(a, &ctx));
+        assert_eq!((app.stroke_width, app.ink().eraser_px), (9.0, 30.0));
+        assert!(!app.spellchecker.enabled);
+    }
+
+    #[test]
+    fn a_second_window_does_not_undo_the_first() {
+        let root = isolated_dir!(a_second_window_does_not_undo_the_first);
+        let mut first = AppState::load();
+        first.save();
+        let mut second = AppState::load();
+        first.tools.pen_width = 7.0;
+        first.save();
+        second.settings.note_font_size = 19.0;
+        second.save();
+        let saved = AppState::load();
+        assert_eq!(saved.tools.pen_width, 7.0);
+        assert_eq!(saved.settings.note_font_size, 19.0);
+        drop(root);
+    }
+}

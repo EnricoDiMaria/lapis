@@ -36,7 +36,7 @@ impl Lapis {
         if self.tutorial_session.is_some() {
             return;
         }
-        let changed = self.app_state.upsert_recent(RecentFileEntry {
+        let entry = RecentFileEntry {
             path: self.pdf_path.clone(),
             name: self.pdf_name.clone(),
             last_page: self.current_page,
@@ -53,11 +53,30 @@ impl Lapis {
             split_view: self.split_view_enabled,
             split_page: if self.split_page_chosen { self.split_secondary_page } else { 0 },
             split_zoom: self.split_secondary_zoom,
-        });
-        if changed {
-            self.session_save_due
-                .get_or_insert_with(|| Instant::now() + SESSION_SAVE_INTERVAL);
+        };
+        let record = DocRecord {
+            entry,
+            overrides: self.doc_overrides,
+        };
+        // Called after every frame: do nothing unless something changed.
+        if self.saved_record.as_ref() == Some(&record) {
+            return;
         }
+        self.app_state.upsert_recent(record.entry.clone());
+        self.saved_record = Some(record);
+        self.record_dirty = true;
+        self.session_save_due
+            .get_or_insert_with(|| Instant::now() + SESSION_SAVE_INTERVAL);
+    }
+
+    fn write_session(&mut self) -> std::io::Result<()> {
+        if self.record_dirty
+            && let (Some(key), Some(record)) = (&self.doc_key, &self.saved_record)
+        {
+            doc_store::save(key, record)?;
+            self.record_dirty = false;
+        }
+        self.app_state.try_save()
     }
 
     /// Opens or closes the split-view pane. The first time, it shows `first_page`; after that it
@@ -88,7 +107,7 @@ impl Lapis {
 
     pub(super) fn flush_session_state(&mut self) {
         if self.session_save_due.take().is_some()
-            && let Err(err) = self.app_state.try_save()
+            && let Err(err) = self.write_session()
         {
             eprintln!("Lapis: could not save session state: {err}");
             self.session_save_due = Some(Instant::now() + SAVE_RETRY_INTERVAL);
@@ -341,6 +360,7 @@ impl Lapis {
                 } else {
                     self.save_session_state();
                     self.flush_session_state();
+                    self.remember_document_content();
                 }
                 // Send Close in the next frame, separate from any CancelClose command.
                 self.allow_window_close = true;

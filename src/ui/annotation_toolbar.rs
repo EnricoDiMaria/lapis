@@ -351,24 +351,25 @@ impl Lapis {
         if self.annotation_tool == AnnotationTool::Eraser {
             // The eraser has no stroke: this is its size, shared with the sketch.
             ui.label("Eraser size");
-            if annotations::ink::eraser_size_ui(ui, &mut self.app_state.settings.ink) {
-                self.app_state.save();
+            // Changing it here affects this document only; the default is in Settings.
+            let mut ink = self.ink();
+            if annotations::ink::eraser_size_ui(ui, &mut ink) {
+                self.apply_ink_edit(ink);
             }
             if ui
                 .small_button("↺")
                 .on_hover_text(format!(
-                    "Reset eraser size to {} px",
-                    annotations::ink::DEFAULT_ERASER_PX
+                    "Use the global eraser size ({} px)",
+                    self.app_state.settings.ink.eraser_px
                 ))
                 .clicked()
             {
-                self.app_state.settings.ink.eraser_px = annotations::ink::DEFAULT_ERASER_PX;
-                self.app_state.save();
+                self.doc_overrides.eraser_px = None;
             }
             return;
         }
         ui.label("Stroke width");
-        ui.add(
+        let slider = ui.add(
                 egui::Slider::new(
                     &mut self.stroke_width,
                     annotations::MIN_STROKE_WIDTH..=annotations::MAX_STROKE_WIDTH,
@@ -377,12 +378,19 @@ impl Lapis {
                 .suffix(" px"),
             )
             .on_hover_text("Measured on the page: it scales with the page and is the same in the exported PDF");
+        if slider.changed() {
+            self.doc_overrides.pen_width = Some(self.stroke_width);
+        }
         if ui
             .small_button("↺")
-            .on_hover_text("Reset stroke width to 2.5 px")
+            .on_hover_text(format!(
+                "Use the global stroke width ({:.1} px)",
+                self.app_state.tools.pen_width
+            ))
             .clicked()
         {
-            self.stroke_width = annotations::DEFAULT_ANNOTATION_STROKE_WIDTH;
+            self.doc_overrides.pen_width = None;
+            self.apply_effective_prefs();
         }
     }
 

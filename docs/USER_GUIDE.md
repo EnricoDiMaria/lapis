@@ -60,6 +60,10 @@ When moving a PDF to another computer, remember to consider its associated Lapis
 
 Lapis remembers, for each document, the page, zoom, view mode, and the size of the notes panel (side, bottom, or Slideshow + Notes). Reopening a file restores them. Slideshow modes are not restored; the document reopens in the mode you started the slideshow from.
 
+Hidden pages, bookmarks, night mode, the Split View pane and the pen, eraser and spellcheck choices of a document are remembered too. They are kept for every document, not only the recent ones, and clearing the recent files list does not remove them.
+
+Renaming or moving a PDF keeps all of this. For a PDF that has no Lapis data saved inside it, the file must be byte-for-byte unchanged since Lapis last closed it, and no longer exist at the old location. A copy starts fresh while the original is still there.
+
 ---
 
 ## 2. PDF Viewing Modes
@@ -228,6 +232,10 @@ The PDF canvas shows a thin hollow ring for the pen, a small chisel-tip mark for
 ### Cursor
 
 Use the Cursor tool to interact with existing content and annotations without drawing a new mark. Press `V` when not typing to return to Cursor / Select, even if the annotation toolbar is closed. The other annotation tools also have single-letter defaults; see [Keybindings](#keybindings) for the full list. All these shortcuts can be changed or disabled in **Settings → Keybindings**.
+
+### Pen and eraser sizes
+
+**Settings > Drawing** sets the default pen width and eraser size for all documents. Changing either one on the annotation bar (or the eraser size in Sketch) applies to the open document only. The **↺** button on the bar, or **Use the global sizes here** in Settings, returns the document to the defaults.
 
 ### Draw / Pen
 
@@ -480,7 +488,12 @@ The Dictionaries settings section lets you install full Hunspell dictionaries, i
 
 A legacy `.txt` word list can still be loaded without affix rules. Dictionaries work offline after installation.
 
-Spellchecking can also be enabled or disabled through the application settings.
+In **Settings > Dictionaries**, spellchecking can be switched off:
+
+- **for all documents**, with **Enable offline spellcheck in Markdown notes (all documents)**;
+- **for the open document only**, with **Disable spellcheck for this document**.
+
+Both choices are remembered. The global switch takes priority: while it is off, no document is checked.
 
 ---
 
@@ -799,11 +812,11 @@ Tooltips and radial-menu labels show the current shortcut rather than the defaul
 - **Stored documents:** notes, audio and original-PDF copies per document, largest first, with cleanup actions and a cleaner for orphaned data.
 - **PDF revision history:** compact the current PDF to remove historical Lapis incremental updates.
 - **Temporary cache:** the time-stretched audio created for playback speeds other than 1x.
-- **App state:** the recent files list with its saved page, zoom and bookmarks, and the folders where notes and audio are kept.
+- **App state:** the recent files list, and the folders where notes and audio are kept. Clearing the list keeps each document's saved state.
 
 ### Dictionaries
 
-Turn spellcheck on or off, enable or add dictionaries (**Installed dictionaries**), and manage the words you added (**Custom words**).
+Turn spellcheck on or off (for all documents or only the open one), enable or add dictionaries (**Installed dictionaries**), and manage the words you added (**Custom words**).
 
 ### Credits
 

@@ -8,6 +8,7 @@ mod audio;
 mod clipboard;
 mod dialogs;
 mod doc_lock;
+mod doc_store;
 mod docid;
 mod export;
 mod flashcards;

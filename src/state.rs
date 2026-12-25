@@ -1,8 +1,10 @@
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::collections::{HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::annotations::ShapeKind;
 use crate::shortcuts::ShortcutsConfig;
 use crate::workspace::{ViewMode, ZoomMode};
 
@@ -483,6 +485,77 @@ impl AppSettings {
     }
 }
 
+/// Tool choices kept between sessions, shared by all documents.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolPrefs {
+    /// Default pen width; a document can override it.
+    pub pen_width: f32,
+    pub shape_kind: ShapeKind,
+    pub textbox_font_size: f32,
+    pub textbox_bold: bool,
+    pub textbox_italic: bool,
+    pub book_cover_mode: bool,
+    pub flashcard_sync_slide: bool,
+    /// The sidebar shows the outline rather than the thumbnails.
+    pub sidebar_outline: bool,
+}
+
+impl Default for ToolPrefs {
+    fn default() -> Self {
+        Self {
+            pen_width: crate::annotations::DEFAULT_ANNOTATION_STROKE_WIDTH,
+            shape_kind: ShapeKind::default(),
+            textbox_font_size: 16.0,
+            textbox_bold: false,
+            textbox_italic: false,
+            book_cover_mode: true,
+            flashcard_sync_slide: false,
+            sidebar_outline: false,
+        }
+    }
+}
+
+/// Three-way merge of saved state: a value this window changed since `base` wins, any other value
+/// comes from `disk`, where another window may have written it.
+fn merge_state(base: &Value, ours: &Value, disk: &Value) -> Value {
+    if ours == base {
+        return disk.clone();
+    }
+    match (base, ours, disk) {
+        (Value::Object(base), Value::Object(ours), Value::Object(disk)) => Value::Object(
+            ours.iter()
+                .map(|(key, value)| {
+                    let merged = match (base.get(key), disk.get(key)) {
+                        (Some(b), Some(d)) if key == "recent_files" => merge_recent(b, value, d),
+                        (Some(b), Some(d)) => merge_state(b, value, d),
+                        _ => value.clone(),
+                    };
+                    (key.clone(), merged)
+                })
+                .collect(),
+        ),
+        _ => ours.clone(),
+    }
+}
+
+/// Keeps our list and appends the files another window added since `base`.
+fn merge_recent(base: &Value, ours: &Value, disk: &Value) -> Value {
+    if ours == base {
+        return disk.clone();
+    }
+    let list = |v: &Value| v.as_array().cloned().unwrap_or_default();
+    let has = |items: &[Value], entry: &Value| items.iter().any(|e| e["path"] == entry["path"]);
+    let (base, mut merged) = (list(base), list(ours));
+    for entry in list(disk) {
+        if !has(&base, &entry) && !has(&merged, &entry) {
+            merged.push(entry);
+        }
+    }
+    merged.truncate(MAX_RECENT_FILES);
+    Value::Array(merged)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct AppState {
@@ -495,6 +568,10 @@ pub struct AppState {
     pub export_settings: ExportSettings,
     pub shortcuts: ShortcutsConfig,
     pub settings: AppSettings,
+    pub tools: ToolPrefs,
+    /// The state as this window last read or wrote it, to merge with other windows.
+    #[serde(skip)]
+    synced: Option<Value>,
     #[serde(default = "default_annotation_colors")]
     pub annotation_colors: [[u8; 3]; 6],
 }
@@ -519,6 +596,8 @@ impl Default for AppState {
             export_settings: ExportSettings::default(),
             shortcuts: ShortcutsConfig::default(),
             settings: AppSettings::default(),
+            tools: ToolPrefs::default(),
+            synced: None,
             annotation_colors: default_annotation_colors(),
         }
     }
@@ -544,6 +623,7 @@ impl AppState {
                 match serde_json::from_str::<Self>(&content) {
                     Ok(mut state) => {
                         state.shortcuts.migrate_layout();
+                        state.synced = serde_json::to_value(&state).ok();
                         state.recent_files.retain(|entry| {
                             entry.path.exists() && !crate::tutorial::is_practice_copy(&entry.path)
                         });
@@ -561,21 +641,36 @@ impl AppState {
             }
             Err(_) => true,
         };
-        Self {
+        let mut state = Self {
             home_grid_view: true,
             tutorial_offer_seen,
             ..Self::default()
-        }
+        };
+        state.synced = serde_json::to_value(&state).ok();
+        state
     }
 
-    pub fn save(&self) {
+    pub fn save(&mut self) {
         let _ = self.try_save();
     }
 
-    pub(crate) fn try_save(&self) -> std::io::Result<()> {
+    pub(crate) fn try_save(&mut self) -> std::io::Result<()> {
         let path = Self::config_path();
-        let json = serde_json::to_vec_pretty(self)?;
-        crate::paths::write_atomic(&path, &json)
+        let ours = serde_json::to_value(&*self)?;
+        // Read through the struct, so that both sides of the comparison have the same form.
+        let disk = fs::read(&path)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Self>(&bytes).ok())
+            .and_then(|state| serde_json::to_value(state).ok());
+        let merged = match (&self.synced, disk) {
+            (Some(base), Some(disk)) => merge_state(base, &ours, &disk),
+            _ => ours.clone(),
+        };
+        // Serialize through the struct to keep the field order of the file.
+        let json = serde_json::to_vec_pretty(&serde_json::from_value::<Self>(merged)?)?;
+        crate::paths::write_atomic(&path, &json)?;
+        self.synced = Some(ours);
+        Ok(())
     }
 
     pub fn find_entry(&self, pdf_path: &Path) -> Option<&RecentFileEntry> {

@@ -307,7 +307,8 @@ A short tour of the technology and the design decisions behind Lapis, for contri
 | `src/persistence.rs` | Save request ordering and decisions about when to repeat a PDF commit |
 | `src/notes.rs` | Study data stored in PDFs, native annotation import and export, local backups, and page operations |
 | `src/export.rs`, `src/export/` | PDF export (vector pipeline and rasterised fallback) and note layouts |
-| `src/docid.rs` | Stable document identity and migration of legacy data |
+| `src/docid.rs` | Stable document identity, rename detection and migration of legacy data |
+| `src/doc_store.rs` | Per-document state records |
 | `src/audio.rs` | Audio recording, playback, media files, and transcription |
 | `src/state.rs`, `src/theme.rs` | Persistent settings, recent files, themes |
 | `src/paths.rs`, `src/sysproc.rs` | Per-OS data locations and helper processes (ffmpeg) |
@@ -318,9 +319,10 @@ A short tour of the technology and the design decisions behind Lapis, for contri
 - **Hybrid PDF & standard annotation storage:** While you work, periodic autosaves update a fast **local backup** without bloating the PDF file. When you explicitly save (`Ctrl + S`), switch documents, or close the app, Lapis commits a single **PDF Incremental Update** containing both standard PDF annotations (`/Ink`, `/Highlight`, `/FreeText` with appearance streams for external viewers) and Lapis's own metadata stream (notes, sketches, flashcards, and custom properties).
 - **Two-way external viewer compatibility:** Annotations added or edited in external PDF readers (such as Microsoft Edge) are preserved and imported into Lapis's vector canvas on open (or merged before the next save if they appear while the document is open), without truncating external PDF revisions.
 - **Portable Lapis metadata is stored inside a PDF stream object**, delimited by `%LAPIS_CUSTOM_START` and `%LAPIS_CUSTOM_END`, rather than appended after `%%EOF`. Standard PDF annotations are stored separately as native annotation objects. Both travel with the PDF.
-- **Per-document view state** (page, zoom, view mode, notes-panel size) is kept in `state.json` in the settings folder. Rapid updates share a 250 ms write window. Pending view state is flushed when switching documents or closing.
+- **Per-document state** (page, zoom, view mode, panels, bookmarks, hidden pages, pen/eraser size and spellcheck overrides) is kept in `documents/<id>.json` in the data folder. Rapid updates share a 250 ms write window. Pending state is flushed when switching documents or closing.
+- **Global settings and the recent files list** are kept in `state.json` in the settings folder. Windows merge their changes on save instead of overwriting each other's.
 - **Autosaves update the local backup** without modifying the PDF. Explicit Save (`Ctrl + S`), document switches and exit commit document changes to the PDF on a background worker; the workspace remains editable and save feedback appears as a toast. Closing or switching waits for any newer edits to be committed. The local backup also protects against an interrupted or unavailable PDF write.
-- Every saved document has a random **document ID** stored in its metadata. Local data (note backup, audio folder, original-PDF copy) is keyed by the ID rather than by the file path, so moving or renaming a PDF, or opening it on another computer, keeps everything connected. A copy of a file made on the same computer gets its own ID.
+- Every saved document has a random **document ID** stored in its metadata. Local data (note backup, audio folder, original-PDF copy) is keyed by the ID rather than by the file path, so moving or renaming a PDF keeps everything connected, and so does opening it on another computer that has the data. A PDF without stored metadata is recognised after a rename by its unchanged content. A copy of a file made on the same computer gets its own ID.
 - Each save records a **revision**. When the PDF and the local backup disagree, the newest revision wins as a whole (so deletions propagate too) and the discarded version is kept as `notes/<id>.conflict-<timestamp>.bak` (the latest five).
 - Annotations are stored in coordinates normalised to the page (0–1), so they follow the page at any zoom and in the export.
 - Audio recordings, transcripts, voice memos, screenshots and dictionaries are stored only in the local data folder.
@@ -328,7 +330,7 @@ A short tour of the technology and the design decisions behind Lapis, for contri
 | Data | Linux | Windows |
 |---|---|---|
 | Settings, theme | `~/.config/lapis` | `%APPDATA%\lapis` |
-| Notes backups, audio, models, dictionaries | `~/.local/share/lapis` | `%LOCALAPPDATA%\lapis` |
+| Per-document state, notes backups, audio, models, dictionaries | `~/.local/share/lapis` | `%LOCALAPPDATA%\lapis` |
 
 ## PDF export
 

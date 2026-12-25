@@ -134,6 +134,7 @@ impl eframe::App for Lapis {
         }
         self.save_session_state();
         self.flush_session_state();
+        self.remember_document_content();
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
@@ -163,18 +164,15 @@ impl eframe::App for Lapis {
         }
         self.show_signed_page_modal(ui);
 
-        // Persist view mode and panel sizes once the pointer is released.
+        // Persist whatever changed (settings, view, panel sizes) once the pointer is released.
         let pointer_down = ui.input(|i| i.pointer.any_down());
         if !pointer_down && self.notes_panel_resizing {
             self.notes_panel_resizing = false;
             ui.ctx().request_repaint();
         }
-        if self.has_pdf()
-            && !pointer_down
-            && (self.panel_sizes_dirty || self.reading_view_mode() != self.saved_view_mode)
-        {
+        if !pointer_down {
             self.panel_sizes_dirty = false;
-            self.save_session_state();
+            self.sync_preferences();
         }
         let use_bottom_notes =
             self.app_state.settings.bottom_notes && win_rect.height() > win_rect.width();

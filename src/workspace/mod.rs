@@ -14,6 +14,7 @@ use crate::annotations::{self, *};
 use crate::audio::*;
 use crate::clipboard::*;
 use crate::dialogs::{AsrRetry, DialogKind, DialogSpec, Dialogs};
+use crate::doc_store::{self, DocOverrides, DocRecord};
 use crate::persistence::{self, AfterPdfSave};
 use crate::screenshots::{ShotJobs, ShotRead, ShotTarget};
 use crate::shortcuts::{self, *};
@@ -35,6 +36,7 @@ mod frame;
 mod navigation;
 mod onboarding;
 mod pdf_text;
+mod prefs;
 mod save;
 #[cfg(test)]
 mod tests;
@@ -299,6 +301,13 @@ pub(crate) struct Lapis {
     dialogs: Dialogs,
     pending_delete_page: Option<u32>,
     app_state: AppState,
+    /// Id of the open document, the key of its saved record.
+    doc_key: Option<String>,
+    /// Per-document choices of the open document.
+    doc_overrides: DocOverrides,
+    /// Record of the open document as last queued for writing.
+    saved_record: Option<DocRecord>,
+    record_dirty: bool,
     sidebar_tab: SidebarTab,
     user_bookmarks: Vec<state::BookmarkItem>,
     bookmark_input: String,
@@ -544,6 +553,10 @@ impl Lapis {
             dialogs: Dialogs::default(),
             pending_delete_page: None,
             app_state,
+            doc_key: None,
+            doc_overrides: DocOverrides::default(),
+            saved_record: None,
+            record_dirty: false,
             sidebar_tab: SidebarTab::Thumbnails,
             user_bookmarks: Vec::new(),
             bookmark_input: String::new(),
@@ -676,6 +689,9 @@ impl Lapis {
             fullscreen_sent: None,
             fullscreen_cmd_at: None,
         };
+
+        doc_store::migrate_recent(&app.app_state.recent_files);
+        app.restore_tool_prefs();
 
         if let Some(path) = initial_path {
             app.open_pdf(path, &cc.egui_ctx);
@@ -1387,13 +1403,13 @@ impl Lapis {
         ctx.set_fonts(fonts);
     }
     fn rebuild_spellchecker(&mut self) {
-        let mut sc = spellcheck::SpellChecker::with_preferences(
+        let sc = spellcheck::SpellChecker::with_preferences(
             &self.app_state.settings.extra_dictionaries,
             self.app_state.settings.english_dictionary_enabled,
             &self.app_state.settings.disabled_dictionaries,
         );
-        sc.enabled = self.app_state.settings.spellcheck_enabled;
         self.spellchecker = sc;
+        self.apply_effective_prefs();
     }
     /// Import multiple Hunspell files. Incomplete pairs remain installed but inactive,
     /// so the missing partner can be provided in a later selection.

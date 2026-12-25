@@ -170,6 +170,7 @@ impl Lapis {
         }
         self.save_session_state();
         self.flush_session_state();
+        self.remember_document_content();
         // Only release the old lock after the candidate has been validated.
         if !same_doc {
             self.doc_lock = new_lock;
@@ -188,6 +189,7 @@ impl Lapis {
         }
         self.tutorial_session = tutorial;
         self.single_page_wheel = SinglePageWheel::default();
+        crate::docid::forget_cached(&path);
         let doc_data = notes::load_doc_data(&path);
         self.notes = doc_data.notes;
         self.annotations = doc_data.annotations;
@@ -201,7 +203,19 @@ impl Lapis {
         self.blank_pages = doc_data.blank_pages;
         self.sketches = doc_data.sketches;
         self.sketch.reset();
-        let saved_entry = self.app_state.find_entry(&path).cloned();
+        self.doc_key = self
+            .tutorial_session
+            .is_none()
+            .then(|| crate::docid::resolve_key(&path));
+        let record = self.doc_key.as_deref().and_then(doc_store::load);
+        self.doc_overrides = record.as_ref().map(|r| r.overrides).unwrap_or_default();
+        self.saved_record = None;
+        self.record_dirty = false;
+        self.apply_effective_prefs();
+        // The recent list is the fallback for state saved by earlier versions.
+        let saved_entry = record
+            .map(|r| r.entry)
+            .or_else(|| self.app_state.find_entry(&path).cloned());
         let start_page = saved_entry
             .as_ref()
             .map(|e| e.last_page.clamp(1, total_pages))
@@ -325,6 +339,7 @@ impl Lapis {
 
         self.save_session_state();
         self.flush_session_state();
+        self.remember_document_content();
         ctx.request_repaint();
         true
     }
@@ -352,6 +367,12 @@ impl Lapis {
         }
         self.save_session_state();
         self.flush_session_state();
+        self.remember_document_content();
+        self.doc_key = None;
+        self.doc_overrides = DocOverrides::default();
+        self.saved_record = None;
+        self.record_dirty = false;
+        self.apply_effective_prefs();
         // Release the per-document lock, otherwise the file stays marked as open
         // (other windows get "already open" and the storage cleanup stays disabled).
         self.doc_lock = None;

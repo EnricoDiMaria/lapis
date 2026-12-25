@@ -1611,7 +1611,7 @@ impl Lapis {
         // pixels of movement, and the start of the stroke would be lost.
         // Every reading of the pen during this frame, with its pressure when the device has one
         // (a pen reports faster than the screen refreshes, so there can be several).
-        let ink_prefs = self.app_state.settings.ink;
+        let ink_prefs = self.ink();
         let pen_samples: Vec<annotations::pen::TracePoint> =
             if self.annotation_tool == AnnotationTool::Draw {
                 let mut samples: Vec<_> = ui
@@ -1738,7 +1738,7 @@ impl Lapis {
             }
             AnnotationTool::Eraser => {
                 if let Some(pos) = pointer_pos {
-                    let radius = self.app_state.settings.ink.eraser_radius() * page_scale;
+                    let radius = self.ink().eraser_radius() * page_scale;
                     if pointer_in_slide && ui.clip_rect().contains(pos) {
                         // The circle is the real reach of the eraser.
                         ui.painter().circle_stroke(

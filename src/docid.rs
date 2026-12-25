@@ -22,6 +22,7 @@ use std::sync::{Mutex, MutexGuard, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 #[derive(Default, Serialize, Deserialize)]
 struct Index {
@@ -31,6 +32,10 @@ struct Index {
     /// id -> ultimo percorso canonico noto (serve a distinguere spostamento da copia)
     #[serde(default)]
     ids: BTreeMap<String, String>,
+    /// id -> "size:sha256" of the file when it was last open, to recognise a renamed PDF that
+    /// carries no id of its own.
+    #[serde(default)]
+    prints: BTreeMap<String, String>,
 }
 
 static WRITE_LOCK: Mutex<()> = Mutex::new(());
@@ -139,10 +144,16 @@ pub fn resolve_key(pdf_path: &Path) -> String {
     let _guard = lock(&WRITE_LOCK);
     // riletto da disco: un'altra istanza di Lapis può averlo aggiornato
     let mut idx = load_index();
-    let id = if let Some(id) = idx.paths.get(&norm) {
-        id.clone()
+    let known = idx.paths.get(&norm).cloned();
+    let embedded = crate::notes::read_trailing_doc_id(&canon);
+    // A renamed document can land on a path that belonged to another one.
+    let moved_here = embedded.as_ref().is_some_and(|tid| {
+        known.as_ref() != Some(tid) && idx.ids.get(tid).is_some_and(|p| !Path::new(p).exists())
+    });
+    let id = if let Some(id) = known.filter(|_| !moved_here) {
+        id
     } else {
-        let id = match crate::notes::read_trailing_doc_id(&canon) {
+        let id = match embedded {
             Some(tid) => match idx.ids.get(&tid).cloned() {
                 None => tid,
                 Some(prev) => {
@@ -159,7 +170,15 @@ pub fn resolve_key(pdf_path: &Path) -> String {
                     }
                 }
             },
-            None => new_id(),
+            None => match moved_by_content(&idx, &canon) {
+                Some(id) => {
+                    if let Some(prev) = idx.ids.get(&id) {
+                        idx.paths.remove(&norm_path(Path::new(prev)));
+                    }
+                    id
+                }
+                None => new_id(),
+            },
         };
         idx.paths.insert(norm, id.clone());
         idx.ids
@@ -170,6 +189,62 @@ pub fn resolve_key(pdf_path: &Path) -> String {
     };
     lock(cache()).insert(pdf_path.to_path_buf(), id.clone());
     id
+}
+
+fn content_print(path: &Path) -> Option<String> {
+    let mut file = fs::File::open(path).ok()?;
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; 1 << 16];
+    let mut len = 0u64;
+    loop {
+        let read = std::io::Read::read(&mut file, &mut buffer).ok()?;
+        if read == 0 {
+            break;
+        }
+        hash.update(&buffer[..read]);
+        len += read as u64;
+    }
+    let hex: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    Some(format!("{len}:{hex}"))
+}
+
+/// The id of a document with exactly these bytes whose file is no longer where it was.
+fn moved_by_content(idx: &Index, path: &Path) -> Option<String> {
+    // Compare sizes first: the file is hashed only when some record could match.
+    let prefix = format!("{}:", fs::metadata(path).ok()?.len());
+    let gone = |id: &String| idx.ids.get(id).is_some_and(|p| !Path::new(p).exists());
+    let candidates: Vec<_> = idx
+        .prints
+        .iter()
+        .filter(|(id, print)| print.starts_with(&prefix) && gone(id))
+        .collect();
+    if candidates.is_empty() {
+        return None;
+    }
+    let print = content_print(path)?;
+    candidates
+        .into_iter()
+        .find(|(_, p)| **p == print)
+        .map(|(id, _)| id.clone())
+}
+
+/// Notes the current content of a known document. Call when it is opened and left.
+pub fn remember_content(path: &Path) {
+    let id = resolve_key(path);
+    let Some(print) = content_print(path) else {
+        return;
+    };
+    let _guard = lock(&WRITE_LOCK);
+    let mut idx = load_index();
+    if idx.ids.contains_key(&id) && idx.prints.get(&id) != Some(&print) {
+        idx.prints.insert(id, print);
+        save_index(&idx);
+    }
+}
+
+/// Drops the in-memory id of a path: since it was resolved, another file may be there.
+pub fn forget_cached(path: &Path) {
+    lock(cache()).remove(path);
 }
 
 /// Come `resolve_key` ma di sola lettura: non crea ID, non migra, non legge il PDF.
