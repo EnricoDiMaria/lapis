@@ -626,6 +626,7 @@ impl AppState {
                 match serde_json::from_str::<Self>(&content) {
                     Ok(mut state) => {
                         state.shortcuts.migrate_layout();
+                        state.shortcuts.yield_new_bindings();
                         state.synced = serde_json::to_value(&state).ok();
                         state.recent_files.retain(|entry| {
                             entry.path.exists() && !crate::tutorial::is_practice_copy(&entry.path)

@@ -38,6 +38,7 @@ mod navigation;
 mod onboarding;
 mod pdf_text;
 mod prefs;
+mod selection_cmds;
 mod save;
 #[cfg(test)]
 mod tests;
@@ -310,6 +311,11 @@ pub(crate) struct Lapis {
     /// Record of the open document as last queued for writing.
     saved_record: Option<DocRecord>,
     record_dirty: bool,
+    /// Selected drawings on the PDF page.
+    selection: annotations::selection::Selector,
+    annotation_clipboard: Option<selection_cmds::AnnotationClipboard>,
+    /// Page under the pointer and the position on it, where Ctrl+V pastes.
+    pointer_on_page: Option<(u32, (f32, f32))>,
     sidebar_tab: SidebarTab,
     user_bookmarks: Vec<state::BookmarkItem>,
     bookmark_input: String,
@@ -559,6 +565,9 @@ impl Lapis {
             doc_overrides: DocOverrides::default(),
             saved_record: None,
             record_dirty: false,
+            selection: Default::default(),
+            annotation_clipboard: None,
+            pointer_on_page: None,
             sidebar_tab: SidebarTab::Thumbnails,
             user_bookmarks: Vec::new(),
             bookmark_input: String::new(),
@@ -914,6 +923,7 @@ impl Lapis {
         }
         let sketch_tool = match tool {
             AnnotationTool::Cursor => SketchTool::Hand,
+            AnnotationTool::Select => SketchTool::Select,
             AnnotationTool::Draw => SketchTool::Pen,
             AnnotationTool::Eraser => SketchTool::Eraser,
             AnnotationTool::TextBox => SketchTool::Text,
@@ -1642,6 +1652,12 @@ impl Lapis {
             && pointer.is_some_and(|p| self.canvas_rect.contains(p))
             && self.viewer.page_or_thumbnail(self.current_page).is_none();
         for paste in pastes {
+            if can_paste_into_pdf
+                && paste.image.is_none()
+                && self.try_paste_annotations(ctx, paste.text.as_deref())
+            {
+                continue;
+            }
             let focused = ctx.memory(|m| m.focused());
             let target = if can_paste_into_pdf
                 && self.show_notes

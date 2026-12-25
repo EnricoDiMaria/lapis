@@ -332,6 +332,7 @@ impl Lapis {
                 self.export_anki_dialog(ctx);
             }
             "tool_cursor" => self.choose_tool(AnnotationTool::Cursor),
+            "tool_select" => self.choose_tool(AnnotationTool::Select),
             "tool_pen" => self.choose_tool(AnnotationTool::Draw),
             "tool_highlight" => self.choose_tool(AnnotationTool::Highlight),
             "tool_tape" => self.choose_tool(AnnotationTool::Tape),

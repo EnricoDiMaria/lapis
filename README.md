@@ -46,6 +46,7 @@ Each PDF page can have its own notes, annotations, audio references, transcript 
 - **PDF Night Mode** — Toggle a dark viewing treatment for PDFs.
 - **Annotation tools always at hand**: Place the horizontal annotation toolbar at the top or bottom independently of the topbar, or use the vertical rail. The PDF cursor and topbar tools icon reflect the selected annotation tool. Each drawing tool remembers its last-used color; choose a swatch before or after selecting a tool. Right-click the PDF canvas to open the radial menu when no PDF text is selected; right-click selected PDF text to copy it.
 - **Full Drawing & Markup Kit** — Freehand drawing, highlighting, underlining, shapes, text boxes, eraser, occlusion tape, region snipping, and laser pointer.
+- **Select and Move** — Pick drawings by click or box on the page or the sketch, then move, copy, cut, paste or delete them, also between the two.
 - **Ergonomic Drawing** — Hold Spacebar and move the pointer to draw on the PDF or Sketch canvas without clicking. The Sketch canvas makes room after you pause near its edge (optional). On laptops, you may need to turn off your OS’s “Disable touchpad while typing” setting.
 - **Custom Study Pages** — Insert ruled, dotted, grid, or blank pages into your document.
 - **Markdown & LaTeX Notes** — Edit and preview formatted notes, including mathematical expressions.
@@ -487,6 +488,7 @@ Configurable shortcuts are grouped in **Settings → Keybindings**. Uncheck indi
 | `Ctrl + Minus` | Zoom out |
 | `Ctrl + 0` | Reset zoom to 100% |
 | `V` | Cursor / Select PDF Text |
+| `Q` | Select, move and copy drawings |
 | `P` / `H` / `T` / `U` | Pen / Highlighter / Textbox / Underline |
 | `E` | Eraser |
 | `R` / `O` / `L` / `A` | Rectangle / Circle / Line / Arrow |

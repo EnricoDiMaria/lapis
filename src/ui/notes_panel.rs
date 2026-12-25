@@ -377,6 +377,7 @@ impl Lapis {
                         let sketch_page = self.note_page;
                         let ink_before = self.ink();
                         self.sketch.auto_pan = self.app_state.settings.sketch_auto_pan;
+                        self.sketch.can_paste = self.annotation_clipboard.is_some();
                         let mut ink = ink_before;
                         if sketch::show(
                             ui,
@@ -387,6 +388,9 @@ impl Lapis {
                             &mut ink,
                         ) {
                             self.save_study_edit();
+                        }
+                        if let Some((command, at)) = self.sketch.selection.request.take() {
+                            self.run_selection_command(true, command, Some(at));
                         }
                         if ink != ink_before {
                             self.apply_ink_edit(ink);

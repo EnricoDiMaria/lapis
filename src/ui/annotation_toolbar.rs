@@ -5,6 +5,7 @@ use state::{RailMetrics, SubBarMetrics};
 
 const TOOLS: &[(AnnotationTool, &str, &str)] = &[
     (AnnotationTool::Cursor, "󰇀", "Cursor / Select PDF Text"),
+    (AnnotationTool::Select, "󰒅", "Select and Move Drawings"),
     (AnnotationTool::Highlight, "", "Highlighter"),
     (AnnotationTool::Underline, "󰊇", "Underline"),
     (AnnotationTool::Draw, "󱦹", "Pen"),
@@ -438,10 +439,10 @@ mod tests {
             let metrics = density.sub_bar();
             for (width, colors, thickness, shapes) in [
                 (320.0, false, false, false),
-                (640.0, true, false, false),
-                (800.0, true, density == UiDensity::Ultra, false),
-                (900.0, true, true, false),
-                (1400.0, true, true, true),
+                (690.0, true, false, false),
+                (825.0, true, density == UiDensity::Ultra, false),
+                (950.0, true, true, false),
+                (1450.0, true, true, true),
             ] {
                 let mut output = ctx.run_ui(
                     egui::RawInput {
@@ -460,7 +461,7 @@ mod tests {
                             "{density:?} at {width} pt"
                         );
                         assert_eq!(layout.inline_shapes, shapes, "{density:?} at {width} pt");
-                        assert_eq!(layout.visible_tools == TOOLS.len(), width >= 640.0);
+                        assert_eq!(layout.visible_tools == TOOLS.len(), width >= 690.0);
                         let bounds = ui.max_rect();
                         let response = app.horizontal_annotation_controls(
                             ui,
@@ -481,7 +482,7 @@ mod tests {
     #[test]
     fn swatches_fill_the_space_left_by_tools_without_stroke_width() {
         let metrics = UiDensity::Standard.sub_bar();
-        let layout = BarLayout::for_width(580.0, &metrics, AnnotationTool::Highlight);
+        let layout = BarLayout::for_width(630.0, &metrics, AnnotationTool::Highlight);
         assert!(layout.inline_colors);
         assert!(!layout.inline_thickness);
     }

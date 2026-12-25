@@ -140,6 +140,9 @@ impl eframe::App for Lapis {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         screenshots::translate_cut_and_copy(ui.ctx());
+        self.handle_selection_keys(ui.ctx());
+        // Set again by the page under the pointer.
+        self.pointer_on_page = None;
         if self.image_crop.is_some()
             && (self.annotation_tool != AnnotationTool::Cursor
                 || ui
@@ -468,6 +471,7 @@ impl eframe::App for Lapis {
                     act_toggle_tools = consume(&sc.toggle_tools);
                     for (binding, tool) in [
                         (&sc.select_cursor, AnnotationTool::Cursor),
+                        (&sc.select_selection, AnnotationTool::Select),
                         (&sc.select_pen, AnnotationTool::Draw),
                         (&sc.select_highlighter, AnnotationTool::Highlight),
                         (&sc.select_textbox, AnnotationTool::TextBox),

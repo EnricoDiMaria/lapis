@@ -1487,6 +1487,7 @@ impl Lapis {
     pub(super) fn annotation_cursor_icon(&self) -> &'static str {
         match self.annotation_tool {
             AnnotationTool::Cursor => "󰇀",
+            AnnotationTool::Select => "󰒅",
             AnnotationTool::Draw => "󱦹",
             AnnotationTool::Highlight => "",
             AnnotationTool::Underline => "󰊇",
@@ -1586,7 +1587,10 @@ impl Lapis {
                         ui.close();
                     }
                 });
-        } else if self.app_state.settings.radial_menu_enabled && img_resp.secondary_clicked() {
+        } else if self.app_state.settings.radial_menu_enabled
+            && self.annotation_tool != AnnotationTool::Select
+            && img_resp.secondary_clicked()
+        {
             self.radial_clipboard_image_available = screenshots::clipboard_has_image();
             self.radial_menu_pos = ui.input(|i| i.pointer.hover_pos());
         }
@@ -1599,7 +1603,7 @@ impl Lapis {
             .unwrap_or(false);
         if !image_has_cursor && (img_resp.hovered() || img_resp.dragged()) && pointer_on_pdf_layer {
             let icon = match self.annotation_tool {
-                AnnotationTool::Cursor => egui::CursorIcon::Default,
+                AnnotationTool::Cursor | AnnotationTool::Select => egui::CursorIcon::Default,
                 _ => egui::CursorIcon::Crosshair,
             };
             ui.ctx().set_cursor_icon(icon);
@@ -1663,7 +1667,52 @@ impl Lapis {
                 .track(pressed && on_page, down && on_page, &pen_samples);
         }
 
+        if pointer_in_slide && let Some(pos) = pointer_pos {
+            self.pointer_on_page = Some((page_num, to_norm(pos)));
+        }
+
+        // Geometry of this page for the selection tool.
+        let select_map = annotations::selection::Mapping {
+            origin: slide_rect.min,
+            scale: slide_rect.size(),
+            px_per_pt: page_scale,
+            max: egui::vec2(1.0, 1.0),
+        };
+        let select_text = |ann: &PageAnnotation| {
+            let &(x, y) = ann.points.first()?;
+            let end = ann.points.get(1).copied().unwrap_or((x + 0.16, y + 0.04));
+            Some(egui::Rect::from_two_pos(
+                select_map.to_screen((x, y)),
+                select_map.to_screen(end),
+            ))
+        };
+        if self.annotation_tool == AnnotationTool::Select {
+            let mut list = self.annotations.remove(&page_num).unwrap_or_default();
+            let moved = self.selection.interact(
+                ui,
+                img_resp,
+                page_num,
+                &mut list,
+                select_map,
+                &select_text,
+            );
+            if !list.is_empty() {
+                self.annotations.insert(page_num, list);
+            }
+            if let Some(before) = moved {
+                self.finish_selection_edit(page_num, before);
+            }
+            if self.selection.page == page_num {
+                let can_paste = self.annotation_clipboard.is_some();
+                self.selection.context_menu(img_resp, can_paste);
+                if let Some((command, at)) = self.selection.request.take() {
+                    self.run_selection_command(false, command, Some(at));
+                }
+            }
+        }
+
         match self.annotation_tool {
+            AnnotationTool::Select => {}
             AnnotationTool::Cursor => {
                 let mut hovered_link: Option<PdfLinkZone> = None;
                 let mut over_text = false;
@@ -1975,7 +2024,10 @@ impl Lapis {
 
         // Click on Occlusion Tapes to peek / reveal them
         if img_resp.clicked()
-            && self.annotation_tool != AnnotationTool::Eraser
+            && !matches!(
+                self.annotation_tool,
+                AnnotationTool::Eraser | AnnotationTool::Select
+            )
             && let Some(pos) = pointer_pos
         {
             let (nx, ny) = to_norm(pos);
@@ -2118,6 +2170,12 @@ impl Lapis {
 
         self.paint_text_selection(&painter, page_num, slide_rect);
         self.paint_search_highlight(&painter, page_num, slide_rect);
+        if self.annotation_tool == AnnotationTool::Select {
+            let empty = Vec::new();
+            let list = self.annotations.get(&page_num).unwrap_or(&empty);
+            self.selection
+                .paint(ui, &painter, page_num, list, select_map, &select_text);
+        }
     }
 
     pub(super) fn push_undo_snapshot(&mut self, page: u32) {
@@ -2125,7 +2183,7 @@ impl Lapis {
         self.record_annotation_undo(page, current_state);
     }
 
-    fn record_annotation_undo(&mut self, page: u32, current_state: Vec<PageAnnotation>) {
+    pub(super) fn record_annotation_undo(&mut self, page: u32, current_state: Vec<PageAnnotation>) {
         self.sketch.clear_focus();
         let stack = self.undo_stack.entry(page).or_default();
         // Cap history to 40 steps per page to keep RAM negligible
@@ -3047,6 +3105,99 @@ mod tests {
     }
 
     /// Drives the annotation layer of a 800x600 page, one egui frame per call.
+    fn line(y: f32) -> PageAnnotation {
+        PageAnnotation {
+            kind: annotations::AnnotationKind::Line,
+            color: [0, 0, 0],
+            points: vec![(0.1, y), (0.3, y)],
+            widths: Vec::new(),
+            text: String::new(),
+            font_size: 16.0,
+            bold: false,
+            italic: false,
+            stroke_width: 2.5,
+            native_source: None,
+        }
+    }
+
+    #[test]
+    fn drawings_on_the_page_are_selected_moved_cut_and_pasted() {
+        let root = isolated_dir!(drawings_on_the_page_are_selected_moved_cut_and_pasted);
+        let mut h = PageHarness::new(&root, AnnotationTool::Select);
+        // On screen: (80..240, 120) and (80..240, 300).
+        h.app.annotations.insert(1, vec![line(0.2), line(0.5)]);
+        let at = egui::pos2;
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let drag = |h: &mut PageHarness, from: egui::Pos2, to: egui::Pos2| {
+            h.frame(vec![egui::Event::PointerMoved(from)]);
+            h.frame(vec![button(from, true)]);
+            h.frame(vec![egui::Event::PointerMoved(from.lerp(to, 0.5))]);
+            h.frame(vec![egui::Event::PointerMoved(to)]);
+            h.frame(vec![button(to, false)]);
+            h.frame(vec![]);
+        };
+
+        // Dragging a line picks it up and moves it; the other one stays.
+        drag(&mut h, at(160.0, 120.0), at(240.0, 180.0));
+        let moved = h.app.annotations[&1][0].points[0];
+        assert!((moved.0 - 0.2).abs() < 1e-3 && (moved.1 - 0.3).abs() < 1e-3, "{moved:?}");
+        assert_eq!(h.app.annotations[&1][1], line(0.5));
+        h.app.undo_annotation(1);
+        assert_eq!(h.app.annotations[&1][0], line(0.2));
+
+        // A box around both selects them; Ctrl+X takes them out and Ctrl+V brings them back.
+        drag(&mut h, at(40.0, 60.0), at(400.0, 400.0));
+        assert_eq!(h.app.selection.selected(&h.app.annotations[&1]).len(), 2);
+        let ctx = h.ctx.clone();
+        ctx.begin_pass(egui::RawInput {
+            events: vec![egui::Event::Cut],
+            ..Default::default()
+        });
+        h.app.handle_selection_keys(&ctx);
+        let _ = ctx.end_pass();
+        assert!(h.app.annotations.get(&1).is_none_or(Vec::is_empty));
+
+        h.app.pointer_on_page = None;
+        h.app.current_page = 1;
+        let marker = annotations::selection::CLIPBOARD_MARKER;
+        assert!(h.app.try_paste_annotations(&ctx, Some(marker)));
+        assert_eq!(h.app.annotations[&1].len(), 2);
+        // Something else copied since: that is not ours to paste.
+        assert!(!h.app.try_paste_annotations(&ctx, Some("other text")));
+
+        // A second paste does not hide behind the first.
+        assert!(h.app.try_paste_annotations(&ctx, Some(marker)));
+        let list = &h.app.annotations[&1];
+        assert_eq!(list.len(), 4);
+        assert_ne!(list[0], list[2]);
+    }
+
+    #[test]
+    fn a_drawing_keeps_its_size_when_copied_from_the_page_to_the_sketch() {
+        let root = isolated_dir!(a_drawing_keeps_its_size_when_copied_from_the_page_to_the_sketch);
+        let mut h = PageHarness::new(&root, AnnotationTool::Select);
+        h.app.annotations.insert(1, vec![line(0.2)]);
+        h.app.selection.page = 1;
+        let map = annotations::selection::Mapping {
+            origin: egui::Pos2::ZERO,
+            scale: egui::vec2(800.0, 600.0),
+            px_per_pt: 1.0,
+            max: egui::vec2(1.0, 1.0),
+        };
+        let mut list = Vec::new();
+        h.app.selection.paste(1, &mut list, vec![line(0.2)], None, map);
+        h.app.run_selection_command(false, annotations::selection::Command::Copy, None);
+        h.app.run_selection_command(true, annotations::selection::Command::Paste, None);
+        let points = &h.app.sketches[&h.app.note_page].strokes[0].points;
+        // 0.2 of an 800 point wide page.
+        assert!((points[1].0 - points[0].0 - 160.0).abs() < 1e-3, "{points:?}");
+    }
+
     struct PageHarness {
         ctx: egui::Context,
         app: Lapis,

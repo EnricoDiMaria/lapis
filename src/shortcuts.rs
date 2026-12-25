@@ -359,7 +359,7 @@ impl ShortcutBinding {
     }
 }
 
-pub fn shortcut_entries(cfg: &mut ShortcutsConfig) -> [(&'static str, &mut ShortcutBinding); 35] {
+pub fn shortcut_entries(cfg: &mut ShortcutsConfig) -> [(&'static str, &mut ShortcutBinding); 36] {
     [
         ("Save notes", &mut cfg.save_notes),
         ("Toggle notes panel", &mut cfg.toggle_notes),
@@ -399,6 +399,7 @@ pub fn shortcut_entries(cfg: &mut ShortcutsConfig) -> [(&'static str, &mut Short
         ("Fit Width", &mut cfg.fit_width),
         ("PDF night mode", &mut cfg.toggle_night),
         ("Toggle annotation toolbar", &mut cfg.toggle_tools),
+        ("Selection", &mut cfg.select_selection),
     ]
 }
 
@@ -528,6 +529,7 @@ pub struct ShortcutsConfig {
     pub select_circle: ShortcutBinding,
     pub select_line: ShortcutBinding,
     pub select_arrow: ShortcutBinding,
+    pub select_selection: ShortcutBinding,
     pub select_snip: ShortcutBinding,
     pub select_tape: ShortcutBinding,
     pub fit_width: ShortcutBinding,
@@ -569,6 +571,7 @@ impl Default for ShortcutsConfig {
             select_circle: ShortcutBinding::new(false, false, false, "O"),
             select_line: ShortcutBinding::new(false, false, false, "L"),
             select_arrow: ShortcutBinding::new(false, false, false, "A"),
+            select_selection: ShortcutBinding::new(false, false, false, "Q"),
             select_snip: ShortcutBinding::new(false, false, false, "S"),
             select_tape: ShortcutBinding::new(false, false, false, "B"),
             fit_width: ShortcutBinding::new(false, false, false, "W"),
@@ -579,6 +582,22 @@ impl Default for ShortcutsConfig {
 }
 
 impl ShortcutsConfig {
+    /// The selection shortcut is newer than saved layouts: a key already in use keeps its
+    /// meaning and the new shortcut stays off.
+    pub(crate) fn yield_new_bindings(&mut self) {
+        let new = self.select_selection.clone();
+        if new != Self::default().select_selection {
+            return;
+        }
+        let taken = shortcut_entries(self)
+            .iter()
+            .filter(|(name, _)| *name != "Selection")
+            .any(|(_, old)| old.enabled && old.conflicts_with(&new));
+        if taken {
+            self.select_selection.enabled = false;
+        }
+    }
+
     pub(crate) fn migrate_layout(&mut self) {
         if self.layout_version != 0 {
             return;

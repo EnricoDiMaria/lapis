@@ -2,6 +2,7 @@
 
 pub mod ink;
 pub mod pen;
+pub(crate) mod selection;
 
 use crate::shortcuts::ShortcutsConfig;
 use serde::{Deserialize, Serialize};
@@ -95,6 +96,8 @@ fn default_annotation_stroke_width() -> f32 {
 #[derive(Debug, PartialEq, Clone, Copy)]
 pub(crate) enum AnnotationTool {
     Cursor,
+    /// Select, move and copy existing drawings.
+    Select,
     Highlight,
     Underline,
     Draw,
@@ -127,6 +130,7 @@ pub(crate) fn annotation_shortcut_hint(
 ) -> String {
     let binding = match tool {
         AnnotationTool::Cursor => &sc.select_cursor,
+        AnnotationTool::Select => &sc.select_selection,
         AnnotationTool::Draw => &sc.select_pen,
         AnnotationTool::Highlight => &sc.select_highlighter,
         AnnotationTool::TextBox => &sc.select_textbox,

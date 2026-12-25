@@ -49,6 +49,8 @@ const FONT_PRESETS: [f32; 4] = [12.0, 16.0, 22.0, 32.0];
 pub enum SketchTool {
     /// Moves the canvas instead of drawing.
     Hand,
+    /// Selects, moves and copies what is already drawn.
+    Select,
     Pen,
     Eraser,
     Line,
@@ -59,8 +61,9 @@ pub enum SketchTool {
 }
 
 impl SketchTool {
-    const ALL: [(SketchTool, &'static str, &'static str); 8] = [
+    const ALL: [(SketchTool, &'static str, &'static str); 9] = [
         (SketchTool::Hand, "󰹆 ", "Move the canvas (hand)"),
+        (SketchTool::Select, "󰒅", "Select and move"),
         (SketchTool::Pen, "󱦹", "Pen"),
         (SketchTool::Eraser, "󰇾 ", "Eraser"),
         (SketchTool::Line, "󰕞 ", "Line"),
@@ -135,6 +138,10 @@ pub struct SketchState {
     pub scroll_offset: Vec2,
     pub auto_pan: bool,
     pan: Option<AutoPan>,
+    pub(crate) selection: annotations::selection::Selector,
+    /// Pointer position over the canvas, in sketch units: where Ctrl+V pastes.
+    pub(crate) pointer_at: Option<(f32, f32)>,
+    pub(crate) can_paste: bool,
     /// Right and bottom extent, in sketch units, of a stroke committed during this frame.
     stroke_end: Option<(f32, f32)>,
 }
@@ -161,6 +168,9 @@ impl Default for SketchState {
             auto_pan: true,
             pan: None,
             stroke_end: None,
+            selection: Default::default(),
+            pointer_at: None,
+            can_paste: false,
         }
     }
 }
@@ -189,6 +199,7 @@ impl SketchState {
         self.scroll_offset = Vec2::ZERO;
         self.pan = None;
         self.stroke_end = None;
+        self.selection.clear();
     }
 
     fn can_undo(&self, page: u32) -> bool {
@@ -204,6 +215,9 @@ impl SketchState {
     pub(crate) fn set_tool(&mut self, tool: SketchTool) {
         self.active = None;
         self.tool = tool;
+        if tool != SketchTool::Select {
+            self.selection.clear();
+        }
     }
 
     /// Zoom about the middle of the panel on the next frame.
@@ -229,7 +243,7 @@ impl SketchState {
         self.focused_page = Some(page);
     }
 
-    fn push_undo(&mut self, page: u32, before: Vec<PageAnnotation>) {
+    pub(crate) fn push_undo(&mut self, page: u32, before: Vec<PageAnnotation>) {
         let stack = self.undo.entry(page).or_default();
         if stack.len() >= UNDO_LIMIT {
             stack.remove(0);
@@ -816,6 +830,8 @@ fn paint_cursor(
     use crate::annotations::AnnotationTool;
     let (tool, glyph) = match st.tool {
         SketchTool::Hand => return ui.ctx().set_cursor_icon(egui::CursorIcon::Grab),
+        // The selection picks its own pointer.
+        SketchTool::Select => return,
         SketchTool::Pen => (AnnotationTool::Draw, ""),
         SketchTool::Eraser => (AnnotationTool::Eraser, ""),
         SketchTool::Line => (AnnotationTool::Shape, "󰕞"),
@@ -930,6 +946,40 @@ fn auto_pan(
         st.pan = None;
     }
     ui.ctx().request_repaint();
+}
+
+fn select_input(
+    ui: &egui::Ui,
+    st: &mut SketchState,
+    page: u32,
+    sketches: &mut HashMap<u32, SketchPage>,
+    resp: &egui::Response,
+    origin: Pos2,
+    painter: &egui::Painter,
+) -> bool {
+    let zoom = st.zoom;
+    let map = annotations::selection::Mapping {
+        origin,
+        scale: Vec2::splat(zoom),
+        px_per_pt: zoom,
+        max: Vec2::INFINITY,
+    };
+    let text = |ann: &PageAnnotation| text_rect(painter, origin, zoom, ann);
+    let mut empty = Vec::new();
+    let list = match sketches.get_mut(&page) {
+        Some(sheet) => &mut sheet.strokes,
+        None => &mut empty,
+    };
+    let before = st.selection.interact(ui, resp, page, list, map, &text);
+    st.selection.paint(ui, painter, page, list, map, &text);
+    st.selection.context_menu(resp, st.can_paste);
+    match before {
+        Some(before) => {
+            st.push_undo(page, before);
+            true
+        }
+        None => false,
+    }
 }
 
 fn canvas_area(
@@ -1085,6 +1135,13 @@ fn canvas_area(
             changed |= st.commit_pending(sketches);
         }
 
+        st.pointer_at = pointer
+            .filter(|_| resp.hovered())
+            .map(|p| to_unit(origin, zoom, p));
+        if st.tool == SketchTool::Select {
+            changed |= select_input(ui, st, page, sketches, &resp, origin, &painter);
+        }
+
         // The hand tool, or a middle-button drag, moves the canvas.
         let panning = resp.dragged_by(PointerButton::Middle)
             || (st.tool == SketchTool::Hand && resp.dragged_by(PointerButton::Primary));
@@ -1191,6 +1248,7 @@ fn handle_input(
     }
 
     match st.tool {
+        SketchTool::Select => {} // handled by `select_input`
         SketchTool::Hand => {} // handled with the middle button, see `canvas_area`
         SketchTool::Pen => {
             if resp.drag_started_by(primary) || space_start {
@@ -2014,6 +2072,21 @@ mod tests {
         h.drag((100.0, 450.0), (150.0, 580.0));
         wait(&mut h, 2.0);
         assert_eq!(h.st.scroll_offset, Vec2::ZERO);
+    }
+
+    #[test]
+    fn a_drawn_stroke_can_be_selected_and_moved() {
+        let mut h = Harness::new(400.0, 600.0);
+        h.drag((100.0, 200.0), (200.0, 200.0));
+        let before = h.strokes()[0].points[0];
+        h.st.set_tool(SketchTool::Select);
+        h.drag((150.0, 200.0), (180.0, 260.0));
+        let after = h.strokes()[0].points[0];
+        assert!((after.0 - before.0 - 30.0).abs() < 0.5, "{before:?} {after:?}");
+        assert!((after.1 - before.1 - 60.0).abs() < 0.5, "{before:?} {after:?}");
+        assert_eq!(h.strokes().len(), 1);
+        assert!(h.st.undo(1, &mut h.sketches));
+        assert_eq!(h.strokes()[0].points[0], before);
     }
 
     #[test]

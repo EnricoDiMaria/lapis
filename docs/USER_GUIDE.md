@@ -239,6 +239,18 @@ Use the Cursor tool to interact with existing content and annotations without dr
 
 **Settings > Drawing** sets the default pen width and eraser size for all documents. Changing either one on the annotation bar (or the eraser size in Sketch) applies to the open document only. The **↺** button on the bar, or **Use the global sizes here** in Settings, returns the document to the defaults.
 
+### Select, move and copy
+
+Choose the **Select** tool on the annotation bar, or press `Q`. The Sketch toolbar has the same tool.
+
+- **Select:** click a drawing, or drag a box over several. `Shift` + click adds or removes one. In a box, a drawing counts when its centre is inside.
+- **Move:** drag the selection, or drag any unselected drawing directly. Drawings stay within the page.
+- **Copy, cut, paste, delete:** `Ctrl + C`, `Ctrl + X`, `Ctrl + V`, `Delete`. Right-click (or long-press) for the same actions. `Esc` clears the selection.
+
+Paste works between pages, between documents, and between the page and the sketch, keeping the size in points. `Ctrl + V` pastes at the pointer while the Select tool is active and the last thing you copied was a drawing; otherwise it pastes images and text as before. Highlights, underlines and tape cannot go into the sketch, and pasted pictures stay within their own document. `Ctrl + Z` undoes a move, cut, paste or delete.
+
+The selection tool covers pen strokes, shapes, text boxes, highlights, underlines, tape and pictures. It does not move text that belongs to the PDF itself.
+
 ### Draw / Pen
 
 Create freehand annotations directly over the PDF.
@@ -406,7 +418,7 @@ Hold **Spacebar** and move the pointer to draw in the Sketch canvas without clic
 
 **Shortcuts and pointers:** shortcuts act on whichever you used last, the sketch or the PDF page. After you click in the Sketch canvas or its toolbar:
 
-- The cursor, pen, eraser, text, rectangle, circle, line and arrow shortcuts change the sketch tool (the cursor shortcut selects the hand). Highlighter, underline, snip and tape do not exist in the sketch, and their shortcuts change nothing.
+- The cursor, select, pen, eraser, text, rectangle, circle, line and arrow shortcuts change the sketch tool (the cursor shortcut selects the hand). Highlighter, underline, snip and tape do not exist in the sketch, and their shortcuts change nothing.
 - `Ctrl + Plus`, `Ctrl + Minus` and `Ctrl + 0` zoom the sketch.
 - The radial menu and the command palette choose sketch tools too.
 
@@ -809,7 +821,7 @@ Default single-letter bindings work when you are not typing:
 | `R` Rectangle | `W` Fit Width |
 | `O` Circle | `F` Fit Page |
 | `L` Line | `C` Toggle Continuous / Single Page |
-| `A` Arrow | |
+| `A` Arrow | `Q` Select and move drawings |
 | `S` Snip | |
 | `B` Occlusion tape | |
 
