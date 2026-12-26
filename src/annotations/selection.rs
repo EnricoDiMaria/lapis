@@ -3,7 +3,7 @@
 //! Both surfaces store points in their own units (page fractions, sketch units) and map them to
 //! the screen with an origin and a scale, so one implementation serves both.
 use super::ink::{EraserProbe, eraser_touches};
-use super::{AnnotationKind, PageAnnotation};
+use super::{AnnotationKind, AnnotationTool, PageAnnotation};
 use egui::{Color32, PointerButton, Pos2, Rect, Stroke, StrokeKind, Vec2, pos2, vec2};
 
 /// Text put on the system clipboard with a copy. Ctrl+V pastes annotations only while it is
@@ -323,34 +323,6 @@ fn resize_cursor(sx: i8, sy: i8) -> egui::CursorIcon {
     }
 }
 
-/// The selection tool's pointer: an arrow with a small dashed box.
-fn paint_select_cursor(painter: &egui::Painter, p: Pos2) {
-    painter.add(egui::Shape::convex_polygon(
-        vec![p, p + vec2(0.0, 14.0), p + vec2(10.0, 10.0)],
-        Color32::WHITE,
-        Stroke::new(1.2, Color32::BLACK),
-    ));
-    let tail = [p + vec2(4.0, 11.0), p + vec2(7.0, 17.0)];
-    painter.line_segment(tail, Stroke::new(3.5, Color32::BLACK));
-    painter.line_segment(tail, Stroke::new(1.5, Color32::WHITE));
-    let square = Rect::from_min_size(p + vec2(11.0, 12.0), vec2(9.0, 9.0));
-    let corners = [
-        square.left_top(),
-        square.right_top(),
-        square.right_bottom(),
-        square.left_bottom(),
-        square.left_top(),
-    ];
-    for (width, color) in [(3.0, Color32::WHITE), (1.0, Color32::BLACK)] {
-        painter.extend(egui::Shape::dashed_line(
-            &corners,
-            Stroke::new(width, color),
-            3.0,
-            2.0,
-        ));
-    }
-}
-
 /// A circular arrow; systems have no standard rotate pointer.
 fn paint_rotate_cursor(painter: &egui::Painter, p: Pos2) {
     let arc: Vec<Pos2> = (0..=20)
@@ -360,7 +332,7 @@ fn paint_rotate_cursor(painter: &egui::Painter, p: Pos2) {
         })
         .collect();
     let tip = arc[0];
-    for (width, color) in [(3.5, Color32::WHITE), (1.5, Color32::BLACK)] {
+    for (width, color) in [(1.5, Color32::BLACK), (0.75, Color32::WHITE)] {
         let stroke = Stroke::new(width, color);
         painter.add(egui::Shape::line(arc.clone(), stroke));
         painter.line_segment([tip, tip + vec2(-5.0, -1.0)], stroke);
@@ -387,6 +359,8 @@ pub(crate) struct Selector {
     menu_at: (f32, f32),
     /// The last right-click was on a drawing or the selection, not on empty space.
     pub menu_on_item: bool,
+    /// The theme's accent, as used by the image and text box outlines.
+    pub accent: Color32,
     /// A context menu choice, carried out by the app (it owns the clipboard).
     pub request: Option<(Command, (f32, f32))>,
 }
@@ -650,31 +624,28 @@ impl Selector {
         text_rect: &TextRect,
     ) {
         let (hover, panning) = ui.input(|i| (i.pointer.hover_pos(), i.pointer.middle_down()));
-        let accent = ui.visuals().selection.stroke.color;
+        let accent = self.accent;
         let here = self.page == page;
         let mut shape = None;
         let frame = here
             .then(|| self.screen_rect(list, map, text_rect))
             .flatten();
         if let Some(rect) = frame {
-            painter.rect_stroke(
-                rect,
-                2.0,
-                Stroke::new(3.0, Color32::from_white_alpha(200)),
-                StrokeKind::Middle,
-            );
-            painter.rect_stroke(rect, 2.0, Stroke::new(1.2, accent), StrokeKind::Middle);
+            let outline = Stroke::new(1.5, accent);
+            painter.rect_stroke(rect, 0.0, outline, StrokeKind::Outside);
             let rotatable = can_rotate(self.indices(list).into_iter().map(|i| &list[i]));
             let all = handles(rect, area, rotatable);
             for &(edit, at) in &all {
+                let border = Stroke::new(1.0, Color32::WHITE);
                 if edit == Edit::Rotate {
                     let edge = pos2(at.x, at.y.clamp(rect.top(), rect.bottom()));
-                    painter.line_segment([edge, at], Stroke::new(1.2, accent));
-                    painter.circle(at, 5.0, Color32::WHITE, Stroke::new(1.5, accent));
+                    painter.line_segment([edge, at], outline);
+                    // Round, to tell it apart from the resize handles.
+                    painter.circle(at, 6.0, accent, border);
                 } else {
-                    let square = Rect::from_center_size(at, Vec2::splat(8.0));
-                    painter.rect_filled(square, 1.0, Color32::WHITE);
-                    painter.rect_stroke(square, 1.0, Stroke::new(1.5, accent), StrokeKind::Middle);
+                    let square = Rect::from_center_size(at, Vec2::splat(12.0));
+                    painter.rect_filled(square, 2.0, accent);
+                    painter.rect_stroke(square, 2.0, border, StrokeKind::Inside);
                 }
             }
             shape = hover.and_then(|p| {
@@ -703,7 +674,15 @@ impl Selector {
             .layer_painter(ui.layer_id())
             .with_clip_rect(ui.ctx().content_rect());
         match shape {
-            Some(Edit::Move) => ui.ctx().set_cursor_icon(egui::CursorIcon::Move),
+            // The same hands as for moving a picture.
+            Some(Edit::Move) => {
+                let down = ui.input(|i| i.pointer.primary_down());
+                ui.ctx().set_cursor_icon(if down {
+                    egui::CursorIcon::Grabbing
+                } else {
+                    egui::CursorIcon::Grab
+                });
+            }
             Some(Edit::Resize(sx, sy)) => ui.ctx().set_cursor_icon(resize_cursor(sx, sy)),
             Some(Edit::Rotate) => {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::None);
@@ -711,7 +690,15 @@ impl Selector {
             }
             None => {
                 ui.ctx().set_cursor_icon(egui::CursorIcon::None);
-                paint_select_cursor(&top, p);
+                // Crosshair and glyph, like the other tools.
+                crate::workspace::paint_tool_cursor(
+                    ui.ctx(),
+                    ui.layer_id(),
+                    p,
+                    AnnotationTool::Select,
+                    Color32::WHITE,
+                    "󰒅",
+                );
             }
         }
     }

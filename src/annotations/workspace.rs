@@ -2272,6 +2272,7 @@ impl Lapis {
         }
 
         if self.annotation_tool == AnnotationTool::Select {
+            self.selection.accent = rgb(self.theme.accent);
             let empty = Vec::new();
             let list = self.annotations.get(&page_num).unwrap_or(&empty);
             self.selection
