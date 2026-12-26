@@ -2301,23 +2301,31 @@ impl eframe::App for Lapis {
                         let pane_rect = ui.available_rect_before_wrap();
                         self.apply_wheel_speed(ui, pane_rect);
                         let middle_pan = self.middle_drag_pan(ui, "split_secondary", pane_rect);
-                        let (touch_started, touch_ended, ptr_delta, primary_down) = ui.input(|i| {
-                            let (mut started, mut ended) = (false, false);
+                        let (touch_started, touch_ended, finger, ptr_delta, primary_down) = ui.input(|i| {
+                            let (mut started, mut ended, mut finger) = (false, false, false);
                             for event in &i.events {
-                                if let egui::Event::Touch { phase, pos, .. } = event {
+                                if let egui::Event::Touch { phase, pos, force, .. } = event {
                                     match phase {
-                                        egui::TouchPhase::Start => started |= pane_rect.contains(*pos),
+                                        egui::TouchPhase::Start => {
+                                            started |= pane_rect.contains(*pos);
+                                            finger |= force.is_none();
+                                        }
                                         egui::TouchPhase::End | egui::TouchPhase::Cancel => ended = true,
                                         egui::TouchPhase::Move => {}
                                     }
                                 }
                             }
-                            (started, ended, i.pointer.delta(), i.pointer.primary_down())
+                            (started, ended, finger, i.pointer.delta(), i.pointer.primary_down())
                         });
                         let touch_pan_allowed = self.annotation_tool == AnnotationTool::Cursor
                             && self.app_state.settings.touch_pans_page;
                         self.split_touch_pan
                             .update(touch_pan_allowed, touch_started, touch_ended, primary_down);
+                        if touch_started {
+                            self.split_touch_pan.set_reversed(
+                                finger && self.app_state.settings.reverse_finger_scroll,
+                            );
+                        }
                         let touch_dragged = self.split_touch_pan.active();
                         let pane_pan = if middle_pan != egui::Vec2::ZERO {
                             middle_pan
@@ -3286,18 +3294,25 @@ impl eframe::App for Lapis {
             }
             // A pen or a finger drags the page with the Cursor tool, like the hand of the sketch.
             // Only touches do: a mouse keeps selecting text.
-            let (touch_started, touch_ended) = ui.input(|i| {
-                let (mut started, mut ended) = (false, false);
+            let (touch_started, touch_ended, finger) = ui.input(|i| {
+                let (mut started, mut ended, mut finger) = (false, false, false);
                 for event in &i.events {
-                    if let egui::Event::Touch { phase, pos, .. } = event {
+                    if let egui::Event::Touch {
+                        phase, pos, force, ..
+                    } = event
+                    {
                         match phase {
-                            egui::TouchPhase::Start => started |= self.canvas_rect.contains(*pos),
+                            egui::TouchPhase::Start => {
+                                started |= self.canvas_rect.contains(*pos);
+                                // Only a pen reports how hard it presses.
+                                finger |= force.is_none();
+                            }
                             egui::TouchPhase::End | egui::TouchPhase::Cancel => ended = true,
                             egui::TouchPhase::Move => {}
                         }
                     }
                 }
-                (started, ended)
+                (started, ended, finger)
             });
             let touch_pan_allowed = !in_slideshow
                 && self.annotation_tool == AnnotationTool::Cursor
@@ -3305,6 +3320,10 @@ impl eframe::App for Lapis {
             let primary_down = ui.input(|i| i.pointer.primary_down());
             self.touch_pan
                 .update(touch_pan_allowed, touch_started, touch_ended, primary_down);
+            if touch_started {
+                self.touch_pan
+                    .set_reversed(finger && self.app_state.settings.reverse_finger_scroll);
+            }
             let page_dragged = self.pdf_panning || self.touch_pan.active();
             let instant_pan = self.touch_pan.active() && !self.pdf_panning;
 

@@ -255,6 +255,8 @@ The selection tool covers pen strokes, shapes, text boxes, highlights, underline
 
 With the Cursor tool, dragging the PDF page with a pen or finger shows a grabbing hand. Some systems hide the pointer while the pen touches the screen; Lapis cannot override that.
 
+If fingers on your tablet scroll the opposite way from your laptop touchpad, turn on **Settings > Page scrolling > Reverse finger scrolling**. It applies to finger drags on the PDF page and Split View, not to the pen. Leave it off on a touchscreen, where the page should follow your finger.
+
 ### First press on a canvas
 
 With a drawing tool, the first click or pen tap only gets you back to work, and draws nothing, when:

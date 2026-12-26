@@ -78,6 +78,8 @@ pub(super) struct TouchPan {
     /// The touch began this frame: the pointer jumped to it from wherever it was, and that jump
     /// is not a movement of the hand.
     landing: bool,
+    /// This drag moves the page against the movement of the contact.
+    reversed: bool,
 }
 
 impl TouchPan {
@@ -106,10 +108,19 @@ impl TouchPan {
         self.active
     }
 
+    /// Set when a drag starts, once it is known what is touching.
+    pub(super) fn set_reversed(&mut self, reversed: bool) {
+        self.reversed = reversed;
+    }
+
+    fn direction(&self) -> f32 {
+        if self.reversed { -1.0 } else { 1.0 }
+    }
+
     /// How far the page moves for a pointer movement: exactly as far as the pen.
     pub(super) fn pan(&self, pointer_delta: egui::Vec2) -> egui::Vec2 {
         if self.active && !self.landing {
-            pointer_delta
+            pointer_delta * self.direction()
         } else {
             egui::Vec2::ZERO
         }
@@ -123,7 +134,7 @@ impl TouchPan {
             && !self.landing
             && !self.flipped
             && pointer_delta.y.abs() >= pointer_delta.x.abs())
-        .then_some(pointer_delta.y)
+        .then_some(pointer_delta.y * self.direction())
     }
 
     /// The page was turned: no more turns until the pen is lifted.

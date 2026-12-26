@@ -439,6 +439,9 @@ pub struct AppSettings {
     /// With the Cursor tool, a pen or a finger drags the page (and turns it at its edges) instead
     /// of selecting text. A mouse is not affected.
     pub touch_pans_page: bool,
+    /// A finger drag moves the view like a touchpad scroll instead of carrying the page along.
+    /// For the touch pad of a drawing tablet; the pen is not affected.
+    pub reverse_finger_scroll: bool,
 }
 
 /// Default mouse-wheel scroll multiplier (the former Continuous Scroll value).
@@ -478,6 +481,7 @@ impl Default for AppSettings {
             pan_scroll_speed: DEFAULT_PAN_SCROLL_SPEED,
             ink: Default::default(),
             touch_pans_page: true,
+            reverse_finger_scroll: false,
         }
     }
 }

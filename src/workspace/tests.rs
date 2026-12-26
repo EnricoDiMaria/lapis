@@ -1385,6 +1385,41 @@ mod touch_pan_page_view_tests {
     }
 
     #[test]
+    fn reversed_finger_scrolling_leaves_the_pen_alone() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(reversed_finger_scrolling_leaves_the_pen_alone);
+        let mut view = View::new(&root, 3);
+        single_page_zoomed(&mut view);
+        view.app.app_state.settings.reverse_finger_scroll = true;
+        let (x, y) = view.center();
+        // Drags 80 px up and returns how far the view moved; `force` is what a pen reports.
+        let mut drag = |force: Option<f32>| {
+            view.settle();
+            let start = view.app.pdf_scroll_offset.y;
+            let with_force = |mut events: Vec<egui::Event>| {
+                for event in &mut events {
+                    if let egui::Event::Touch { force: f, .. } = event {
+                        *f = force;
+                    }
+                }
+                events
+            };
+            view.draw(with_force(touch(egui::TouchPhase::Start, x, y, Some(true))));
+            for step in 1..=4 {
+                let to = y - 20.0 * step as f32;
+                view.draw(with_force(touch(egui::TouchPhase::Move, x, to, None)));
+            }
+            view.draw(with_force(touch(egui::TouchPhase::End, x, y - 80.0, Some(false))));
+            view.draw(vec![]);
+            view.app.pdf_scroll_offset.y - start
+        };
+        let pen = drag(Some(0.4));
+        let finger = drag(None);
+        assert!(pen > 40.0, "the page follows the pen: {pen}");
+        assert!(finger < -40.0, "the finger scrolls the other way: {finger}");
+    }
+
+    #[test]
     fn only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off() {
         use crate::test_support::isolated_dir;
         let root = isolated_dir!(only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off);

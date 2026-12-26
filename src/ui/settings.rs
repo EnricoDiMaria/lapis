@@ -579,11 +579,19 @@ impl Lapis {
                                                                 settings_dirty = true;
                                                             }
                                                             ui.weak("With the Cursor tool, dragging with the pen (or a finger) moves the page like a hand, and in the single-page view pulling it past its top or bottom turns the page. A mouse still selects text; turn this off to select text with the pen too.");
+                                                            if ui
+                                                                .checkbox(&mut self.app_state.settings.reverse_finger_scroll, "Reverse finger scrolling")
+                                                                .changed()
+                                                            {
+                                                                settings_dirty = true;
+                                                            }
+                                                            ui.weak("For the touch pad of a drawing tablet: fingers then scroll the same way as a laptop touchpad with natural scrolling off. The pen still drags the page like a hand.");
                                                             ui.add_space(6.0);
                                                             if ui.button("Restore scrolling defaults").clicked() {
                                                                 self.app_state.settings.wheel_scroll_speed = state::DEFAULT_WHEEL_SCROLL_SPEED;
                                                                 self.app_state.settings.pan_scroll_speed = state::DEFAULT_PAN_SCROLL_SPEED;
                                                                 self.app_state.settings.touch_pans_page = true;
+                                                                self.app_state.settings.reverse_finger_scroll = false;
                                                                 settings_dirty = true;
                                                             }
                                                         });

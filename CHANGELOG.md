@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Reverse finger scrolling** in Settings > Page scrolling, for the touch pad of a drawing tablet such as a Wacom Bamboo: fingers then scroll the other way, while the pen keeps dragging the page. Off by default.
 - **Select tool** (`Q`) on the PDF page and in Sketch: select by click or box, move, copy, cut, paste and delete existing drawings and annotations, with undo and a right-click menu. Drawings can be pasted between pages, documents and the sketch.
 - **Global defaults with per-document overrides:** pen and eraser sizes set in Settings apply to every document; sizes changed on the annotation bar apply to the open document only.
 - **Hidden pages, bookmarks and per-document pen, eraser and spellcheck choices are saved inside the PDF**, so they travel with the file.

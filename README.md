@@ -47,7 +47,7 @@ Each PDF page can have its own notes, annotations, audio references, transcript 
 - **Annotation tools always at hand**: Place the horizontal annotation toolbar at the top or bottom independently of the topbar, or use the vertical rail. The PDF cursor and topbar tools icon reflect the selected annotation tool. Each drawing tool remembers its last-used color; choose a swatch before or after selecting a tool. Right-click the PDF canvas to open the radial menu when no PDF text is selected; right-click selected PDF text to copy it.
 - **Full Drawing & Markup Kit** — Freehand drawing, highlighting, underlining, shapes, text boxes, eraser, occlusion tape, region snipping, and laser pointer.
 - **Select and Move** — Pick drawings by click or box on the page or the sketch, then move, copy, cut, paste or delete them, also between the two.
-- **Grab to pan** — A grabbing hand shows while a pen or finger drags the page.
+- **Grab to pan** — A grabbing hand shows while a pen or finger drags the page. Finger scrolling can be reversed to match a touchpad.
 - **No stray marks** — A tap that closes a menu or brings a canvas back into focus does not draw.
 - **Ergonomic Drawing** — Hold Spacebar and move the pointer to draw on the PDF or Sketch canvas without clicking. The Sketch canvas makes room after you pause near its edge (optional). On laptops, you may need to turn off your OS’s “Disable touchpad while typing” setting.
 - **Custom Study Pages** — Insert ruled, dotted, grid, or blank pages into your document.
