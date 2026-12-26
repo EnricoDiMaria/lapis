@@ -36,6 +36,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The pointer stays a grabbing hand while a pen or finger drags the PDF page, instead of turning back into the arrow or text cursor over the page.
 - Tool shortcuts, Ctrl zoom, the radial menu and the command palette now act on the Sketch canvas when it was used last, instead of changing the PDF tool.
 - The Sketch canvas no longer scrolls on its own while a stroke is in progress. It now pans smoothly after a stroke that ends near the right or bottom edge, following a short pause, and **Auto-pan the Sketch canvas** in Settings turns this off.
 - Sketch drawing tools use the same pointers as the PDF page.

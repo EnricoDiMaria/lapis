@@ -1247,6 +1247,8 @@ mod touch_pan_page_view_tests {
         app: Lapis,
         frame: eframe::Frame,
         time: f64,
+        /// Pointer shape asked for by the last frame.
+        cursor: egui::CursorIcon,
     }
 
     impl View {
@@ -1259,7 +1261,7 @@ mod touch_pan_page_view_tests {
                 Some(pdf),
             );
             app.annotation_tool = AnnotationTool::Cursor;
-            let mut view = Self { ctx, app, frame: eframe::Frame::_new_kittest(), time: 0.0 };
+            let mut view = Self { ctx, app, frame: eframe::Frame::_new_kittest(), time: 0.0, cursor: Default::default() };
             for _ in 0..4 {
                 view.draw(vec![]);
             }
@@ -1279,6 +1281,7 @@ mod touch_pan_page_view_tests {
             let (app, frame) = (&mut self.app, &mut self.frame);
             let mut out = self.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, frame));
             out.textures_delta.clear();
+            self.cursor = out.platform_output.cursor_icon;
         }
 
         /// Draws until the viewer has a sharp render of `page` (rendered by a worker thread).
@@ -1362,6 +1365,23 @@ mod touch_pan_page_view_tests {
         // And back: up and to the left.
         let back = view.pen_drag(-60.0, -90.0, 6);
         assert!((back.y - reached.y - 90.0).abs() < 0.5, "{reached:?} -> {back:?}");
+    }
+
+    #[test]
+    fn the_pointer_is_a_grabbing_hand_while_the_pen_drags_the_page() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(the_pointer_is_a_grabbing_hand_while_the_pen_drags_the_page);
+        let mut view = View::new(&root, 3);
+        single_page_zoomed(&mut view);
+        let (x, y) = view.center();
+        view.draw(touch(egui::TouchPhase::Start, x, y, Some(true)));
+        for step in 1..=4 {
+            view.draw(touch(egui::TouchPhase::Move, x, y - 20.0 * step as f32, None));
+        }
+        assert_eq!(view.cursor, egui::CursorIcon::Grabbing);
+        view.draw(touch(egui::TouchPhase::End, x, y - 80.0, Some(false)));
+        view.draw(vec![]);
+        assert_ne!(view.cursor, egui::CursorIcon::Grabbing);
     }
 
     #[test]

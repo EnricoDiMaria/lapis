@@ -251,6 +251,10 @@ Paste works between pages, between documents, and between the page and the sketc
 
 The selection tool covers pen strokes, shapes, text boxes, highlights, underlines, tape and pictures. It does not move text that belongs to the PDF itself.
 
+### Dragging the page with a pen
+
+With the Cursor tool, dragging the PDF page with a pen or finger shows a grabbing hand. Some systems hide the pointer while the pen touches the screen; Lapis cannot override that.
+
 ### First press on a canvas
 
 With a drawing tool, the first click or pen tap only gets you back to work, and draws nothing, when:

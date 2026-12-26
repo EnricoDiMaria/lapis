@@ -2183,6 +2183,14 @@ impl Lapis {
 
         self.paint_text_selection(&painter, page_num, slide_rect);
         self.paint_search_highlight(&painter, page_num, slide_rect);
+        // Last word on the pointer: the text and link cursors above must not hide that the page
+        // is being dragged. A pen that only taps is not dragging yet.
+        let touch_panning = (self.touch_pan.active() || self.split_touch_pan.active())
+            && ui.input(|i| i.pointer.is_decidedly_dragging());
+        if self.pdf_panning || touch_panning {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+
         if self.annotation_tool == AnnotationTool::Select {
             let empty = Vec::new();
             let list = self.annotations.get(&page_num).unwrap_or(&empty);
