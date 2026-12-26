@@ -1603,6 +1603,47 @@ impl Lapis {
         );
     }
 
+    /// One frame of a highlight or underline that follows the text.
+    #[allow(clippy::too_many_arguments)]
+    fn follow_text(
+        &mut self,
+        ui: &egui::Ui,
+        page: u32,
+        slide_rect: egui::Rect,
+        to_norm: impl Fn(egui::Pos2) -> (f32, f32),
+        pointer: Option<egui::Pos2>,
+        resp: &egui::Response,
+        held: bool,
+    ) {
+        let Some((_, anchor, mut marks)) = self.markup_drag.take() else {
+            return;
+        };
+        let kind = if self.annotation_tool == AnnotationTool::Underline {
+            annotations::AnnotationKind::Underline
+        } else {
+            annotations::AnnotationKind::Highlight
+        };
+        if let (Some(pos), Some(text)) = (pointer, self.viewer.text(page)) {
+            let (x, y) = to_norm(pos);
+            marks = annotations::markup::text_markup(
+                kind,
+                self.annotation_color(),
+                self.new_stroke_width(kind, self.page_view(ui.ctx(), slide_rect)),
+                text,
+                (anchor, text.caret_at(x, y)),
+            );
+        }
+        if resp.dragged() || held {
+            self.markup_drag = Some((page, anchor, marks));
+        } else if !marks.is_empty() {
+            // Released: all lines are one undo step.
+            self.push_undo_snapshot(page);
+            self.commit_annotation_color(kind, marks[0].color);
+            self.annotations.entry(page).or_default().extend(marks);
+            self.save_study_edit();
+        }
+    }
+
     pub(super) fn handle_slide_annotations(
         &mut self,
         ui: &mut egui::Ui,
@@ -1786,7 +1827,36 @@ impl Lapis {
             }
         }
 
+        // Highlight and underline take the text under the drag instead of drawing, if they can.
+        let start_text = img_resp.drag_started() || hold_just_started;
+        let snaps = match self.annotation_tool {
+            AnnotationTool::Highlight => self.app_state.settings.highlight_snaps_to_text,
+            AnnotationTool::Underline => self.app_state.settings.underline_snaps_to_text,
+            _ => false,
+        };
+        if !snaps {
+            self.markup_drag = None;
+        } else if start_text {
+            let pos = if hold_just_started {
+                pointer_pos
+            } else {
+                ui.input(|i| i.pointer.press_origin())
+                    .or(img_resp.interact_pointer_pos())
+            };
+            // No text layer (a scanned page), or a start away from the text: draw freely.
+            self.markup_drag = pos.map(to_norm).and_then(|(x, y)| {
+                let text = self.viewer.text(page_num)?;
+                annotations::markup::near_text(text, x, y)
+                    .then(|| (page_num, text.caret_at(x, y), Vec::new()))
+            });
+        }
+        let following_text = self.markup_drag.as_ref().is_some_and(|m| m.0 == page_num);
+        if following_text {
+            self.follow_text(ui, page_num, slide_rect, to_norm, pointer_pos, img_resp, hold_key_down);
+        }
+
         match self.annotation_tool {
+            _ if following_text => {}
             AnnotationTool::Select => {}
             AnnotationTool::Cursor => {
                 let mut hovered_link: Option<PdfLinkZone> = None;
@@ -2184,6 +2254,13 @@ impl Lapis {
             }
         }
 
+        if let Some((page, _, marks)) = &self.markup_drag
+            && *page == page_num
+        {
+            for mark in marks {
+                Self::paint_annotation(&painter, slide_rect, mark, page_scale);
+            }
+        }
         if let Some(active) = &self.active_stroke
             && (img_resp.dragged() || self.trackpad_drawing_active)
         {
@@ -3432,6 +3509,103 @@ mod tests {
         let ctx = h.ctx.clone();
         let selected = ctx.with_plugin(|s: &mut egui::text_selection::LabelSelectionState| s.has_selection());
         assert_eq!(selected, Some(false));
+    }
+
+    /// Two lines of ten characters, from x = 80 to 480 on screen, at y = 120 and 180.
+    fn two_lines() -> crate::viewer::PageText {
+        let chars = (0..20)
+            .map(|i| {
+                let (column, row) = ((i % 10) as f32, (i / 10) as f32);
+                let (x, y) = (0.1 + column * 0.05, 0.2 + row * 0.1);
+                crate::viewer::PdfCharItem {
+                    ch: 'a',
+                    rect: [x, y - 0.02, x + 0.05, y + 0.02],
+                }
+            })
+            .collect();
+        let line = |start: usize, y: f32| crate::viewer::TextLine {
+            start,
+            end: start + 10,
+            bbox: [0.1, y - 0.02, 0.6, y + 0.02],
+        };
+        crate::viewer::PageText {
+            chars,
+            lines: vec![line(0, 0.2), line(10, 0.3)],
+        }
+    }
+
+    #[test]
+    fn highlight_and_underline_follow_the_text_over_several_lines() {
+        for tool in [AnnotationTool::Highlight, AnnotationTool::Underline] {
+            let root = isolated_dir!(highlight_and_underline_follow_the_text_over_several_lines);
+            let mut h = PageHarness::new(&root, tool);
+            h.app.viewer.set_text_for_test(1, two_lines());
+            // From the middle of the first line to the middle of the second.
+            h.drag(&[(280.0, 120.0), (300.0, 150.0), (280.0, 180.0)]);
+            let marks = h.page();
+            assert_eq!(marks.len(), 2, "{tool:?}: one per line");
+            assert!((marks[0].points[0].0 - 0.35).abs() < 1e-4, "{:?}", marks[0].points);
+            assert!((marks[1].points.last().unwrap().0 - 0.35).abs() < 1e-4);
+
+            notes::commit_doc_data(
+                &h.app.pdf_path,
+                &h.app.notes,
+                &h.app.annotations,
+                h.app.blank_pages.clone(),
+                &h.app.sketches,
+            )
+            .unwrap();
+            let pdf = lopdf::Document::load(&h.app.pdf_path).unwrap();
+            let subtype = format!("{tool:?}");
+            let written = pdf
+                .objects
+                .values()
+                .filter_map(|o| o.as_dict().ok())
+                .filter(|d| {
+                    d.get(b"Subtype")
+                        .and_then(|s| s.as_name())
+                        .is_ok_and(|name| name == subtype.as_bytes())
+                })
+                .filter(|d| d.has(b"QuadPoints"))
+                .count();
+            assert_eq!(written, 2, "standard {subtype} markup");
+
+            // Reading the file back and saving again must not duplicate the marks.
+            for _ in 0..2 {
+                let loaded = notes::load_doc_data(&h.app.pdf_path);
+                assert_eq!(loaded.annotations[&1], marks);
+                notes::commit_doc_data(
+                    &h.app.pdf_path,
+                    &h.app.notes,
+                    &loaded.annotations,
+                    h.app.blank_pages.clone(),
+                    &h.app.sketches,
+                )
+                .unwrap();
+            }
+
+            h.app.undo_annotation(1);
+            assert!(h.page().is_empty(), "one undo removes both lines");
+        }
+    }
+
+    #[test]
+    fn without_text_or_with_the_setting_off_they_draw_freely() {
+        let root = isolated_dir!(without_text_or_with_the_setting_off_they_draw_freely);
+        let mut h = PageHarness::new(&root, AnnotationTool::Highlight);
+        let drag = [(280.0, 120.0), (300.0, 150.0), (400.0, 180.0)];
+        // No text layer: the box spans exactly the drag.
+        h.drag(&drag);
+        assert_eq!(h.page().len(), 1);
+        assert!((h.page()[0].points[0].0 - 0.35).abs() < 1e-4);
+        h.app.viewer.set_text_for_test(1, two_lines());
+        // Far from any text.
+        h.drag(&[(100.0, 450.0), (200.0, 500.0), (300.0, 550.0)]);
+        assert_eq!(h.page().len(), 2);
+        h.app.app_state.settings.highlight_snaps_to_text = false;
+        h.drag(&drag);
+        assert_eq!(h.page().len(), 3);
+        assert!((h.page()[2].points[1].0 - 0.5).abs() < 1e-4);
     }
 
     struct PageHarness {

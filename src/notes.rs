@@ -2504,6 +2504,38 @@ fn project_pdf_annotation(
                 }
             }
         }
+        // Only Lapis's own underlines are read back into the model.
+        b"Underline" if dict.has(b"LapisKind") => {
+            let quads = dict
+                .get(b"QuadPoints")
+                .ok()
+                .map(|o| resolve_obj(doc, o.clone()));
+            if let Some(Ok(values)) = quads.as_ref().map(|q| q.as_array()) {
+                let nums: Vec<f32> = values
+                    .iter()
+                    .filter_map(|o| pdf_num(&resolve_obj(doc, o.clone())))
+                    .collect();
+                for quad in nums.chunks_exact(8) {
+                    let norm: Vec<_> = quad
+                        .chunks_exact(2)
+                        .map(|p| pdf_to_lapis_point((p[0], p[1]), page_rect, rotation))
+                        .collect();
+                    // Displayed order: bottom-left, top-left, bottom-right.
+                    imported.push(PageAnnotation {
+                        kind: AnnotationKind::Underline,
+                        color,
+                        points: vec![norm[2], norm[0], norm[3]],
+                        text: String::new(),
+                        font_size: 18.0,
+                        bold: false,
+                        italic: false,
+                        stroke_width: 2.5,
+                        widths: Vec::new(),
+                        native_source: None,
+                    });
+                }
+            }
+        }
         b"Highlight" => {
             if let Some(q) = dict
                 .get(b"QuadPoints")
@@ -3074,6 +3106,22 @@ fn annotation_to_pdf_objects(ann:&PageAnnotation, page_rect:[f32;4], rotation:i3
             return vec![PdfAnnotationObject { object: Object::Dictionary(dictionary!{
                 "Type"=>"Annot", "Subtype"=>"Highlight", "Rect"=>vec![r[0].into(),r[1].into(),r[2].into(),r[3].into()],
                 "QuadPoints"=>q, "C"=>rgb, "CA"=>Object::Real(0.38), "F"=>4, "LapisExported"=>true,
+                "LapisSig"=>Object::string_literal(sig.into_bytes()), "LapisKind"=>Object::string_literal(kind_name.as_bytes().to_vec()),
+            }), appearance: None, media: None }];
+        }
+        // A text underline (three points); hand-drawn ones stay ink strokes below.
+        AnnotationKind::Underline if ann.points.len() == 3 => {
+            let Some(r) = pdf_rect_for_points(&ann.points, page_rect, rotation) else {
+                return Vec::new();
+            };
+            let (left, bottom) = ann.points[0];
+            let (top, right) = (ann.points[1].1, ann.points[2].0);
+            // Top-left, top-right, bottom-left, bottom-right as displayed, so that the line
+            // stays under the text on rotated pages too.
+            let quad = [(left, top), (right, top), (left, bottom), (right, bottom)];
+            return vec![PdfAnnotationObject { object: Object::Dictionary(dictionary!{
+                "Type"=>"Annot", "Subtype"=>"Underline", "Rect"=>vec![r[0].into(),r[1].into(),r[2].into(),r[3].into()],
+                "QuadPoints"=>pdf_point_array(&quad, page_rect, rotation), "C"=>rgb, "F"=>4, "LapisExported"=>true,
                 "LapisSig"=>Object::string_literal(sig.into_bytes()), "LapisKind"=>Object::string_literal(kind_name.as_bytes().to_vec()),
             }), appearance: None, media: None }];
         }

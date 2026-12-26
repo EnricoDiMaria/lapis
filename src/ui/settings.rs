@@ -385,6 +385,15 @@ impl Lapis {
                                                                     settings_dirty = true;
                                                                 }
                                                             }
+                                                            for (value, label) in [
+                                                                (&mut self.app_state.settings.highlight_snaps_to_text, "Highlighter follows the text"),
+                                                                (&mut self.app_state.settings.underline_snaps_to_text, "Underline follows the text"),
+                                                            ] {
+                                                                if ui.checkbox(value, label).changed() {
+                                                                    settings_dirty = true;
+                                                                }
+                                                            }
+                                                            ui.weak("Pages without selectable text, such as scans, are drawn freely in any case.");
                                                             if self.doc_overrides.pen_width.is_some() || self.doc_overrides.eraser_px.is_some() {
                                                                 ui.horizontal_wrapped(|ui| {
                                                                     ui.weak("This document has its own pen or eraser size.");

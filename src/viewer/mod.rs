@@ -12,6 +12,8 @@ use std::sync::Arc;
 pub(crate) use document::{TocItem, inspect_pdf, outline};
 pub(crate) use render::{PdfLinkZone, render_scale, render_to_image};
 pub(crate) use text::{PageText, extract_text};
+#[cfg(test)]
+pub(crate) use text::{PdfCharItem, TextLine};
 
 #[cfg(test)]
 use render::RenderResult;
@@ -180,6 +182,11 @@ impl Viewer {
 
     pub(crate) fn page_or_thumbnail(&self, page: u32) -> Option<&PageTexture> {
         self.page(page).or_else(|| self.thumbnail(page))
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_text_for_test(&mut self, page: u32, text: PageText) {
+        self.text.insert(page, Arc::new(text));
     }
 
     pub(crate) fn text(&self, page: u32) -> Option<&PageText> {

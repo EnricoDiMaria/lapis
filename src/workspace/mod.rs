@@ -314,6 +314,8 @@ pub(crate) struct Lapis {
     record_dirty: bool,
     /// Page whose undo step the current eraser sweep already recorded.
     erase_gesture_page: Option<u32>,
+    /// A highlight or underline following the text: page, anchor caret and the marks so far.
+    markup_drag: Option<(u32, usize, Vec<annotations::PageAnnotation>)>,
     click_guard: click_guard::ClickGuard,
     /// Selected drawings on the PDF page.
     selection: annotations::selection::Selector,
@@ -570,6 +572,7 @@ impl Lapis {
             saved_record: None,
             record_dirty: false,
             erase_gesture_page: None,
+            markup_drag: None,
             click_guard: Default::default(),
             selection: Default::default(),
             annotation_clipboard: None,

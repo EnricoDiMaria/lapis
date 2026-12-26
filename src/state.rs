@@ -423,6 +423,10 @@ pub struct AppSettings {
     pub sketch_enabled: bool,
     /// Move the sketch canvas after a stroke ends near its right or bottom edge.
     pub sketch_auto_pan: bool,
+    /// The highlighter follows the page's text where there is some; off, it draws a box.
+    pub highlight_snaps_to_text: bool,
+    /// The same for underlines; off, they are drawn by hand.
+    pub underline_snaps_to_text: bool,
     /// Density of the whole interface (`compact_topbar` was the former boolean key).
     #[serde(alias = "compact_topbar", alias = "topbar_density")]
     pub ui_density: UiDensity,
@@ -474,6 +478,8 @@ impl Default for AppSettings {
             default_page_style: crate::notes::BlankPageStyle::Ruled,
             sketch_enabled: true,
             sketch_auto_pan: true,
+            highlight_snaps_to_text: true,
+            underline_snaps_to_text: true,
             ui_density: UiDensity::Standard,
             topbar_auto_hide: false,
             topbar_position: TopbarPosition::Top,

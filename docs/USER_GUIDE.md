@@ -283,6 +283,12 @@ With a drawing tool, the first click or pen tap only gets you back to work, and 
 
 The next press draws normally. The Cursor, Select, Hand and Laser tools always respond to the first press.
 
+### Highlight and underline on text
+
+On a page with selectable text, drag over the words with **Highlight** or **Underline**. The mark follows the text, over as many lines as you select on that page, and is saved as standard PDF highlight and underline annotations that other viewers understand. One drag is one undo step; each line is a separate mark, so the eraser and the Select tool work line by line.
+
+The tools draw freely, as a box or a straight line, when the page has no text layer (a scan without OCR), when you start the drag away from any text (more than about a line's height), or when you turn off **Highlighter follows the text** or **Underline follows the text** in **Settings > Drawing**.
+
 ### Draw / Pen
 
 Create freehand annotations directly over the PDF.
