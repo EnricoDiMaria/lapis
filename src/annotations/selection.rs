@@ -12,6 +12,12 @@ pub(crate) const CLIPBOARD_MARKER: &str = "[Lapis drawing]";
 /// Offset of a paste that would otherwise land exactly on its original, in points.
 const PASTE_STEP_PT: f32 = 12.0;
 const HIT_RADIUS_PX: f32 = 6.0;
+/// Space between the drawings and the selection frame.
+const FRAME_PAD_PX: f32 = 8.0;
+const HANDLE_HIT_PX: f32 = 10.0;
+const ROTATE_OFFSET_PX: f32 = 24.0;
+/// Rotation steps unless Shift is held.
+const ROTATE_SNAP_DEG: f32 = 15.0;
 
 /// How stored points of a surface appear on screen.
 #[derive(Clone, Copy)]
@@ -102,15 +108,261 @@ fn translate(ann: &mut PageAnnotation, d: Vec2) {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Edit {
+    Move,
+    /// The dragged handle: -1, 0 or 1 on each axis (left/top, middle, right/bottom).
+    Resize(i8, i8),
+    Rotate,
+}
+
 enum Drag {
     Marquee(Pos2),
-    Move {
+    Edit {
+        kind: Edit,
         start: Pos2,
+        /// Screen box of the selected geometry when the drag began.
+        geo: Rect,
         /// The whole list before the move, for undo.
         before: Vec<PageAnnotation>,
         indices: Vec<usize>,
-        moved: bool,
+        changed: bool,
     },
+}
+
+/// Box around the selected geometry on screen, without stroke widths.
+fn geometry<'a>(
+    items: impl IntoIterator<Item = &'a PageAnnotation>,
+    map: Mapping,
+    text_rect: &TextRect,
+) -> Option<Rect> {
+    let mut all = Rect::NOTHING;
+    for ann in items {
+        for &p in &ann.points {
+            all.extend_with(map.to_screen(p));
+        }
+        if ann.kind == AnnotationKind::TextBox
+            && let Some(rect) = text_rect(ann)
+        {
+            all = all.union(rect);
+        }
+    }
+    all.is_positive().then_some(all).or_else(|| {
+        // A perfectly straight line has no area but still has a box.
+        all.min.x.is_finite().then_some(all)
+    })
+}
+
+/// Text, pictures and markers have no stored angle, so alone they cannot turn.
+fn can_rotate<'a>(items: impl IntoIterator<Item = &'a PageAnnotation>) -> bool {
+    let mut count = 0;
+    let mut turns = false;
+    for ann in items {
+        count += 1;
+        turns |= matches!(
+            ann.kind,
+            AnnotationKind::Freehand
+                | AnnotationKind::Line
+                | AnnotationKind::Arrow
+                | AnnotationKind::Rect
+                | AnnotationKind::Circle
+        );
+    }
+    turns || count > 1
+}
+
+/// Handles of a selection frame. The rotate handle goes below when there is no room above.
+fn handles(frame: Rect, area: Rect, rotatable: bool) -> Vec<(Edit, Pos2)> {
+    let mut out = Vec::new();
+    if rotatable {
+        let above = frame.top() - ROTATE_OFFSET_PX;
+        let y = if above >= area.top() + 8.0 {
+            above
+        } else {
+            frame.bottom() + ROTATE_OFFSET_PX
+        };
+        out.push((Edit::Rotate, pos2(frame.center().x, y)));
+    }
+    for sy in [-1i8, 0, 1] {
+        for sx in [-1i8, 0, 1] {
+            // Edge handles only where they do not crowd the corners.
+            let crowded = (sx == 0 && frame.width() < 40.0) || (sy == 0 && frame.height() < 40.0);
+            if (sx, sy) != (0, 0) && !crowded {
+                out.push((Edit::Resize(sx, sy), side(frame, sx, sy)));
+            }
+        }
+    }
+    out
+}
+
+fn side(rect: Rect, sx: i8, sy: i8) -> Pos2 {
+    let half = rect.size() * 0.5;
+    rect.center() + vec2(half.x * f32::from(sx), half.y * f32::from(sy))
+}
+
+fn handle_at(list: &[(Edit, Pos2)], p: Pos2) -> Option<Edit> {
+    list.iter()
+        .map(|&(edit, at)| (edit, at.distance(p)))
+        .filter(|&(_, d)| d <= HANDLE_HIT_PX)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(edit, _)| edit)
+}
+
+/// The selected annotations after dragging from `start` to `now`, computed from their state at
+/// the start of the drag. `shift` unlocks the aspect ratio, or the rotation steps. Returns
+/// `None` when the result would not fit on the page.
+fn transformed(
+    items: &[PageAnnotation],
+    kind: Edit,
+    geo: Rect,
+    (start, now): (Pos2, Pos2),
+    shift: bool,
+    map: Mapping,
+) -> Option<Vec<PageAnnotation>> {
+    let mut out = items.to_vec();
+    match kind {
+        Edit::Move => {
+            let raw = vec2(
+                (now.x - start.x) / map.scale.x,
+                (now.y - start.y) / map.scale.y,
+            );
+            let delta = clamp_delta(raw, extent(items)?, map.max);
+            out.iter_mut().for_each(|a| translate(a, delta));
+            return Some(out);
+        }
+        Edit::Resize(sx, sy) => {
+            // The opposite side or corner stays put.
+            let anchor = side(geo, -sx, -sy);
+            let from = side(geo, sx, sy) - anchor;
+            let to = from + (now - start);
+            let ratio = |axis: i8, from: f32, to: f32| {
+                if axis != 0 && from.abs() > 1.0 {
+                    (to / from).clamp(0.05, 50.0)
+                } else {
+                    1.0
+                }
+            };
+            let (kx, ky) = if shift {
+                (ratio(sx, from.x, to.x), ratio(sy, from.y, to.y))
+            } else {
+                let k = match (sx, sy) {
+                    (_, 0) => ratio(sx, from.x, to.x),
+                    (0, _) => ratio(sy, from.y, to.y),
+                    _ => (to.dot(from) / from.length_sq().max(1.0)).clamp(0.05, 50.0),
+                };
+                (k, k)
+            };
+            let font = if shift { ky } else { kx };
+            for ann in &mut out {
+                for p in &mut ann.points {
+                    let d = map.to_screen(*p) - anchor;
+                    *p = map.to_local(anchor + vec2(d.x * kx, d.y * ky));
+                }
+                if ann.kind == AnnotationKind::TextBox {
+                    ann.font_size = (ann.font_size * font).clamp(4.0, 300.0);
+                }
+            }
+        }
+        Edit::Rotate => {
+            let center = geo.center();
+            let angle_of = |p: Pos2| (p - center).angle();
+            let mut degrees = (angle_of(now) - angle_of(start)).to_degrees();
+            if !shift {
+                degrees = (degrees / ROTATE_SNAP_DEG).round() * ROTATE_SNAP_DEG;
+            }
+            let (sin, cos) = degrees.to_radians().sin_cos();
+            let turn = |p: (f32, f32)| {
+                let d = map.to_screen(p) - center;
+                map.to_local(center + vec2(d.x * cos - d.y * sin, d.x * sin + d.y * cos))
+            };
+            let quarter_turn = (degrees / 90.0 - (degrees / 90.0).round()).abs() < 1e-4;
+            for ann in &mut out {
+                use AnnotationKind::{Arrow, Freehand, Line, Rect as Box};
+                if matches!(ann.kind, Freehand | Line | Arrow) || (ann.kind == Box && quarter_turn)
+                {
+                    ann.points.iter_mut().for_each(|p| *p = turn(*p));
+                } else if ann.kind == Box && ann.points.len() >= 2 {
+                    if degrees == 0.0 {
+                        continue;
+                    }
+                    // A tilted rectangle has no corner form: it becomes a closed stroke, which
+                    // replaces an imported PDF rectangle.
+                    let (a, b) = (ann.points[0], ann.points[1]);
+                    ann.points = [a, (b.0, a.1), b, (a.0, b.1), a].map(turn).to_vec();
+                    ann.kind = Freehand;
+                    ann.widths.clear();
+                    ann.native_source = None;
+                } else if let Some((lo, hi)) = extent(std::iter::once(&*ann)) {
+                    // Upright elements travel around the centre without turning.
+                    let mid = (lo + hi) * 0.5;
+                    let to = turn((mid.x, mid.y));
+                    translate(ann, vec2(to.0, to.1) - mid);
+                }
+            }
+        }
+    }
+    // Slide back onto the page; refuse what is larger than the page.
+    let (lo, hi) = extent(&out)?;
+    let back = clamp_delta(Vec2::ZERO, (lo, hi), map.max);
+    out.iter_mut().for_each(|a| translate(a, back));
+    let (lo, hi) = extent(&out)?;
+    let fits =
+        lo.x >= -1e-4 && lo.y >= -1e-4 && hi.x <= map.max.x + 1e-4 && hi.y <= map.max.y + 1e-4;
+    fits.then_some(out)
+}
+
+fn resize_cursor(sx: i8, sy: i8) -> egui::CursorIcon {
+    match (sx, sy) {
+        (0, _) => egui::CursorIcon::ResizeVertical,
+        (_, 0) => egui::CursorIcon::ResizeHorizontal,
+        _ if sx == sy => egui::CursorIcon::ResizeNwSe,
+        _ => egui::CursorIcon::ResizeNeSw,
+    }
+}
+
+/// The selection tool's pointer: an arrow with a small dashed box.
+fn paint_select_cursor(painter: &egui::Painter, p: Pos2) {
+    painter.add(egui::Shape::convex_polygon(
+        vec![p, p + vec2(0.0, 14.0), p + vec2(10.0, 10.0)],
+        Color32::WHITE,
+        Stroke::new(1.2, Color32::BLACK),
+    ));
+    let tail = [p + vec2(4.0, 11.0), p + vec2(7.0, 17.0)];
+    painter.line_segment(tail, Stroke::new(3.5, Color32::BLACK));
+    painter.line_segment(tail, Stroke::new(1.5, Color32::WHITE));
+    let square = Rect::from_min_size(p + vec2(11.0, 12.0), vec2(9.0, 9.0));
+    let corners = [
+        square.left_top(),
+        square.right_top(),
+        square.right_bottom(),
+        square.left_bottom(),
+        square.left_top(),
+    ];
+    for (width, color) in [(3.0, Color32::WHITE), (1.0, Color32::BLACK)] {
+        painter.extend(egui::Shape::dashed_line(
+            &corners,
+            Stroke::new(width, color),
+            3.0,
+            2.0,
+        ));
+    }
+}
+
+/// A circular arrow; systems have no standard rotate pointer.
+fn paint_rotate_cursor(painter: &egui::Painter, p: Pos2) {
+    let arc: Vec<Pos2> = (0..=20)
+        .map(|i| {
+            let a = (-60.0 + i as f32 * 15.0).to_radians();
+            p + vec2(a.cos(), a.sin()) * 7.0
+        })
+        .collect();
+    let tip = arc[0];
+    for (width, color) in [(3.5, Color32::WHITE), (1.5, Color32::BLACK)] {
+        let stroke = Stroke::new(width, color);
+        painter.add(egui::Shape::line(arc.clone(), stroke));
+        painter.line_segment([tip, tip + vec2(-5.0, -1.0)], stroke);
+        painter.line_segment([tip, tip + vec2(1.0, 5.0)], stroke);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -130,6 +382,8 @@ pub(crate) struct Selector {
     drag: Option<Drag>,
     /// Where the context menu was opened, in stored units.
     menu_at: (f32, f32),
+    /// The last right-click was on a drawing or the selection, not on empty space.
+    pub menu_on_item: bool,
     /// A context menu choice, carried out by the app (it owns the clipboard).
     pub request: Option<(Command, (f32, f32))>,
 }
@@ -213,7 +467,8 @@ impl Selector {
         self.drag = None;
     }
 
-    /// Handles the pointer. Returns the list as it was before a finished move, for undo.
+    /// Handles the pointer. Returns the list as it was before a finished change, for undo.
+    #[allow(clippy::too_many_arguments)]
     pub fn interact(
         &mut self,
         ui: &egui::Ui,
@@ -221,6 +476,7 @@ impl Selector {
         page: u32,
         list: &mut [PageAnnotation],
         map: Mapping,
+        area: Rect,
         text_rect: &TextRect,
     ) -> Option<Vec<PageAnnotation>> {
         let pos = resp.interact_pointer_pos();
@@ -237,12 +493,19 @@ impl Selector {
             {
                 self.items = vec![list[i].clone()];
             }
+            self.menu_on_item = top_hit(p, list).is_some()
+                || (self.page == page
+                    && self
+                        .screen_rect(list, map, text_rect)
+                        .is_some_and(|r| r.contains(p)));
             self.page = page;
             self.menu_at = map.to_local(p);
         }
 
         if resp.clicked_by(PointerButton::Primary)
             && let Some(p) = pos
+            // A tap on a handle keeps the selection as it is.
+            && (self.page != page || self.handle_under(p, list, map, area, text_rect).is_none())
         {
             if self.page != page || !shift {
                 self.items.clear();
@@ -264,10 +527,12 @@ impl Selector {
                 self.items.clear();
                 self.page = page;
             }
+            let handle = self.handle_under(start, list, map, area, text_rect);
             let mut indices = self.indices(list);
-            let inside = self
-                .screen_rect(list, map, text_rect)
-                .is_some_and(|r| r.contains(start));
+            let inside = handle.is_some()
+                || self
+                    .screen_rect(list, map, text_rect)
+                    .is_some_and(|r| r.contains(start));
             if !inside {
                 if !shift {
                     self.items.clear();
@@ -279,15 +544,17 @@ impl Selector {
                 indices = self.indices(list);
             }
             let on_item = inside || top_hit(start, list).is_some();
-            self.drag = Some(if on_item && !indices.is_empty() {
-                Drag::Move {
+            let geo = geometry(indices.iter().map(|&i| &list[i]), map, text_rect);
+            self.drag = Some(match geo {
+                Some(geo) if on_item => Drag::Edit {
+                    kind: handle.unwrap_or(Edit::Move),
                     start,
+                    geo,
                     before: list.to_vec(),
                     indices,
-                    moved: false,
-                }
-            } else {
-                Drag::Marquee(start)
+                    changed: false,
+                },
+                _ => Drag::Marquee(start),
             });
         }
 
@@ -298,30 +565,34 @@ impl Selector {
         let finished = resp.drag_stopped() || !ui.input(|i| i.pointer.primary_down());
         let now = pos.or_else(|| ui.input(|i| i.pointer.latest_pos()));
         match &mut self.drag {
-            Some(Drag::Move {
+            Some(Drag::Edit {
+                kind,
                 start,
+                geo,
                 before,
                 indices,
-                moved,
+                changed,
             }) => {
-                if let (Some(now), Some(bounds)) =
-                    (now, extent(indices.iter().filter_map(|&i| before.get(i))))
-                    && indices.iter().all(|&i| i < list.len())
+                if let Some(now) = now
+                    && indices.iter().all(|&i| i < list.len() && i < before.len())
                 {
-                    let raw = vec2(
-                        (now.x - start.x) / map.scale.x,
-                        (now.y - start.y) / map.scale.y,
-                    );
-                    let delta = clamp_delta(raw, bounds, map.max);
-                    for &i in indices.iter() {
-                        list[i] = before[i].clone();
-                        translate(&mut list[i], delta);
+                    let originals: Vec<_> = indices.iter().map(|&i| before[i].clone()).collect();
+                    if let Some(result) =
+                        transformed(&originals, *kind, *geo, (*start, now), shift, map)
+                    {
+                        *changed = result != originals;
+                        for (&i, ann) in indices.iter().zip(&result) {
+                            list[i] = ann.clone();
+                        }
+                        self.items = result;
                     }
-                    *moved = delta != Vec2::ZERO;
-                    self.items = indices.iter().map(|&i| list[i].clone()).collect();
                 }
-                if finished && let Some(Drag::Move { before, moved, .. }) = self.drag.take() {
-                    return moved.then_some(before);
+                if finished
+                    && let Some(Drag::Edit {
+                        before, changed, ..
+                    }) = self.drag.take()
+                {
+                    return changed.then_some(before);
                 }
             }
             Some(Drag::Marquee(start)) if finished => {
@@ -346,14 +617,25 @@ impl Selector {
         map: Mapping,
         text_rect: &TextRect,
     ) -> Option<Rect> {
-        self.indices(list)
-            .into_iter()
-            .filter_map(|i| screen_bounds(&list[i], map, text_rect))
-            .reduce(|a, b| a.union(b))
-            .map(|r| r.expand(4.0))
+        let indices = self.indices(list);
+        geometry(indices.iter().map(|&i| &list[i]), map, text_rect).map(|r| r.expand(FRAME_PAD_PX))
     }
 
-    /// Draws the selection frame and marquee, and picks the pointer.
+    fn handle_under(
+        &self,
+        p: Pos2,
+        list: &[PageAnnotation],
+        map: Mapping,
+        area: Rect,
+        text_rect: &TextRect,
+    ) -> Option<Edit> {
+        let frame = self.screen_rect(list, map, text_rect)?;
+        let rotatable = can_rotate(self.indices(list).into_iter().map(|i| &list[i]));
+        handle_at(&handles(frame, area, rotatable), p)
+    }
+
+    /// Draws the selection frame, handles and marquee, and the pointer while over `area`.
+    #[allow(clippy::too_many_arguments)]
     pub fn paint(
         &self,
         ui: &egui::Ui,
@@ -361,14 +643,17 @@ impl Selector {
         page: u32,
         list: &[PageAnnotation],
         map: Mapping,
+        area: Rect,
         text_rect: &TextRect,
     ) {
-        let hover = ui.input(|i| i.pointer.hover_pos());
+        let (hover, panning) = ui.input(|i| (i.pointer.hover_pos(), i.pointer.middle_down()));
         let accent = ui.visuals().selection.stroke.color;
-        if self.page != page {
-            return;
-        }
-        if let Some(rect) = self.screen_rect(list, map, text_rect) {
+        let here = self.page == page;
+        let mut shape = None;
+        let frame = here
+            .then(|| self.screen_rect(list, map, text_rect))
+            .flatten();
+        if let Some(rect) = frame {
             painter.rect_stroke(
                 rect,
                 2.0,
@@ -376,14 +661,55 @@ impl Selector {
                 StrokeKind::Middle,
             );
             painter.rect_stroke(rect, 2.0, Stroke::new(1.2, accent), StrokeKind::Middle);
-            if hover.is_some_and(|p| rect.contains(p)) {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Move);
+            let rotatable = can_rotate(self.indices(list).into_iter().map(|i| &list[i]));
+            let all = handles(rect, area, rotatable);
+            for &(edit, at) in &all {
+                if edit == Edit::Rotate {
+                    let edge = pos2(at.x, at.y.clamp(rect.top(), rect.bottom()));
+                    painter.line_segment([edge, at], Stroke::new(1.2, accent));
+                    painter.circle(at, 5.0, Color32::WHITE, Stroke::new(1.5, accent));
+                } else {
+                    let square = Rect::from_center_size(at, Vec2::splat(8.0));
+                    painter.rect_filled(square, 1.0, Color32::WHITE);
+                    painter.rect_stroke(square, 1.0, Stroke::new(1.5, accent), StrokeKind::Middle);
+                }
             }
+            shape = hover.and_then(|p| {
+                handle_at(&all, p).or_else(|| rect.contains(p).then_some(Edit::Move))
+            });
         }
-        if let (Some(Drag::Marquee(start)), Some(p)) = (&self.drag, hover) {
-            let area = Rect::from_two_pos(*start, p);
-            painter.rect_filled(area, 0.0, accent.gamma_multiply(0.12));
-            painter.rect_stroke(area, 0.0, Stroke::new(1.0, accent), StrokeKind::Middle);
+        // During a drag the pointer keeps its shape wherever it goes.
+        if here && let Some(Drag::Edit { kind, .. }) = &self.drag {
+            shape = Some(*kind);
+        }
+        if let (true, Some(Drag::Marquee(start)), Some(p)) = (here, &self.drag, hover) {
+            let marquee = Rect::from_two_pos(*start, p);
+            painter.rect_filled(marquee, 0.0, accent.gamma_multiply(0.12));
+            painter.rect_stroke(marquee, 0.0, Stroke::new(1.0, accent), StrokeKind::Middle);
+        }
+        // Menus and popups lie on other layers and keep their own pointer.
+        let Some(p) = hover.filter(|&p| {
+            !panning
+                && (area.contains(p) || shape.is_some())
+                && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
+        }) else {
+            return;
+        };
+        let top = ui
+            .ctx()
+            .layer_painter(ui.layer_id())
+            .with_clip_rect(ui.ctx().content_rect());
+        match shape {
+            Some(Edit::Move) => ui.ctx().set_cursor_icon(egui::CursorIcon::Move),
+            Some(Edit::Resize(sx, sy)) => ui.ctx().set_cursor_icon(resize_cursor(sx, sy)),
+            Some(Edit::Rotate) => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+                paint_rotate_cursor(&top, p);
+            }
+            None => {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::None);
+                paint_select_cursor(&top, p);
+            }
         }
     }
 
@@ -407,5 +733,77 @@ impl Selector {
         if let Some(command) = chosen {
             self.request = Some((command, self.menu_at));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const MAP: Mapping = Mapping {
+        origin: Pos2::ZERO,
+        scale: vec2(1.0, 1.0),
+        px_per_pt: 1.0,
+        max: Vec2::INFINITY,
+    };
+
+    fn shape(kind: AnnotationKind, points: Vec<(f32, f32)>) -> PageAnnotation {
+        PageAnnotation {
+            kind,
+            color: [0, 0, 0],
+            points,
+            widths: Vec::new(),
+            text: String::new(),
+            font_size: 16.0,
+            bold: false,
+            italic: false,
+            stroke_width: 2.0,
+            native_source: None,
+        }
+    }
+
+    fn apply(a: &PageAnnotation, kind: Edit, from: Pos2, to: Pos2, shift: bool) -> PageAnnotation {
+        let geo = geometry([a], MAP, &|_| None).unwrap();
+        transformed(std::slice::from_ref(a), kind, geo, (from, to), shift, MAP).unwrap()[0].clone()
+    }
+
+    #[test]
+    fn resizing_keeps_the_ratio_unless_shift_is_held() {
+        let rect = shape(AnnotationKind::Rect, vec![(100.0, 100.0), (200.0, 150.0)]);
+        let (from, to) = (pos2(200.0, 150.0), pos2(300.0, 150.0));
+        let locked = apply(&rect, Edit::Resize(1, 1), from, to, false);
+        let (w, h) = (locked.points[1].0 - 100.0, locked.points[1].1 - 100.0);
+        assert!((w / h - 2.0).abs() < 1e-3 && w > 150.0, "{w} {h}");
+        let free = apply(&rect, Edit::Resize(1, 1), from, to, true);
+        assert_eq!(free.points, vec![(100.0, 100.0), (300.0, 150.0)]);
+    }
+
+    #[test]
+    fn rotation_snaps_to_steps_unless_shift_is_held() {
+        let line = shape(AnnotationKind::Line, vec![(0.0, 100.0), (200.0, 100.0)]);
+        // The pointer turns 20 degrees around the middle of the line.
+        let center = pos2(100.0, 100.0);
+        let at = |deg: f32| center + Vec2::angled(deg.to_radians()) * 50.0;
+        let angle = |a: &PageAnnotation| {
+            let (p, q) = (a.points[0], a.points[1]);
+            (q.1 - p.1).atan2(q.0 - p.0).to_degrees()
+        };
+        let snapped = apply(&line, Edit::Rotate, at(-90.0), at(-70.0), false);
+        assert!((angle(&snapped) - 15.0).abs() < 1e-2, "{}", angle(&snapped));
+        let free = apply(&line, Edit::Rotate, at(-90.0), at(-70.0), true);
+        assert!((angle(&free) - 20.0).abs() < 1e-2, "{}", angle(&free));
+    }
+
+    #[test]
+    fn a_tilted_rectangle_becomes_a_closed_stroke() {
+        let rect = shape(AnnotationKind::Rect, vec![(100.0, 100.0), (200.0, 150.0)]);
+        let center = pos2(150.0, 125.0);
+        let at = |deg: f32| center + Vec2::angled(deg.to_radians()) * 60.0;
+        let quarter = apply(&rect, Edit::Rotate, at(0.0), at(90.0), false);
+        assert_eq!(quarter.kind, AnnotationKind::Rect);
+        let tilted = apply(&rect, Edit::Rotate, at(0.0), at(30.0), false);
+        assert_eq!(tilted.kind, AnnotationKind::Freehand);
+        assert_eq!(tilted.points.len(), 5);
+        assert_eq!(tilted.points.first(), tilted.points.last());
     }
 }

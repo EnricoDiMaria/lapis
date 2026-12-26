@@ -982,8 +982,9 @@ fn select_input(
         Some(sheet) => &mut sheet.strokes,
         None => &mut empty,
     };
-    let before = st.selection.interact(ui, resp, page, list, map, &text);
-    st.selection.paint(ui, painter, page, list, map, &text);
+    let area = painter.clip_rect();
+    let before = st.selection.interact(ui, resp, page, list, map, area, &text);
+    st.selection.paint(ui, painter, page, list, map, area, &text);
     st.selection.context_menu(resp, st.can_paste);
     match before {
         Some(before) => {
@@ -2146,6 +2147,25 @@ mod tests {
         h.drag((100.0, 400.0), (200.0, 400.0));
         assert_eq!(h.strokes().len(), 1);
         assert!(h.st.dismiss_popups);
+    }
+
+    #[test]
+    fn a_selection_is_resized_by_dragging_its_corner_handle() {
+        let mut h = Harness::new(400.0, 600.0);
+        h.drag((100.0, 200.0), (200.0, 260.0));
+        h.st.set_tool(SketchTool::Select);
+        h.drag((150.0, 230.0), (150.0, 230.0));
+        let width = |h: &Harness| {
+            let points = &h.strokes()[0].points;
+            points.last().unwrap().0 - points[0].0
+        };
+        h.button(150.0, 230.0, true);
+        h.button(150.0, 230.0, false);
+        let before = width(&h);
+        // The bottom-right handle sits 8 px outside the stroke.
+        h.drag((208.0, 268.0), (308.0, 328.0));
+        assert!(width(&h) > before * 1.7, "{before} -> {}", width(&h));
+        assert_eq!(h.strokes().len(), 1);
     }
 
     #[test]

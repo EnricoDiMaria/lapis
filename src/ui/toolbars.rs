@@ -1069,6 +1069,7 @@ impl Lapis {
                 // Outer ring: tools (77 px radius).
                 let tools: &[(AnnotationTool, &str, &str)] = &[
                     (AnnotationTool::Cursor, "󰇀", "Cursor"),
+                    (AnnotationTool::Select, "󰒅", "Select"),
                     (AnnotationTool::Highlight, " ", "Highlight"),
                     (AnnotationTool::Underline, "󰊇", "Underline"),
                     (AnnotationTool::Draw, "󱦹", "Pen"),
@@ -1156,7 +1157,9 @@ impl Lapis {
 
                 // A small satellite action, not another annotation tool.
                 // Only display it if an image was available when the menu opened.
-                if self.radial_clipboard_image_available {
+                // With the selection tool, the same button pastes copied drawings.
+                let drawings = self.radial_pastes_drawings();
+                if drawings || self.radial_clipboard_image_available {
                     let paste_pos = c + egui::vec2(79.0, -75.0);
                     let paste_hovered = hover_pos
                         .map(|p| p.distance(paste_pos) <= 12.0)
@@ -1183,11 +1186,21 @@ impl Lapis {
                         rgb(self.theme.fg_primary),
                     );
                     if paste_hovered {
-                        label_hover = Some("Paste image".to_string());
+                        let label = if drawings { "Paste drawing" } else { "Paste image" };
+                        label_hover = Some(label.to_string());
                         if clicked {
                             let (page, center) = self.page_at_pos(Some(raw_center));
-                            self.shots
-                                .request_clipboard(ui.ctx(), ShotTarget::Pdf { page, center });
+                            if drawings {
+                                self.selection.page = page;
+                                self.run_selection_command(
+                                    false,
+                                    crate::annotations::selection::Command::Paste,
+                                    Some(center),
+                                );
+                            } else {
+                                self.shots
+                                    .request_clipboard(ui.ctx(), ShotTarget::Pdf { page, center });
+                            }
                             close_menu = left_clicked;
                         }
                     }
@@ -1237,7 +1250,7 @@ impl Lapis {
         });
         if let Some(p) = press_pos
             && p.distance(center)
-                > if self.radial_clipboard_image_available {
+                > if self.radial_clipboard_image_available || self.radial_pastes_drawings() {
                     122.0
                 } else {
                     106.0

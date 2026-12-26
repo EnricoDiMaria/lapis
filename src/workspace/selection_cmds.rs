@@ -44,6 +44,11 @@ impl Lapis {
         }
     }
 
+    /// The radial menu's paste button offers the copied drawings.
+    pub(super) fn radial_pastes_drawings(&self) -> bool {
+        self.annotation_tool == AnnotationTool::Select && self.annotation_clipboard.is_some()
+    }
+
     fn selection_tool_active(&self) -> bool {
         if self.sketch_focused() {
             self.sketch.tool == SketchTool::Select

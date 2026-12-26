@@ -1707,6 +1707,7 @@ impl Lapis {
                 page_num,
                 &mut list,
                 select_map,
+                slide_rect.intersect(ui.clip_rect()),
                 &select_text,
             );
             if !list.is_empty() {
@@ -1715,7 +1716,13 @@ impl Lapis {
             if let Some(before) = moved {
                 self.finish_selection_edit(page_num, before);
             }
-            if self.selection.page == page_num {
+            // Right-click on empty space opens the radial menu; on a drawing, the edit menu.
+            let radial = self.app_state.settings.radial_menu_enabled;
+            if radial && img_resp.secondary_clicked() && !self.selection.menu_on_item {
+                self.radial_clipboard_image_available = screenshots::clipboard_has_image();
+                self.radial_menu_pos = ui.input(|i| i.pointer.hover_pos());
+            }
+            if self.selection.page == page_num && (self.selection.menu_on_item || !radial) {
                 let can_paste = self.annotation_clipboard.is_some();
                 self.selection.context_menu(img_resp, can_paste);
                 if let Some((command, at)) = self.selection.request.take() {
@@ -2195,7 +2202,15 @@ impl Lapis {
             let empty = Vec::new();
             let list = self.annotations.get(&page_num).unwrap_or(&empty);
             self.selection
-                .paint(ui, &painter, page_num, list, select_map, &select_text);
+                .paint(
+                    ui,
+                    &painter,
+                    page_num,
+                    list,
+                    select_map,
+                    slide_rect.intersect(ui.clip_rect()),
+                    &select_text,
+                );
         }
     }
 
