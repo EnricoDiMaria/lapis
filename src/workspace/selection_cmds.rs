@@ -40,6 +40,7 @@ impl Lapis {
             origin: egui::Pos2::ZERO,
             scale: egui::vec2(w, h),
             px_per_pt: 1.0,
+            scales_text: false,
             max: egui::vec2(1.0, 1.0),
         }
     }
@@ -220,6 +221,7 @@ impl Lapis {
                 origin: egui::Pos2::ZERO,
                 scale: egui::vec2(1.0, 1.0),
                 px_per_pt: 1.0,
+                scales_text: true,
                 max: egui::Vec2::INFINITY,
             };
             let at = at.or(self.sketch.pointer_at);

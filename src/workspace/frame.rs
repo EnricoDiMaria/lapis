@@ -141,6 +141,9 @@ impl eframe::App for Lapis {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         screenshots::translate_cut_and_copy(ui.ctx());
         self.begin_click_guard(ui.ctx());
+        if !ui.input(|i| i.pointer.primary_down() || !i.keys_down.is_empty()) {
+            self.erase_gesture_page = None;
+        }
         self.handle_selection_keys(ui.ctx());
         // Set again by the page under the pointer.
         self.pointer_on_page = None;

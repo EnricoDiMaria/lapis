@@ -341,9 +341,9 @@ impl Lapis {
                                                                             crate::annotations::MIN_STROKE_WIDTH..=crate::annotations::MAX_STROKE_WIDTH,
                                                                         )
                                                                         .logarithmic(true)
-                                                                        .suffix(" px"),
+                                                                        .suffix(self.app_state.settings.ink.sizing.pen.unit()),
                                                                     )
-                                                                    .on_hover_text("Default for all documents. Measured on the page: it scales with the page and is the same in the exported PDF");
+                                                                    .on_hover_text("Default for all documents. Lines and shapes use the same number.");
                                                                 if slider.changed() {
                                                                     settings_dirty = true;
                                                                 }
@@ -358,6 +358,33 @@ impl Lapis {
                                                                     settings_dirty = true;
                                                                 }
                                                             });
+                                                            {
+                                                                use crate::annotations::sizing::SizingMode;
+                                                                let ink = &mut self.app_state.settings.ink;
+                                                                for (label, mode) in [
+                                                                    ("Pen size", &mut ink.sizing.pen),
+                                                                    ("Eraser size", &mut ink.sizing.eraser),
+                                                                    ("Line and shape width", &mut ink.sizing.shapes),
+                                                                ] {
+                                                                    ui.horizontal(|ui| {
+                                                                        ui.label(format!("{label} is:"));
+                                                                        for (value, text) in [
+                                                                            (SizingMode::ScreenRelative, "Same on screen (px)"),
+                                                                            (SizingMode::DocumentRelative, "Fixed on the page (pt)"),
+                                                                        ] {
+                                                                            if ui.selectable_value(mode, value, text).changed() {
+                                                                                settings_dirty = true;
+                                                                            }
+                                                                        }
+                                                                    });
+                                                                }
+                                                                if ui
+                                                                    .checkbox(&mut ink.erase_whole_strokes, "Eraser removes whole strokes")
+                                                                    .changed()
+                                                                {
+                                                                    settings_dirty = true;
+                                                                }
+                                                            }
                                                             if self.doc_overrides.pen_width.is_some() || self.doc_overrides.eraser_px.is_some() {
                                                                 ui.horizontal_wrapped(|ui| {
                                                                     ui.weak("This document has its own pen or eraser size.");

@@ -312,6 +312,8 @@ pub(crate) struct Lapis {
     /// Record of the open document as last queued for writing.
     saved_record: Option<DocRecord>,
     record_dirty: bool,
+    /// Page whose undo step the current eraser sweep already recorded.
+    erase_gesture_page: Option<u32>,
     click_guard: click_guard::ClickGuard,
     /// Selected drawings on the PDF page.
     selection: annotations::selection::Selector,
@@ -567,6 +569,7 @@ impl Lapis {
             doc_overrides: DocOverrides::default(),
             saved_record: None,
             record_dirty: false,
+            erase_gesture_page: None,
             click_guard: Default::default(),
             selection: Default::default(),
             annotation_clipboard: None,

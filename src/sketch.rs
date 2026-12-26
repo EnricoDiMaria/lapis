@@ -6,6 +6,7 @@
 //! position of the panel: a wide bottom panel simply shows more of the same canvas than a narrow
 //! side panel. The scrollable area grows as you draw, so there is always room to continue.
 
+use crate::annotations::sizing::Viewport;
 use crate::annotations::{self, AnnotationKind, PageAnnotation};
 use crate::notes::{self, BlankPageStyle, SketchPage};
 use egui::{
@@ -150,6 +151,8 @@ pub struct SketchState {
     swallowing: bool,
     /// Asks the app to close its menus.
     pub(crate) dismiss_popups: bool,
+    /// Stored widths of a pen stroke and of a shape made in this frame's view.
+    new_widths: Option<(f32, f32)>,
     /// Right and bottom extent, in sketch units, of a stroke committed during this frame.
     stroke_end: Option<(f32, f32)>,
 }
@@ -176,6 +179,7 @@ impl Default for SketchState {
             auto_pan: true,
             pan: None,
             stroke_end: None,
+            new_widths: None,
             selection: Default::default(),
             pointer_at: None,
             can_paste: false,
@@ -870,7 +874,10 @@ fn paint_cursor(
     if tool == AnnotationTool::Eraser {
         painter.circle_stroke(
             pos,
-            ink.eraser_radius() * st.zoom,
+            ink.eraser_reach(Viewport {
+                zoom: st.zoom,
+                pixels_per_point: ui.ctx().pixels_per_point(),
+            }),
             Stroke::new(1.0, Color32::from_black_alpha(140)),
         );
         return;
@@ -974,6 +981,7 @@ fn select_input(
         origin,
         scale: Vec2::splat(zoom),
         px_per_pt: zoom,
+        scales_text: true,
         max: Vec2::INFINITY,
     };
     let text = |ann: &PageAnnotation| text_rect(painter, origin, zoom, ann);
@@ -1196,6 +1204,15 @@ fn canvas_area(
         } else {
             &resp
         };
+        let view = Viewport {
+            zoom,
+            pixels_per_point: ui.ctx().pixels_per_point(),
+        };
+        let width = st.stroke_width();
+        st.new_widths = Some((
+            ink.sizing.pen.resolve(width, view),
+            ink.sizing.shapes.resolve(width, view),
+        ));
         changed |= handle_input(
             ui, st, page, sketches, input, origin, zoom, &painter, draw_hold, ink,
         );
@@ -1363,15 +1380,32 @@ fn handle_input(
                 } else {
                     Vec2::ZERO
                 };
-                let probe = annotations::ink::EraserProbe::sweep(p, delta, ink.eraser_radius() * zoom);
-                let hit: Vec<usize> = sketches
+                let reach = ink.eraser_reach(Viewport {
+                    zoom,
+                    pixels_per_point: ui.ctx().pixels_per_point(),
+                });
+                let probe = annotations::ink::EraserProbe::sweep(p, delta, reach);
+                // Each stroke under the eraser, with what is left of it.
+                let hit: Vec<(usize, Vec<PageAnnotation>)> = sketches
                     .get(&page)
                     .map(|s| {
                         s.strokes
                             .iter()
                             .enumerate()
-                            .filter(|(_, a)| eraser_hits(painter, origin, zoom, a, &probe))
-                            .map(|(i, _)| i)
+                            .filter_map(|(i, a)| {
+                                if ink.erase_whole_strokes || a.kind != AnnotationKind::Freehand {
+                                    return eraser_hits(painter, origin, zoom, a, &probe)
+                                        .then(|| (i, Vec::new()));
+                                }
+                                let points: Vec<Pos2> = a
+                                    .points
+                                    .iter()
+                                    .map(|&p| to_screen(origin, zoom, p))
+                                    .collect();
+                                let width = a.stroke_width * zoom * a.max_width_factor();
+                                annotations::ink::erase_freehand(a, &points, width, &probe)
+                                    .map(|left| (i, left))
+                            })
                             .collect()
                     })
                     .unwrap_or_default();
@@ -1383,8 +1417,8 @@ fn handle_input(
                         st.erase_snapshot_taken = true;
                     }
                     let sheet = st.sheet_mut(sketches, page);
-                    for i in hit.into_iter().rev() {
-                        sheet.strokes.remove(i);
+                    for (i, left) in hit.into_iter().rev() {
+                        sheet.strokes.splice(i..=i, left);
                     }
                     changed = true;
                 }
@@ -1469,7 +1503,11 @@ fn new_annotation(
         font_size: st.font_size(),
         bold: false,
         italic: false,
-        stroke_width: st.stroke_width(),
+        stroke_width: match st.new_widths {
+            Some((pen, _)) if kind == AnnotationKind::Freehand => pen,
+            Some((_, shape)) => shape,
+            None => st.stroke_width(),
+        },
         widths: Vec::new(),
         native_source: None,
     }
@@ -1747,6 +1785,7 @@ mod tests {
             let mut h = Harness::new(400.0, 600.0);
             h.st.zoom = zoom;
             h.st.tool = SketchTool::Eraser;
+            h.ink.sizing.eraser = crate::annotations::sizing::SizingMode::DocumentRelative;
             h.moved(200.0, 300.0);
             h.moved(201.0, 300.0);
             assert!(

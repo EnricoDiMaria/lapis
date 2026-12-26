@@ -27,6 +27,9 @@ pub(crate) struct Mapping {
     pub scale: Vec2,
     /// Screen pixels per point, the unit of stroke widths.
     pub px_per_pt: f32,
+    /// Text size is part of a resize: the sketch lays text out from its size alone, while a
+    /// page text box has a width and height of its own.
+    pub scales_text: bool,
     /// Largest stored coordinate; infinite on the unbounded sketch canvas.
     pub max: Vec2,
 }
@@ -258,7 +261,7 @@ fn transformed(
                     let d = map.to_screen(*p) - anchor;
                     *p = map.to_local(anchor + vec2(d.x * kx, d.y * ky));
                 }
-                if ann.kind == AnnotationKind::TextBox {
+                if ann.kind == AnnotationKind::TextBox && map.scales_text {
                     ann.font_size = (ann.font_size * font).clamp(4.0, 300.0);
                 }
             }
@@ -744,6 +747,7 @@ mod tests {
         origin: Pos2::ZERO,
         scale: vec2(1.0, 1.0),
         px_per_pt: 1.0,
+        scales_text: true,
         max: Vec2::INFINITY,
     };
 

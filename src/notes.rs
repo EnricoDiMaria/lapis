@@ -2257,11 +2257,11 @@ fn displayed_page_size(rect: [f32; 4], rotation: i32) -> (f32, f32) {
 }
 
 fn model_to_pdf_font_size(model: f32, displayed_h: f32) -> f32 {
-    (model * displayed_h / FONT_UNITS_PAGE_H).clamp(4.0, 120.0)
+    (model * displayed_h / FONT_UNITS_PAGE_H).clamp(1.0, 200.0)
 }
 
 fn pdf_to_model_font_size(points: f32, displayed_h: f32) -> f32 {
-    (points * FONT_UNITS_PAGE_H / displayed_h.max(1.0)).clamp(4.0, 200.0)
+    (points * FONT_UNITS_PAGE_H / displayed_h.max(1.0)).clamp(1.0, 400.0)
 }
 
 /// A textbox starts with one invisible character that selects its translucent background.
@@ -2402,7 +2402,7 @@ fn annotation_appearance_stream(
     background: Option<([u8; 3], f32)>,
 ) -> lopdf::Stream {
     use lopdf::{dictionary, Object};
-    let font_size = font_size.clamp(4.0, 120.0);
+    let font_size = font_size.clamp(1.0, 200.0);
     let leading = font_size * 1.2;
     let x = 3.0f32;
     let baseline = (height - 3.0 - font_size).max(1.0);

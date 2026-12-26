@@ -48,6 +48,7 @@ Each PDF page can have its own notes, annotations, audio references, transcript 
 - **Full Drawing & Markup Kit** — Freehand drawing, highlighting, underlining, shapes, text boxes, eraser, occlusion tape, region snipping, and laser pointer.
 - **Select and Move** — Pick drawings by click or box on the page or the sketch, then move, resize, rotate, copy, cut, paste or delete them, also between the two.
 - **Grab to pan** — A grabbing hand shows while a pen or finger drags the page. Finger scrolling can be reversed to match a touchpad.
+- **Zoom-aware tool sizes** — Write at one size on screen and get finer ink as you zoom in; marks are stored in page units. The eraser cuts just what it touches.
 - **No stray marks** — A tap that closes a menu or brings a canvas back into focus does not draw.
 - **Ergonomic Drawing** — Hold Spacebar and move the pointer to draw on the PDF or Sketch canvas without clicking. The Sketch canvas makes room after you pause near its edge (optional). On laptops, you may need to turn off your OS’s “Disable touchpad while typing” setting.
 - **Custom Study Pages** — Insert ruled, dotted, grid, or blank pages into your document.

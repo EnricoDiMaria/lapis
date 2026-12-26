@@ -2,6 +2,7 @@
 
 pub mod ink;
 pub mod pen;
+pub mod sizing;
 pub(crate) mod selection;
 
 use crate::shortcuts::ShortcutsConfig;

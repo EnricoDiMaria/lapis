@@ -127,6 +127,13 @@ pub(crate) fn paint_tool_cursor(
     );
 }
 
+use crate::annotations::sizing::{MAX_DOC_WIDTH, MIN_DOC_WIDTH, ToolSize, Viewport};
+
+/// Width of a text box made with a click, in device pixels.
+const DEFAULT_TEXTBOX_WIDTH_PX: f32 = 240.0;
+const MIN_FONT_PT: f32 = 2.0;
+const MAX_FONT_PT: f32 = 144.0;
+
 impl Lapis {
     pub(super) fn annotation_color(&self) -> [u8; 3] {
         self.pending_annotation_color.unwrap_or_else(|| {
@@ -174,6 +181,40 @@ impl Lapis {
         }
     }
 
+    pub(super) fn page_view(&self, ctx: &egui::Context, slide_rect: egui::Rect) -> Viewport {
+        Viewport {
+            zoom: self.page_scale(slide_rect),
+            pixels_per_point: ctx.pixels_per_point(),
+        }
+    }
+
+    /// Width stored on a mark made now with the pen or a line tool.
+    pub(super) fn new_stroke_width(
+        &self,
+        kind: annotations::AnnotationKind,
+        view: Viewport,
+    ) -> f32 {
+        let sizing = self.ink().sizing;
+        let mode = if kind == annotations::AnnotationKind::Freehand {
+            sizing.pen
+        } else {
+            sizing.shapes
+        };
+        mode.resolve(self.stroke_width, view)
+            .clamp(MIN_DOC_WIDTH, MAX_DOC_WIDTH)
+    }
+
+    /// Stored text sizes are relative to a page 800 units high.
+    fn points_per_font_unit(&self) -> f32 {
+        let height = self.page_pt.1;
+        if height > 1.0 { height / 800.0 } else { 842.0 / 800.0 }
+    }
+
+    /// The preferred text size, in points, as stored on a new text box.
+    fn textbox_model_size(&self) -> f32 {
+        self.textbox_font_size.clamp(MIN_FONT_PT, MAX_FONT_PT) / self.points_per_font_unit()
+    }
+
     /// Paints `ann` on a page shown in `slide_rect`; `scale` is [`Self::page_scale`].
     pub(super) fn paint_annotation(
         painter: &egui::Painter,
@@ -192,7 +233,7 @@ impl Lapis {
 
         // Unified stroke thickness for all annotations: in points of the page, so it scales with
         // it. Never thinner than a hairline.
-        let width = ann.stroke_width.clamp(annotations::MIN_STROKE_WIDTH, annotations::MAX_STROKE_WIDTH);
+        let width = ann.stroke_width.clamp(MIN_DOC_WIDTH, MAX_DOC_WIDTH);
         let thickness = (width * scale).max(0.75);
 
         match ann.kind {
@@ -377,8 +418,8 @@ impl Lapis {
     }
 
     fn render_page_textboxes(&mut self, ui: &mut egui::Ui, page: u32, page_rect: egui::Rect) {
-        const MIN_W: f32 = 0.04; // Page-width fraction.
-        const MIN_H: f32 = 0.02;
+        const MIN_W: f32 = 0.01; // Page-width fraction.
+        const MIN_H: f32 = 0.008;
         const DEF_W: f32 = 0.16;
         const DEF_H: f32 = 0.04;
         const HIT_PAD: f32 = 6.0; // Text hit-area padding.
@@ -631,7 +672,7 @@ impl Lapis {
             } else if bg.clicked() {
                 // A click puts the middle of the box's left edge where it was made, so the line
                 // being typed starts right at the pointer. (A dragged rectangle keeps its corner.)
-                let half_h = 0.5 * textbox_line_height(ui, self.textbox_font_size, font_scale);
+                let half_h = 0.5 * textbox_line_height(ui, self.textbox_model_size(), font_scale);
                 bg.interact_pointer_pos()
                     .map(|p| egui::Rect::from_min_size(p - egui::vec2(0.0, half_h), egui::Vec2::ZERO))
             } else {
@@ -639,8 +680,18 @@ impl Lapis {
             };
 
             if let Some(mut r) = created {
-                if r.width() < 24.0 || r.height() < 16.0 {
-                    r = egui::Rect::from_min_size(r.min, egui::vec2(DEF_W * pw, DEF_H * ph));
+                if r.width() < 24.0 || r.height() < 8.0 {
+                    // A click: the width is a screen size turned into page units, the height
+                    // one line of the document font size.
+                    let view = self.page_view(ui.ctx(), page_rect);
+                    let width = view.to_screen(
+                        ToolSize {
+                            screen_px: DEFAULT_TEXTBOX_WIDTH_PX,
+                        }
+                        .to_document(view.zoom, view.pixels_per_point),
+                    );
+                    let line = textbox_line_height(ui, self.textbox_model_size(), font_scale);
+                    r = egui::Rect::from_min_size(r.min, egui::vec2(width, line));
                 }
                 let w = (r.width() / pw).clamp(MIN_W, 1.0);
                 let h = (r.height() / ph).clamp(MIN_H, 1.0);
@@ -653,7 +704,7 @@ impl Lapis {
                     color: self.annotation_color(),
                     points: vec![(nx, ny), (nx + w, ny + h)],
                     text: String::new(),
-                    font_size: self.textbox_font_size,
+                    font_size: self.textbox_model_size(),
                     bold: self.textbox_bold,
                     italic: self.textbox_italic,
                     stroke_width: self.stroke_width,
@@ -1083,17 +1134,18 @@ impl Lapis {
 
                                     ui.separator();
 
-                                    let mut s = fs;
+                                    let per_unit = self.points_per_font_unit();
+                                    let mut s = fs * per_unit;
                                     if ui
                                         .add(
                                             egui::DragValue::new(&mut s)
-                                                .range(8.0..=72.0)
+                                                .range(MIN_FONT_PT..=MAX_FONT_PT)
                                                 .speed(0.5)
                                                 .suffix(" pt"),
                                         )
                                         .changed()
                                     {
-                                        t_size = Some(s);
+                                        t_size = Some(s / per_unit);
                                     }
                                     let format_response = ui
                                         .small_button("Aa")
@@ -1314,11 +1366,12 @@ impl Lapis {
                     {
                         self.remember_annotation_color(annotations::AnnotationKind::TextBox, color);
                     }
+                    let per_unit = self.points_per_font_unit();
                     if let Some(ann) = self.annotations.get_mut(&page).and_then(|v| v.get_mut(idx))
                     {
                         if let Some(s) = t_size {
                             ann.font_size = s;
-                            self.textbox_font_size = s;
+                            self.textbox_font_size = s * per_unit;
                         }
                         if let Some(b) = t_bold {
                             ann.bold = b;
@@ -1689,6 +1742,7 @@ impl Lapis {
             origin: slide_rect.min,
             scale: slide_rect.size(),
             px_per_pt: page_scale,
+            scales_text: false,
             max: egui::vec2(1.0, 1.0),
         };
         let select_text = |ann: &PageAnnotation| {
@@ -1828,7 +1882,7 @@ impl Lapis {
             }
             AnnotationTool::Eraser => {
                 if let Some(pos) = pointer_pos {
-                    let radius = self.ink().eraser_radius() * page_scale;
+                    let radius = self.ink().eraser_reach(self.page_view(ui.ctx(), slide_rect));
                     if pointer_in_slide && ui.clip_rect().contains(pos) {
                         // The circle is the real reach of the eraser.
                         ui.painter().circle_stroke(
@@ -1848,16 +1902,31 @@ impl Lapis {
                         let probe = annotations::ink::EraserProbe::sweep(pos, delta, radius);
                         let before_state =
                             self.annotations.get(&page_num).cloned().unwrap_or_default();
-                        let before_len = before_state.len();
+                        let whole = self.ink().erase_whole_strokes;
                         let mut changed = false;
 
                         if let Some(list) = self.annotations.get_mut(&page_num) {
-                            list.retain(|ann| !eraser_touches_annotation(ann, slide_rect, page_scale, &probe));
-                            changed = list.len() != before_len;
+                            *list = std::mem::take(list)
+                                .into_iter()
+                                .flat_map(|ann| {
+                                    match erase_on_page(&ann, slide_rect, page_scale, &probe, whole)
+                                    {
+                                        Some(left) => {
+                                            changed = true;
+                                            left
+                                        }
+                                        None => vec![ann],
+                                    }
+                                })
+                                .collect();
                         }
 
                         if changed {
-                            self.record_annotation_undo(page_num, before_state);
+                            // One undo step for the whole sweep.
+                            if self.erase_gesture_page != Some(page_num) {
+                                self.record_annotation_undo(page_num, before_state);
+                                self.erase_gesture_page = Some(page_num);
+                            }
                             self.selected_textbox = None;
 
                             self.save_study_edit();
@@ -1960,6 +2029,7 @@ impl Lapis {
                     if let Some(pos) = press_pos {
                         let pt = to_norm(pos);
                         let trace = self.pen_trace.take();
+                        let view = self.page_view(ui.ctx(), slide_rect);
                         let mut stroke = annotations::PageAnnotation {
                             kind,
                             color: self.annotation_color(),
@@ -1968,7 +2038,7 @@ impl Lapis {
                             font_size: self.textbox_font_size,
                             bold: false,
                             italic: false,
-                            stroke_width: self.stroke_width,
+                            stroke_width: self.new_stroke_width(kind, view),
                             widths: Vec::new(),
                             native_source: None,
                         };
@@ -2033,7 +2103,10 @@ impl Lapis {
                 font_size: self.textbox_font_size,
                 bold: false,
                 italic: false,
-                stroke_width: self.stroke_width,
+                stroke_width: self.new_stroke_width(
+                    annotations::AnnotationKind::Freehand,
+                    self.page_view(ui.ctx(), slide_rect),
+                ),
                 widths: Vec::new(),
                 native_source: None,
             };
@@ -2872,6 +2945,28 @@ fn textbox_screen_font_size(font_size: f32, font_scale: f32) -> f32 {
     (font_size * font_scale).clamp(2.0, 600.0)
 }
 
+/// What is left of a page annotation under the eraser, or `None` if it is not touched.
+fn erase_on_page(
+    ann: &annotations::PageAnnotation,
+    slide_rect: egui::Rect,
+    scale: f32,
+    probe: &annotations::ink::EraserProbe,
+    whole: bool,
+) -> Option<Vec<annotations::PageAnnotation>> {
+    if whole || ann.kind != annotations::AnnotationKind::Freehand {
+        return eraser_touches_annotation(ann, slide_rect, scale, probe).then(Vec::new);
+    }
+    let points: Vec<egui::Pos2> = ann
+        .points
+        .iter()
+        .map(|&(x, y)| {
+            slide_rect.min + egui::vec2(x * slide_rect.width(), y * slide_rect.height())
+        })
+        .collect();
+    let width = ann.stroke_width.clamp(MIN_DOC_WIDTH, MAX_DOC_WIDTH) * scale;
+    annotations::ink::erase_freehand(ann, &points, width * ann.max_width_factor(), probe)
+}
+
 /// Whether the eraser touches `ann`, an annotation of a PDF page (normalized coordinates).
 fn eraser_touches_annotation(
     ann: &annotations::PageAnnotation,
@@ -2897,7 +2992,7 @@ fn eraser_touches_annotation(
     annotations::ink::eraser_touches(
         ann.kind,
         &points,
-        (ann.stroke_width.clamp(annotations::MIN_STROKE_WIDTH, annotations::MAX_STROKE_WIDTH)
+        (ann.stroke_width.clamp(MIN_DOC_WIDTH, MAX_DOC_WIDTH)
             * scale
             * ann.max_width_factor())
         .max(0.75),
@@ -2908,6 +3003,7 @@ fn eraser_touches_annotation(
 
 #[cfg(test)]
 mod tests {
+    use crate::annotations::sizing::SizingMode;
     use super::*;
     use crate::test_support::isolated_dir;
 
@@ -3223,6 +3319,7 @@ mod tests {
             origin: egui::Pos2::ZERO,
             scale: egui::vec2(800.0, 600.0),
             px_per_pt: 1.0,
+            scales_text: false,
             max: egui::vec2(1.0, 1.0),
         };
         let mut list = Vec::new();
@@ -3263,6 +3360,51 @@ mod tests {
             stroke(&mut h);
             assert_eq!(h.app.annotations[&1].len(), 1, "{tool:?}");
         }
+    }
+
+    #[test]
+    fn a_stroke_keeps_the_width_it_had_on_screen_when_it_was_drawn() {
+        let root = isolated_dir!(a_stroke_keeps_the_width_it_had_on_screen_when_it_was_drawn);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        // 200 % zoom: 2.5 px on screen is 1.25 points on the page.
+        h.show_page_at(1600.0, 1200.0);
+        h.tap(800.0, 600.0);
+        assert!((h.page()[0].stroke_width - 1.25).abs() < 1e-4);
+        h.show_page_at(400.0, 300.0);
+        assert!((h.page()[0].stroke_width - 1.25).abs() < 1e-4);
+        // The thin width survives the incremental save.
+        h.app.app_state.settings.ink.sizing.pen = SizingMode::DocumentRelative;
+        h.app.stroke_width = 0.2;
+        h.tap(100.0, 100.0);
+        notes::commit_doc_data(
+            &h.app.pdf_path,
+            &h.app.notes,
+            &h.app.annotations,
+            h.app.blank_pages.clone(),
+            &h.app.sketches,
+        )
+        .unwrap();
+        let saved = notes::load_doc_data(&h.app.pdf_path);
+        let widths: Vec<f32> = saved.annotations[&1].iter().map(|a| a.stroke_width).collect();
+        assert_eq!(widths, [1.25, 0.2]);
+    }
+
+    #[test]
+    fn the_eraser_cuts_out_only_what_it_passes_over() {
+        let root = isolated_dir!(the_eraser_cuts_out_only_what_it_passes_over);
+        let mut h = PageHarness::new(&root, AnnotationTool::Eraser);
+        // A line from x = 80 to x = 720 on screen, erased in its middle.
+        h.add_line(0.5);
+        let before = h.page()[0].clone();
+        h.tap(400.0, 300.0);
+        let pieces = h.page();
+        assert_eq!(pieces.len(), 2, "{pieces:?}");
+        let gap = (pieces[1].points[0].0 - pieces[0].points.last().unwrap().0) * 800.0;
+        // The eraser's diameter and the line's own width.
+        assert!((gap - (14.0 + before.stroke_width)).abs() < 0.2, "{gap}");
+        assert_eq!(pieces[0].points[0], before.points[0]);
+        h.app.undo_annotation(1);
+        assert_eq!(h.page(), vec![before]);
     }
 
     struct PageHarness {
@@ -3589,6 +3731,7 @@ mod tests {
     fn a_dot_scales_with_the_page_too() {
         let root = isolated_dir!(a_dot_scales_with_the_page_too);
         let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        h.app.app_state.settings.ink.sizing.pen = SizingMode::DocumentRelative;
         h.show_page_at(1600.0, 1200.0);
         h.tap(800.0, 600.0);
         h.frame(vec![]);
@@ -3604,6 +3747,8 @@ mod tests {
     fn the_eraser_reach_and_circle_scale_with_the_page() {
         let root = isolated_dir!(the_eraser_reach_and_circle_scale_with_the_page);
         let mut h = PageHarness::new(&root, AnnotationTool::Eraser);
+        h.app.app_state.settings.ink.sizing.eraser = SizingMode::DocumentRelative;
+        h.app.app_state.settings.ink.erase_whole_strokes = true;
         h.add_line(0.5);
         // Native size: the line is at y = 300, the reach is 7 + 1.25 px.
         h.show_page_at(800.0, 600.0);
@@ -3641,7 +3786,7 @@ mod tests {
         let root = isolated_dir!(a_clicked_text_box_is_centered_on_the_click_and_a_dragged_one_keeps_its_corner);
         // The page is 800 x 600: the text scale is 600 / 800.
         let line_height = |h: &PageHarness| -> f32 {
-            let (size, mut out) = (h.app.textbox_font_size, 0.0);
+            let (size, mut out) = (h.app.textbox_model_size(), 0.0);
             h.ctx
                 .run_ui(egui::RawInput::default(), |ui| out = textbox_line_height(ui, size, 0.75))
                 .drop_without_applying_deltas();
@@ -3755,6 +3900,7 @@ mod tests {
     fn the_eraser_only_takes_the_line_it_touches() {
         let root = isolated_dir!(the_eraser_only_takes_the_line_it_touches);
         let mut h = PageHarness::new(&root, AnnotationTool::Eraser);
+        h.app.app_state.settings.ink.erase_whole_strokes = true;
         // Three lines of handwriting, 30 px apart on the 600 px page.
         h.add_line(0.45);
         h.add_line(0.50);
@@ -3771,6 +3917,7 @@ mod tests {
     fn the_eraser_size_is_customizable() {
         let root = isolated_dir!(the_eraser_size_is_customizable);
         let mut h = PageHarness::new(&root, AnnotationTool::Eraser);
+        h.app.app_state.settings.ink.erase_whole_strokes = true;
         h.add_line(0.45);
         h.add_line(0.50);
         h.add_line(0.55);
@@ -3792,6 +3939,7 @@ mod tests {
     fn a_fast_eraser_sweep_does_not_skip_a_line() {
         let root = isolated_dir!(a_fast_eraser_sweep_does_not_skip_a_line);
         let mut h = PageHarness::new(&root, AnnotationTool::Eraser);
+        h.app.app_state.settings.ink.erase_whole_strokes = true;
         h.app.app_state.settings.ink.eraser_px = 3.0;
         h.add_line(0.50);
         // One big jump across the line between two frames: x stays, y goes from 250 to 350.

@@ -362,8 +362,9 @@ impl Lapis {
             if ui
                 .small_button("↺")
                 .on_hover_text(format!(
-                    "Use the global eraser size ({} px)",
-                    self.app_state.settings.ink.eraser_px
+                    "Use the global eraser size ({}{})",
+                    self.app_state.settings.ink.eraser_px,
+                    self.app_state.settings.ink.sizing.eraser.unit()
                 ))
                 .clicked()
             {
@@ -372,23 +373,31 @@ impl Lapis {
             return;
         }
         ui.label("Stroke width");
+        // Pen strokes and line tools can read the same number differently.
+        let sizing = self.app_state.settings.ink.sizing;
+        let mode = if self.annotation_tool == AnnotationTool::Draw {
+            sizing.pen
+        } else {
+            sizing.shapes
+        };
         let slider = ui.add(
                 egui::Slider::new(
                     &mut self.stroke_width,
                     annotations::MIN_STROKE_WIDTH..=annotations::MAX_STROKE_WIDTH,
                 )
                 .logarithmic(true)
-                .suffix(" px"),
+                .suffix(mode.unit()),
             )
-            .on_hover_text("Measured on the page: it scales with the page and is the same in the exported PDF");
+            .on_hover_text("px: as wide on screen at any zoom. pt: as wide on the page. Set in Settings > Drawing.");
         if slider.changed() {
             self.doc_overrides.pen_width = Some(self.stroke_width);
         }
         if ui
             .small_button("↺")
             .on_hover_text(format!(
-                "Use the global stroke width ({:.1} px)",
-                self.app_state.tools.pen_width
+                "Use the global stroke width ({:.1}{})",
+                self.app_state.tools.pen_width,
+                mode.unit()
             ))
             .clicked()
         {

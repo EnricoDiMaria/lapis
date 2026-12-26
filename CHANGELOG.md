@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Screen or page sizing** for the pen, eraser and line tools. The pen and eraser now keep their size on screen at any zoom by default; marks are stored in page units.
+- The eraser cuts out only the part of a pen stroke it passes over, with an option to remove whole strokes.
+- Text sizes are shown in points, from 2 to 144, with a smaller default.
 - **Resize and rotate selections** with on-screen handles: the ratio is locked and rotation snaps to 15° unless `Shift` is held. The radial menu gains **Select**, and the tool has its own pointer, with resize and rotate pointers over the handles.
 - **Reverse finger scrolling** in Settings > Page scrolling, for the touch pad of a drawing tablet such as a Wacom Bamboo: fingers then scroll the other way, while the pen keeps dragging the page. Off by default.
 - **Select tool** (`Q`) on the PDF page and in Sketch: select by click or box, move, copy, cut, paste and delete existing drawings and annotations, with undo and a right-click menu. Drawings can be pasted between pages, documents and the sketch.
@@ -48,7 +51,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The pen width, shape, text box style, book cover mode, sidebar tab and flashcard auto-sync are remembered between sessions.
 - View changes such as zoom, night mode and panel visibility are saved as they happen, not only when the document is closed.
 
-- Pen strokes, shapes, arrowheads, dots and the eraser now keep their size relative to the page when the page is resized or zoomed. They used to keep a fixed size on screen, so a smaller page made the ink look larger. Stroke widths are measured in points of the page, as in the exported PDF, so the screen and the export now agree; the eraser size is measured at 100 % zoom. The sketch eraser follows the zoom too.
+- Existing pen strokes, shapes, arrowheads and dots keep their size relative to the page when it is resized or zoomed. Stroke widths are measured in points of the page, as in the exported PDF, so the screen and the export agree. How a new mark gets its size is set in Settings > Drawing.
 - Text on small pages (PDF text boxes and sketch text) is no longer held at a minimum of 6 px, which made it grow relative to the page, and sketch text boxes wrap the same at any zoom.
 - Dots and very short strokes (shorter than a click) are now drawn on PDF pages, as in the sketch. Taps used to leave nothing.
 - The first few pixels of every stroke, which were dropped before a drag was detected, are kept on PDF pages and in the sketch.

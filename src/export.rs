@@ -712,7 +712,7 @@ fn draw_pdf_annotations_scaled(
         let g = (ann.color[1] as f64) / 255.0;
         let b = (ann.color[2] as f64) / 255.0;
         // Pen/shape width: the width chosen in the app, scaled with the slide (k = 1 on original pages).
-        let lw = (ann.stroke_width as f64 * k).max(0.4);
+        let lw = (ann.stroke_width as f64 * k).max(0.05);
         match ann.kind {
             AnnotationKind::Highlight => {
                 if ann.points.len() >= 2 {
@@ -931,7 +931,7 @@ fn draw_pdf_annotations_scaled(
                         .unwrap_or(tx + sw * 0.30);
                     let box_w = (right_x - tx).max(20.0);
 
-                    let pdf_sz = ((ann.font_size as f64) * text_unit).clamp(4.0, 120.0);
+                    let pdf_sz = ((ann.font_size as f64) * text_unit).clamp(1.0, 200.0);
                     let pad = (pdf_sz * 0.35).round().clamp(2.0, 64.0);
                     let avail = (box_w - 2.0 * pad).max(10.0);
                     let line_step = pdf_sz * 1.2;

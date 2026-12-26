@@ -7,6 +7,8 @@
 use super::AnnotationKind;
 use egui::{Pos2, Rect};
 use serde::{Deserialize, Serialize};
+use super::PageAnnotation;
+use super::sizing::{SizingPrefs, Viewport};
 
 /// Smallest and largest eraser radius that can be chosen, in pixels.
 pub const ERASER_MIN_PX: f32 = 2.0;
@@ -33,6 +35,10 @@ pub struct InkPrefs {
     /// How much the width follows the pressure, `0.0` (not at all) to `1.0` (from half to twice
     /// the chosen width).
     pub pressure_sensitivity: f32,
+    /// Whether sizes follow the screen or the page.
+    pub sizing: SizingPrefs,
+    /// The eraser removes whole strokes instead of only the part it passes over.
+    pub erase_whole_strokes: bool,
 }
 
 impl Default for InkPrefs {
@@ -42,6 +48,8 @@ impl Default for InkPrefs {
             smoothing: DEFAULT_SMOOTHING,
             pressure: true,
             pressure_sensitivity: DEFAULT_PRESSURE_SENSITIVITY,
+            sizing: SizingPrefs::default(),
+            erase_whole_strokes: false,
         }
     }
 }
@@ -54,6 +62,11 @@ impl InkPrefs {
         } else {
             DEFAULT_ERASER_PX
         }
+    }
+
+    /// The eraser's reach in logical screen points in this view.
+    pub fn eraser_reach(&self, view: Viewport) -> f32 {
+        view.to_screen(self.sizing.eraser.resolve(self.eraser_radius(), view))
     }
 
     /// The smoothing amount, kept within `0.0..=1.0`.
@@ -295,13 +308,86 @@ pub fn eraser_size_ui(ui: &mut egui::Ui, prefs: &mut InkPrefs) -> bool {
     let before = prefs.eraser_px;
     ui.add(
         egui::Slider::new(&mut prefs.eraser_px, ERASER_MIN_PX..=ERASER_MAX_PX)
-            .suffix(" px")
+            .suffix(prefs.sizing.eraser.unit())
             .step_by(1.0),
     )
     .on_hover_text(
-        "Radius of the eraser at 100 % zoom, on the PDF pages and in the sketch. Like the strokes, it scales with the page.",
+        "Radius of the eraser, on the PDF pages and in the sketch.",
     );
     prefs.eraser_px != before
+}
+
+/// The parts of a freehand stroke that the eraser leaves, or `None` if it does not touch it.
+/// `screen` are the stroke's points in screen space; cuts are applied to the stored points.
+pub fn erase_freehand(
+    ann: &PageAnnotation,
+    screen: &[Pos2],
+    width: f32,
+    probe: &EraserProbe,
+) -> Option<Vec<PageAnnotation>> {
+    if !eraser_touches(AnnotationKind::Freehand, screen, width, None, probe) {
+        return None;
+    }
+    let count = screen.len().min(ann.points.len());
+    let reach = probe.radius + width * 0.5;
+    let inside = |p: Pos2| dist_to_segment(p, probe.from, probe.to) <= reach;
+    let has_widths = ann.widths.len() == ann.points.len();
+    // Stored point, width factor and screen position at `t` along segment `i`.
+    let at = |i: usize, t: f32| {
+        let (a, b) = (ann.points[i], ann.points[i + 1]);
+        let mix = |x: f32, y: f32| x + (y - x) * t;
+        let factor = has_widths.then(|| mix(ann.widths[i], ann.widths[i + 1]));
+        let on_screen = screen[i] + (screen[i + 1] - screen[i]) * t;
+        ((mix(a.0, b.0), mix(a.1, b.1)), factor, on_screen)
+    };
+    let mut pieces = Vec::new();
+    let mut run = Vec::new();
+    let mut close = |run: &mut Vec<((f32, f32), Option<f32>, Pos2)>| {
+        let length: f32 = run.windows(2).map(|w| w[0].2.distance(w[1].2)).sum();
+        // Crumbs too short to see are not kept.
+        if run.len() >= 2 && length >= 1.0 {
+            let mut piece = ann.clone();
+            piece.points = run.iter().map(|r| r.0).collect();
+            piece.widths = run.iter().filter_map(|r| r.1).collect();
+            piece.native_source = None;
+            pieces.push(piece);
+        }
+        run.clear();
+    };
+    for i in 0..count.saturating_sub(1) {
+        let length = screen[i].distance(screen[i + 1]);
+        let steps = (length / (reach * 0.25).max(0.5)).ceil().max(1.0) as usize;
+        let mut last = (0.0, inside(screen[i]));
+        if i == 0 && !last.1 {
+            run.push(at(0, 0.0));
+        }
+        for k in 1..=steps {
+            let t = k as f32 / steps as f32;
+            let now = inside(screen[i] + (screen[i + 1] - screen[i]) * t);
+            if now != last.1 {
+                // Bisect for the edge of the eraser between the two samples.
+                let (mut out, mut within) = if now { (last.0, t) } else { (t, last.0) };
+                for _ in 0..10 {
+                    let mid = (out + within) * 0.5;
+                    if inside(at(i, mid).2) {
+                        within = mid;
+                    } else {
+                        out = mid;
+                    }
+                }
+                run.push(at(i, out));
+                if now {
+                    close(&mut run);
+                }
+            }
+            if k == steps && !now {
+                run.push(at(i, 1.0));
+            }
+            last = (t, now);
+        }
+    }
+    close(&mut run);
+    Some(pieces)
 }
 
 /// Slider for the stroke smoothing, as a percentage. Returns whether it changed.
@@ -468,7 +554,7 @@ mod tests {
     fn prefs_are_clamped_and_old_settings_load() {
         let p = InkPrefs { eraser_px: 500.0, smoothing: -3.0, pressure_sensitivity: 9.0, ..Default::default() };
         assert_eq!((p.eraser_radius(), p.smoothing_amount(), p.pressure_amount()), (ERASER_MAX_PX, 0.0, 1.0));
-        let p = InkPrefs { eraser_px: f32::NAN, smoothing: f32::NAN, pressure_sensitivity: f32::NAN, pressure: true };
+        let p = InkPrefs { eraser_px: f32::NAN, smoothing: f32::NAN, pressure_sensitivity: f32::NAN, pressure: true, ..InkPrefs::default() };
         assert_eq!(
             (p.eraser_radius(), p.smoothing_amount(), p.pressure_amount()),
             (DEFAULT_ERASER_PX, DEFAULT_SMOOTHING, DEFAULT_PRESSURE_SENSITIVITY)

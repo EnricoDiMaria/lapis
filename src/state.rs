@@ -513,7 +513,7 @@ impl Default for ToolPrefs {
         Self {
             pen_width: crate::annotations::DEFAULT_ANNOTATION_STROKE_WIDTH,
             shape_kind: ShapeKind::default(),
-            textbox_font_size: 16.0,
+            textbox_font_size: 12.0,
             textbox_bold: false,
             textbox_italic: false,
             book_cover_mode: true,
@@ -881,6 +881,7 @@ mod ink_settings_tests {
                 smoothing: 0.0,
                 pressure: false,
                 pressure_sensitivity: 0.4,
+                ..InkPrefs::default()
             },
             ..AppSettings::default()
         };

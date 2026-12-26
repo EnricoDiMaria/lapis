@@ -237,6 +237,19 @@ Use the Cursor tool to interact with existing content and annotations without dr
 
 ### Pen and eraser sizes
 
+**Screen size or page size.** A size can stay the same on screen (px) or on the page (pt). Choose per family in **Settings > Drawing**:
+
+| Tools | Default | What it means |
+|---|---|---|
+| Pen | Same on screen | Zoom in to write finer on the page |
+| Eraser | Same on screen | Covers the same visible area at any zoom |
+| Lines, arrows, rectangles, circles, underlines | Fixed on the page | The same width on paper at any zoom |
+| Text | Always fixed on the page | Font size in points, 2 to 144 |
+
+The size is converted when you draw and stored in page units, so zooming later never changes an existing mark. "px" means device pixels: on a display scaled to 200 %, the same number looks half as wide as at 100 %. A click with the Text tool makes a box 240 device pixels wide at the current zoom. Highlights and tape are boxes you drag, so they have no size setting.
+
+The eraser cuts out only the part of a pen stroke that it passes over; other items are removed whole. Turn on **Eraser removes whole strokes** to remove the entire stroke.
+
 **Settings > Drawing** sets the default pen width and eraser size for all documents. Changing either one on the annotation bar (or the eraser size in Sketch) applies to the open document only. The **↺** button on the bar, or **Use the global sizes here** in Settings, returns the document to the defaults.
 
 ### Select, move and copy
@@ -245,7 +258,7 @@ Choose the **Select** tool on the annotation bar, or press `Q`. The Sketch toolb
 
 - **Select:** click a drawing, or drag a box over several. `Shift` + click adds or removes one. In a box, a drawing counts when its centre is inside.
 - **Move:** drag the selection, or drag any unselected drawing directly. Drawings stay within the page.
-- **Resize:** drag a corner or edge handle. The aspect ratio is kept; hold `Shift` to stretch freely. Line width stays the same, and text size follows the box.
+- **Resize:** drag a corner or edge handle. The aspect ratio is kept; hold `Shift` to stretch freely. Line width stays the same. A text box on the page keeps its font size; in the sketch, the text size follows the resize.
 - **Rotate:** drag the round handle. The angle moves in steps of 15°; hold `Shift` to rotate freely. A rectangle turned to any angle other than a quarter turn becomes a pen stroke with the same outline. Text, pictures, highlights, underlines and tape stay upright: in a group they move around the centre, and alone they have no rotate handle. A circle stays round.
 - **Copy, cut, paste, delete:** `Ctrl + C`, `Ctrl + X`, `Ctrl + V`, `Delete`. Right-click (or long-press) a drawing for the same actions; on empty space this opens the radial menu, which also has a Select entry and, after a copy, a paste button. `Esc` clears the selection.
 
