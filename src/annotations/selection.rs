@@ -27,9 +27,6 @@ pub(crate) struct Mapping {
     pub scale: Vec2,
     /// Screen pixels per point, the unit of stroke widths.
     pub px_per_pt: f32,
-    /// Text size is part of a resize: the sketch lays text out from its size alone, while a
-    /// page text box has a width and height of its own.
-    pub scales_text: bool,
     /// Largest stored coordinate; infinite on the unbounded sketch canvas.
     pub max: Vec2,
 }
@@ -261,7 +258,7 @@ fn transformed(
                     let d = map.to_screen(*p) - anchor;
                     *p = map.to_local(anchor + vec2(d.x * kx, d.y * ky));
                 }
-                if ann.kind == AnnotationKind::TextBox && map.scales_text {
+                if ann.kind == AnnotationKind::TextBox {
                     ann.font_size = (ann.font_size * font).clamp(4.0, 300.0);
                 }
             }
@@ -734,7 +731,6 @@ mod tests {
         origin: Pos2::ZERO,
         scale: vec2(1.0, 1.0),
         px_per_pt: 1.0,
-        scales_text: true,
         max: Vec2::INFINITY,
     };
 
@@ -767,6 +763,23 @@ mod tests {
         assert!((w / h - 2.0).abs() < 1e-3 && w > 150.0, "{w} {h}");
         let free = apply(&rect, Edit::Resize(1, 1), from, to, true);
         assert_eq!(free.points, vec![(100.0, 100.0), (300.0, 150.0)]);
+    }
+
+    #[test]
+    fn resizing_a_text_box_scales_its_font_with_it() {
+        let text = shape(AnnotationKind::TextBox, vec![(100.0, 100.0), (200.0, 140.0)]);
+        let bigger = apply(
+            &text,
+            Edit::Resize(1, 1),
+            pos2(200.0, 140.0),
+            pos2(300.0, 180.0),
+            false,
+        );
+        assert_eq!(bigger.points, vec![(100.0, 100.0), (300.0, 180.0)]);
+        assert!((bigger.font_size - 32.0).abs() < 1e-3);
+        // Shift on a side handle only widens the box.
+        let wider = apply(&text, Edit::Resize(1, 0), pos2(200.0, 120.0), pos2(300.0, 120.0), true);
+        assert_eq!(wider.font_size, 16.0);
     }
 
     #[test]

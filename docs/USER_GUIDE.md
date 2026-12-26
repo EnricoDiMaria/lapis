@@ -258,7 +258,7 @@ Choose the **Select** tool on the annotation bar, or press `Q`. The Sketch toolb
 
 - **Select:** click a drawing, or drag a box over several. `Shift` + click adds or removes one. In a box, a drawing counts when its centre is inside.
 - **Move:** drag the selection, or drag any unselected drawing directly. Drawings stay within the page.
-- **Resize:** drag a corner or edge handle. The aspect ratio is kept; hold `Shift` to stretch freely. Line width stays the same. A text box on the page keeps its font size; in the sketch, the text size follows the resize.
+- **Resize:** drag a corner or edge handle. The aspect ratio is kept; hold `Shift` to stretch freely. Line width stays the same. The font size of a text box scales with it; with `Shift`, it follows the height, so dragging a side edge only changes the width.
 - **Rotate:** drag the round handle. The angle moves in steps of 15°; hold `Shift` to rotate freely. A rectangle turned to any angle other than a quarter turn becomes a pen stroke with the same outline. Text, pictures, highlights, underlines and tape stay upright: in a group they move around the centre, and alone they have no rotate handle. A circle stays round.
 - **Copy, cut, paste, delete:** `Ctrl + C`, `Ctrl + X`, `Ctrl + V`, `Delete`. Right-click (or long-press) a drawing for the same actions; on empty space this opens the radial menu, which also has a Select entry and, after a copy, a paste button. `Esc` clears the selection.
 

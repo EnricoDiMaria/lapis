@@ -1121,6 +1121,8 @@ impl Lapis {
                                             egui::Label::new(
                                                 egui::RichText::new("󰆾").size(16.0).color(fg),
                                             )
+                                            // A handle, not text: dragging must not highlight it.
+                                            .selectable(false)
                                             .sense(egui::Sense::drag()),
                                         )
                                         .on_hover_text("Drag to move")
@@ -1742,7 +1744,6 @@ impl Lapis {
             origin: slide_rect.min,
             scale: slide_rect.size(),
             px_per_pt: page_scale,
-            scales_text: false,
             max: egui::vec2(1.0, 1.0),
         };
         let select_text = |ann: &PageAnnotation| {
@@ -3320,7 +3321,6 @@ mod tests {
             origin: egui::Pos2::ZERO,
             scale: egui::vec2(800.0, 600.0),
             px_per_pt: 1.0,
-            scales_text: false,
             max: egui::vec2(1.0, 1.0),
         };
         let mut list = Vec::new();
@@ -3406,6 +3406,32 @@ mod tests {
         assert_eq!(pieces[0].points[0], before.points[0]);
         h.app.undo_annotation(1);
         assert_eq!(h.page(), vec![before]);
+    }
+
+    #[test]
+    fn dragging_the_text_box_handle_does_not_highlight_it() {
+        let root = isolated_dir!(dragging_the_text_box_handle_does_not_highlight_it);
+        let mut h = PageHarness::new(&root, AnnotationTool::TextBox);
+        h.drag(&[(200.0, 200.0), (300.0, 250.0), (400.0, 300.0)]);
+        // The new box is being edited, which shows its toolbar with the move handle.
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let grip = h
+            .shapes
+            .iter()
+            .find_map(|s| match &s.shape {
+                egui::Shape::Text(t) if t.galley.text() == "\u{f01be}" => {
+                    Some(t.visual_bounding_rect().center())
+                }
+                _ => None,
+            })
+            .expect("the move handle");
+        let before = h.page()[0].points[0];
+        h.drag(&[(grip.x, grip.y), (grip.x + 20.0, grip.y), (grip.x + 60.0, grip.y + 30.0)]);
+        assert_ne!(h.page()[0].points[0], before, "the handle moves the box");
+        let ctx = h.ctx.clone();
+        let selected = ctx.with_plugin(|s: &mut egui::text_selection::LabelSelectionState| s.has_selection());
+        assert_eq!(selected, Some(false));
     }
 
     struct PageHarness {

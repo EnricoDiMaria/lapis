@@ -981,7 +981,6 @@ fn select_input(
         origin,
         scale: Vec2::splat(zoom),
         px_per_pt: zoom,
-        scales_text: true,
         max: Vec2::INFINITY,
     };
     let text = |ann: &PageAnnotation| text_rect(painter, origin, zoom, ann);
