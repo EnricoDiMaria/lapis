@@ -410,6 +410,8 @@ pub struct AppSettings {
     /// Return to Cursor / Select when the annotation bar is closed.
     pub reset_tool_on_bar_close: bool,
     pub radial_menu_enabled: bool,
+    /// Entries left out of the radial menu (tool names, or "Paste").
+    pub radial_hidden: std::collections::BTreeSet<String>,
     pub flash_button: bool,
     /// Show the document-wide flashcard indicator dot on the toolbar.
     pub flash_notification_dot: bool,
@@ -468,6 +470,7 @@ impl Default for AppSettings {
             tools_button: true,
             reset_tool_on_bar_close: true,
             radial_menu_enabled: true,
+            radial_hidden: ["Tape", "Snip", "Laser"].map(String::from).into(),
             flash_button: true,
             flash_notification_dot: true,
             restore_show_notes: true,
@@ -877,6 +880,27 @@ mod ink_settings_tests {
         assert!(settings.touch_pans_page);
         let off: AppSettings = serde_json::from_str(r#"{"touch_pans_page": false}"#).unwrap();
         assert!(!off.touch_pans_page);
+    }
+
+    #[test]
+    fn the_radial_menu_choice_defaults_and_persists() {
+        // Settings saved by an earlier version get the defaults.
+        let old: AppSettings = serde_json::from_str("{}").unwrap();
+        let hidden: Vec<_> = old.radial_hidden.iter().map(String::as_str).collect();
+        assert_eq!(hidden, ["Laser", "Snip", "Tape"]);
+        // Every name hidden by default belongs to a real entry.
+        for name in &hidden {
+            assert!(
+                crate::annotations::RADIAL_TOOLS
+                    .iter()
+                    .any(|(tool, ..)| format!("{tool:?}") == *name)
+            );
+        }
+        let mut chosen = old;
+        chosen.radial_hidden.clear();
+        let saved = serde_json::to_string(&chosen).unwrap();
+        let back: AppSettings = serde_json::from_str(&saved).unwrap();
+        assert!(back.radial_hidden.is_empty(), "showing everything is remembered");
     }
 
     #[test]

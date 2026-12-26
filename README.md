@@ -50,6 +50,7 @@ Each PDF page can have its own notes, annotations, audio references, transcript 
 - **Grab to pan** — A grabbing hand shows while a pen or finger drags the page. Finger scrolling can be reversed to match a touchpad.
 - **Zoom-aware tool sizes** — Write at one size on screen and get finer ink as you zoom in; marks are stored in page units. The eraser cuts just what it touches.
 - **Text-aware highlighting** — Highlights and underlines snap to the PDF’s text and are saved as standard markup, with freehand drawing on scans.
+- **Your radial menu** — Pick which tools the right-click menu shows.
 - **No stray marks** — A tap that closes a menu or brings a canvas back into focus does not draw.
 - **Ergonomic Drawing** — Hold Spacebar and move the pointer to draw on the PDF or Sketch canvas without clicking. The Sketch canvas makes room after you pause near its edge (optional). On laptops, you may need to turn off your OS’s “Disable touchpad while typing” setting.
 - **Custom Study Pages** — Insert ruled, dotted, grid, or blank pages into your document.

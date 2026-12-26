@@ -83,6 +83,24 @@ fn default_textbox_size() -> f32 {
     18.0
 }
 
+/// The tools the radial menu can offer, in ring order. Settings hides them by the name of the
+/// tool.
+pub(crate) const RADIAL_TOOLS: [(AnnotationTool, &str, &str); 11] = [
+    (AnnotationTool::Cursor, "󰇀", "Cursor"),
+    (AnnotationTool::Select, "󰒅", "Select"),
+    (AnnotationTool::Highlight, " ", "Highlight"),
+    (AnnotationTool::Underline, "󰊇", "Underline"),
+    (AnnotationTool::Draw, "󱦹", "Pen"),
+    (AnnotationTool::Shape, "󰠱 ", "Shapes"),
+    (AnnotationTool::TextBox, "󰊄", "Text"),
+    (AnnotationTool::Tape, "󰝤 ", "Tape"),
+    (AnnotationTool::Snip, "󰆞 ", "Snip"),
+    (AnnotationTool::Laser, "󰐾 ", "Laser"),
+    (AnnotationTool::Eraser, "󰇾 ", "Eraser"),
+];
+/// The same for the menu's paste button.
+pub(crate) const RADIAL_PASTE: &str = "Paste";
+
 pub const DEFAULT_ANNOTATION_STROKE_WIDTH: f32 = 2.5;
 /// Thinnest and thickest stroke width that can be chosen, in points of the page. The default sits
 /// a little below the middle of this range on the (logarithmic) sliders, so there is room to go

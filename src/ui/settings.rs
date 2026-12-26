@@ -286,6 +286,27 @@ impl Lapis {
                                                             {
                                                                 settings_dirty = true;
                                                             }
+                                                            if self.app_state.settings.radial_menu_enabled {
+                                                                ui.label("Show in the radial menu:");
+                                                                ui.horizontal_wrapped(|ui| {
+                                                                    let entries = crate::annotations::RADIAL_TOOLS
+                                                                        .iter()
+                                                                        .map(|(tool, _, label)| (format!("{tool:?}"), *label))
+                                                                        .chain([(crate::annotations::RADIAL_PASTE.to_string(), "Paste button")]);
+                                                                    for (key, label) in entries {
+                                                                        let hidden = &mut self.app_state.settings.radial_hidden;
+                                                                        let mut shown = !hidden.contains(&key);
+                                                                        if ui.checkbox(&mut shown, label).changed() {
+                                                                            if shown {
+                                                                                hidden.remove(&key);
+                                                                            } else {
+                                                                                hidden.insert(key);
+                                                                            }
+                                                                            settings_dirty = true;
+                                                                        }
+                                                                    }
+                                                                });
+                                                            }
                                                             if settings_toggle(
                                                                 ui,
                                                                 &mut self.app_state.settings.reset_tool_on_bar_close,

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Choose what the radial menu shows** in Settings. Tape, Snip and Laser are now hidden from it by default.
 - **Highlight and underline follow the page's text**, across lines, and are saved as standard PDF markup annotations. Pages without text are drawn freely, and Settings > Drawing can restore freehand drawing for either tool.
 - **Screen or page sizing** for the pen, eraser and line tools. The pen and eraser now keep their size on screen at any zoom by default; marks are stored in page units.
 - The eraser cuts out only the part of a pen stroke it passes over, with an option to remove whole strokes.

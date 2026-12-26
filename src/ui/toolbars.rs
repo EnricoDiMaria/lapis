@@ -1067,19 +1067,13 @@ impl Lapis {
                     }
                 }
                 // Outer ring: tools (77 px radius).
-                let tools: &[(AnnotationTool, &str, &str)] = &[
-                    (AnnotationTool::Cursor, "󰇀", "Cursor"),
-                    (AnnotationTool::Select, "󰒅", "Select"),
-                    (AnnotationTool::Highlight, " ", "Highlight"),
-                    (AnnotationTool::Underline, "󰊇", "Underline"),
-                    (AnnotationTool::Draw, "󱦹", "Pen"),
-                    (AnnotationTool::Shape, "󰠱 ", "Shapes"),
-                    (AnnotationTool::TextBox, "󰊄", "Text"),
-                    (AnnotationTool::Tape, "󰝤 ", "Tape"),
-                    (AnnotationTool::Snip, "󰆞 ", "Snip"),
-                    (AnnotationTool::Laser, "󰐾 ", "Laser"),
-                    (AnnotationTool::Eraser, "󰇾 ", "Eraser"),
-                ];
+                // Only the entries switched on in Settings, spread evenly around the ring.
+                let hidden = &self.app_state.settings.radial_hidden;
+                let tools: Vec<(AnnotationTool, &str, &str)> = annotations::RADIAL_TOOLS
+                    .iter()
+                    .filter(|(tool, ..)| !hidden.contains(&format!("{tool:?}")))
+                    .copied()
+                    .collect();
                 let outer_r = 77.0;
                 let node_r = 18.0;
 
@@ -1159,7 +1153,12 @@ impl Lapis {
                 // Only display it if an image was available when the menu opened.
                 // With the selection tool, the same button pastes copied drawings.
                 let drawings = self.radial_pastes_drawings();
-                if drawings || self.radial_clipboard_image_available {
+                let paste_shown = !self
+                    .app_state
+                    .settings
+                    .radial_hidden
+                    .contains(annotations::RADIAL_PASTE);
+                if paste_shown && (drawings || self.radial_clipboard_image_available) {
                     let paste_pos = c + egui::vec2(79.0, -75.0);
                     let paste_hovered = hover_pos
                         .map(|p| p.distance(paste_pos) <= 12.0)

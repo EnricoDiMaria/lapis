@@ -221,6 +221,7 @@ Lapis includes a collection of annotation tools for marking up PDF pages.
 - The horizontal toolbar gives color swatches priority over shape and stroke-width controls. Open **Annotation options** for colors or stroke width when those controls move into the popup. Select **Shapes** to open its picker when the shape buttons are hidden. Very narrow toolbars place secondary tools under **More annotation tools**. Scroll the vertical rail when the window is short.
 - The PDF toolbar's **Undo** and **Redo** buttons act on the current PDF page. The Sketch toolbar's buttons act on the page open in Sketch.
 - Right-click an unselected area of the PDF canvas to open the radial tools menu when enabled. Right-click a radial item to apply it **without closing the menu**, or left-click to apply it and close the menu. A small image-paste button appears beside the main radial menu only when a clipboard image is available.
+- **Choose its entries** under **Enable Quick Radial Tools Menu on canvas** in Settings: tick the tools and the paste button to show. Tape, Snip and Laser are off by default. The choice applies to all documents, and hidden tools stay available on the annotation bar and by shortcut.
 - Right-click selected PDF text to open a **Copy** context menu instead of the radial menu.
 
 > Hold Spacebar and move the pointer to draw without clicking on the PDF canvas. On laptops, you may need to disable your OS’s “Disable touchpad while typing” setting.
