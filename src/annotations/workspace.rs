@@ -587,7 +587,10 @@ impl Lapis {
         }
 
         // ───────── 1. Creazione (strumento Text) ─────────
-        if interactive && self.annotation_tool == AnnotationTool::TextBox {
+        if interactive
+            && self.annotation_tool == AnnotationTool::TextBox
+            && !self.click_guard.swallowing
+        {
             let bg = ui.interact(
                 page_rect,
                 ui.make_persistent_id(("tb_create", page)),
@@ -1561,6 +1564,16 @@ impl Lapis {
         }
         // Screenshots are painted first so that text boxes (drawn right after) always end up on top.
         let image_has_cursor = self.image_annotations_ui(ui, page_num, slide_rect);
+        // Decided before the text boxes, which can also react to the press.
+        let swallowed = self.swallow_page_press(ui, slide_rect);
+        let inert;
+        let img_resp = if swallowed {
+            // A response that senses no press: nothing below can draw with it.
+            inert = ui.interact(slide_rect, img_resp.id.with("swallowed"), egui::Sense::hover());
+            &inert
+        } else {
+            img_resp
+        };
         self.render_page_textboxes(ui, page_num, slide_rect);
         self.slide_rects.push((page_num, slide_rect));
 
@@ -3198,6 +3211,37 @@ mod tests {
         assert!((points[1].0 - points[0].0 - 160.0).abs() < 1e-3, "{points:?}");
     }
 
+    #[test]
+    fn the_first_press_on_a_page_under_a_menu_draws_nothing() {
+        let root = isolated_dir!(the_first_press_on_a_page_under_a_menu_draws_nothing);
+        for tool in [AnnotationTool::Draw, AnnotationTool::Shape, AnnotationTool::TextBox] {
+            let dir = root.join(format!("{tool:?}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut h = PageHarness::new(&dir, tool);
+            let at = egui::pos2(160.0, 150.0);
+            let stroke = |h: &mut PageHarness| {
+                let to = at + egui::vec2(120.0, 60.0);
+                let button = |pos, pressed| egui::Event::PointerButton {
+                    pos,
+                    button: egui::PointerButton::Primary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                h.frame(vec![egui::Event::PointerMoved(at)]);
+                h.frame(vec![button(at, true)]);
+                h.frame(vec![egui::Event::PointerMoved(to)]);
+                h.frame(vec![button(to, false)]);
+                h.frame(vec![]);
+            };
+            h.app.radial_menu_pos = Some(at);
+            stroke(&mut h);
+            assert!(h.app.radial_menu_pos.is_none(), "{tool:?}");
+            assert!(h.app.annotations.get(&1).is_none_or(Vec::is_empty), "{tool:?}");
+            stroke(&mut h);
+            assert_eq!(h.app.annotations[&1].len(), 1, "{tool:?}");
+        }
+    }
+
     struct PageHarness {
         ctx: egui::Context,
         app: Lapis,
@@ -3239,6 +3283,7 @@ mod tests {
                     ..Default::default()
                 },
                 |ui| {
+                    app.begin_click_guard(ui.ctx());
                     let canvas = ui.interact(
                         rect,
                         ui.make_persistent_id("page"),

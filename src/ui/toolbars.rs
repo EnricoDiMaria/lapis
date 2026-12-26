@@ -835,7 +835,8 @@ impl Lapis {
                     .map(|p| !anchor.contains(p) && !area_resp.response.rect.contains(p))
                     .unwrap_or(false);
 
-            if close_bm || clicked_out || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.click_guard.popup_seen = true;
+            if close_bm || clicked_out || self.click_guard.dismiss || ui.input(|i| i.key_pressed(egui::Key::Escape)) {
                 bm_open = false;
             }
         }

@@ -251,6 +251,17 @@ Paste works between pages, between documents, and between the page and the sketc
 
 The selection tool covers pen strokes, shapes, text boxes, highlights, underlines, tape and pictures. It does not move text that belongs to the PDF itself.
 
+### First press on a canvas
+
+With a drawing tool, the first click or pen tap only gets you back to work, and draws nothing, when:
+
+- a menu, popup or the radial menu is open (the press closes it);
+- you were typing in a text field, such as the note editor;
+- the Lapis window has just regained focus;
+- you were using the other canvas (page or sketch), or have not used the sketch yet.
+
+The next press draws normally. The Cursor, Select, Hand and Laser tools always respond to the first press.
+
 ### Draw / Pen
 
 Create freehand annotations directly over the PDF.

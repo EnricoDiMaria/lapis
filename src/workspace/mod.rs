@@ -35,6 +35,7 @@ mod audio_session;
 mod document;
 mod frame;
 mod navigation;
+mod click_guard;
 mod onboarding;
 mod pdf_text;
 mod prefs;
@@ -311,6 +312,7 @@ pub(crate) struct Lapis {
     /// Record of the open document as last queued for writing.
     saved_record: Option<DocRecord>,
     record_dirty: bool,
+    click_guard: click_guard::ClickGuard,
     /// Selected drawings on the PDF page.
     selection: annotations::selection::Selector,
     annotation_clipboard: Option<selection_cmds::AnnotationClipboard>,
@@ -565,6 +567,7 @@ impl Lapis {
             doc_overrides: DocOverrides::default(),
             saved_record: None,
             record_dirty: false,
+            click_guard: Default::default(),
             selection: Default::default(),
             annotation_clipboard: None,
             pointer_on_page: None,

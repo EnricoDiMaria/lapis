@@ -142,6 +142,14 @@ pub struct SketchState {
     /// Pointer position over the canvas, in sketch units: where Ctrl+V pastes.
     pub(crate) pointer_at: Option<(f32, f32)>,
     pub(crate) can_paste: bool,
+    /// The app sets these: a first press on an unfocused canvas, or while something else is
+    /// open (`busy`), only focuses the sketch.
+    pub(crate) focus_click: bool,
+    pub(crate) busy: bool,
+    /// The press in progress draws nothing.
+    swallowing: bool,
+    /// Asks the app to close its menus.
+    pub(crate) dismiss_popups: bool,
     /// Right and bottom extent, in sketch units, of a stroke committed during this frame.
     stroke_end: Option<(f32, f32)>,
 }
@@ -171,6 +179,10 @@ impl Default for SketchState {
             selection: Default::default(),
             pointer_at: None,
             can_paste: false,
+            focus_click: false,
+            busy: false,
+            swallowing: false,
+            dismiss_popups: false,
         }
     }
 }
@@ -982,6 +994,30 @@ fn select_input(
     }
 }
 
+/// Whether the press now on the canvas must not draw.
+fn swallow_press(ui: &egui::Ui, st: &mut SketchState, page: u32, resp: &egui::Response) -> bool {
+    let (pressed, held) = ui.input(|i| {
+        (
+            i.pointer.primary_pressed(),
+            i.pointer.primary_down() || i.pointer.primary_released(),
+        )
+    });
+    if !held {
+        st.swallowing = false;
+    }
+    let draws = !matches!(st.tool, SketchTool::Hand | SketchTool::Select);
+    if pressed
+        && draws
+        && resp.contains_pointer()
+        && (st.busy || (st.focus_click && st.focused_page.is_none()))
+    {
+        st.swallowing = true;
+        st.dismiss_popups = true;
+        st.focused_page = Some(page);
+    }
+    st.swallowing
+}
+
 fn canvas_area(
     ui: &mut egui::Ui,
     st: &mut SketchState,
@@ -1152,8 +1188,15 @@ fn canvas_area(
             paint_cursor(ui, st, page, sketches, origin, &painter, pointer, ink);
         }
 
+        let inert;
+        let input = if swallow_press(ui, st, page, &resp) {
+            inert = ui.interact(resp.rect, resp.id.with("swallowed"), Sense::hover());
+            &inert
+        } else {
+            &resp
+        };
         changed |= handle_input(
-            ui, st, page, sketches, &resp, origin, zoom, &painter, draw_hold, ink,
+            ui, st, page, sketches, input, origin, zoom, &painter, draw_hold, ink,
         );
         auto_pan(ui, st, page, origin, content, draw_hold);
         changed
@@ -2087,6 +2130,22 @@ mod tests {
         assert_eq!(h.strokes().len(), 1);
         assert!(h.st.undo(1, &mut h.sketches));
         assert_eq!(h.strokes()[0].points[0], before);
+    }
+
+    #[test]
+    fn the_first_press_on_an_unfocused_sketch_draws_nothing() {
+        let mut h = Harness::new(400.0, 600.0);
+        h.st.focus_click = true;
+        h.drag((100.0, 200.0), (200.0, 200.0));
+        assert!(h.sketches.get(&1).is_none_or(|s| s.strokes.is_empty()));
+        h.drag((100.0, 300.0), (200.0, 300.0));
+        assert_eq!(h.strokes().len(), 1);
+
+        // With a menu open, the press is swallowed even though the sketch had focus.
+        h.st.busy = true;
+        h.drag((100.0, 400.0), (200.0, 400.0));
+        assert_eq!(h.strokes().len(), 1);
+        assert!(h.st.dismiss_popups);
     }
 
     #[test]

@@ -140,6 +140,7 @@ impl eframe::App for Lapis {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         screenshots::translate_cut_and_copy(ui.ctx());
+        self.begin_click_guard(ui.ctx());
         self.handle_selection_keys(ui.ctx());
         // Set again by the page under the pointer.
         self.pointer_on_page = None;
@@ -1231,7 +1232,9 @@ impl eframe::App for Lapis {
                             })
                             .unwrap_or(false);
 
+                    self.click_guard.popup_seen = true;
                     if close_requested
+                        || self.click_guard.dismiss
                         || clicked_outside
                         || ui.input(|i| i.key_pressed(egui::Key::Escape))
                     {
