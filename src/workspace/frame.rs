@@ -1,4 +1,5 @@
 use super::*;
+use super::navigation::FitPageReturn;
 use egui::scroll_area::{DragScroll, ScrollSource};
 
 // Select the row layout before placing any controls, including on the first resize frame.
@@ -3263,6 +3264,7 @@ impl eframe::App for Lapis {
             let zoom_changed = !in_slideshow
                 && (zoom_now.0 != self.zoom_track.0 || (zoom_now.1 - self.zoom_track.1).abs() > 1e-4);
             let old_layout = self.last_layout;
+            let old_mode = self.zoom_track.0;
             self.zoom_track = zoom_now;
             self.last_layout = (display_w, display_h, visible_w, visible_h);
 
@@ -3525,10 +3527,36 @@ impl eframe::App for Lapis {
         self.reanchor_frac =
             ((doc_y - idx as f32 * old_pitch) / old_display_h).clamp(0.0, 1.0);
         self.reanchor_ref_y = cy;
-    } else if from_zoom {
-        // Fit, 100%, and keyboard zoom place the current page at the top.
-        self.reanchor_page = self.current_page;
-        self.reanchor_frac = 0.0;
+    } else if let (true, Some((_, old))) = (from_zoom, zoom_fix.as_ref()) {
+        // Fit, 100% and keyboard zoom keep what is at the top of the view there.
+        let old_display_h = old.1.max(1.0);
+        let old_pitch = old_display_h + gap;
+        let idx = ((self.pdf_scroll_offset.y / old_pitch).floor() as isize)
+            .clamp(0, total_rows as isize - 1) as usize;
+        let top = (
+            visible_doc_pages[idx],
+            ((self.pdf_scroll_offset.y - idx as f32 * old_pitch) / old_display_h).clamp(0.0, 1.0),
+        );
+        let (page, frac) = if zoom_now.0 == ZoomMode::FitPage {
+            // Show the current page whole, and remember where the reader was.
+            if old_mode != ZoomMode::FitPage {
+                self.fit_page_return = Some(FitPageReturn {
+                    shown: self.current_page,
+                    page: top.0,
+                    frac: top.1,
+                });
+            }
+            (self.current_page, 0.0)
+        } else if old_mode == ZoomMode::FitPage {
+            match self.fit_page_return.take() {
+                Some(back) if back.shown == self.current_page => (back.page, back.frac),
+                _ => (self.current_page, 0.0),
+            }
+        } else {
+            top
+        };
+        self.reanchor_page = page;
+        self.reanchor_frac = frac;
         self.reanchor_ref_y = 0.0;
     } else {
         // Keep the current page at the top after resize.
@@ -3927,8 +3955,15 @@ impl eframe::App for Lapis {
                         // `old` = (display_w, display_h, visible_w, visible_h) of the previous frame.
                         // Cursor-anchored zoom (Ctrl + wheel or touchpad pinch) keeps the page
                         // point under the cursor fixed; fit modes and UI zoom keep the view center.
-                        let anchor_y = opt_anchor.map(|a| a.y).unwrap_or(visible_h * 0.5);
-                        let y = zoom_scroll_offset(
+                        // Fit Width keeps the line at the top, where the reader is.
+                        let anchor_y = opt_anchor.map(|a| a.y).unwrap_or(
+                            if zoom_now.0 == ZoomMode::FitWidth {
+                                0.0
+                            } else {
+                                visible_h * 0.5
+                            },
+                        );
+                        let mut y = zoom_scroll_offset(
                             self.pdf_scroll_offset.y,
                             anchor_y,
                             old.3,
@@ -3936,6 +3971,20 @@ impl eframe::App for Lapis {
                             old.1,
                             display_h,
                         );
+                        if zoom_now.0 == ZoomMode::FitPage && old_mode != ZoomMode::FitPage {
+                            self.fit_page_return = Some(FitPageReturn {
+                                shown: self.current_page,
+                                page: self.current_page,
+                                frac: self.pdf_scroll_offset.y / old.1.max(1.0),
+                            });
+                        } else if old_mode == ZoomMode::FitPage
+                            && zoom_now.0 != ZoomMode::FitPage
+                            && opt_anchor.is_none()
+                            && let Some(back) = self.fit_page_return.take()
+                            && back.shown == self.current_page
+                        {
+                            y = back.frac * display_h;
+                        }
 
                         let anchor_x = opt_anchor.map(|a| a.x).unwrap_or(visible_w * 0.5);
                         let x = zoom_scroll_offset(

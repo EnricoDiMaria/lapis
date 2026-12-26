@@ -43,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fit Width (`W`) and Fit Page (`F`) no longer jump to the top of the page. The reading position is kept, also after switching to Fit Page and back.
 - Resizing a text box with the Select tool scales its font size with it.
 - Dragging a text box by its move handle no longer highlights the handle's icon.
 - The pointer stays a grabbing hand while a pen or finger drags the PDF page, instead of turning back into the arrow or text cursor over the page.

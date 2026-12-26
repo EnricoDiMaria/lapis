@@ -1420,6 +1420,47 @@ mod touch_pan_page_view_tests {
     }
 
     #[test]
+    fn fit_width_and_fit_page_keep_the_reading_position() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(fit_width_and_fit_page_keep_the_reading_position);
+        for mode in [ViewMode::Continuous, ViewMode::SinglePage] {
+            let dir = root.join(format!("{mode:?}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut view = View::new(&dir, 3);
+            view.app.set_view_mode(mode);
+            view.app.zoom_mode = ZoomMode::Custom;
+            view.app.zoom_scale = 2.0;
+            view.settle();
+            // Scroll part of the way down the first page.
+            let (x, y) = view.center();
+            view.draw(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
+            view.draw(vec![egui::Event::MouseWheel {
+                source: egui::MouseWheelSource::Unknown,
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -300.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+            view.settle();
+            let place = |view: &View| view.app.pdf_scroll_offset.y / view.app.last_layout.1;
+            let before = place(&view);
+            assert!(before > 0.05, "{mode:?}: scrolled {before}");
+
+            view.app.zoom_mode = ZoomMode::FitWidth;
+            view.settle();
+            let fitted = place(&view);
+            assert!((fitted - before).abs() < 0.03, "{mode:?} W: {before} -> {fitted}");
+
+            view.app.zoom_mode = ZoomMode::FitPage;
+            view.settle();
+            view.app.zoom_mode = ZoomMode::FitWidth;
+            view.settle();
+            let back = place(&view);
+            assert!((back - before).abs() < 0.03, "{mode:?} F then W: {before} -> {back}");
+        }
+    }
+
+    #[test]
     fn only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off() {
         use crate::test_support::isolated_dir;
         let root = isolated_dir!(only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off);

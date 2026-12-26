@@ -864,6 +864,8 @@ Default single-letter bindings work when you are not typing:
 | `S` Snip | |
 | `B` Occlusion tape | |
 
+**Your place is kept** when you change the fit or zoom with the keyboard or the menu. Fit Page shows the whole page; going back to Fit Width returns to where you were, unless you turned the page in between.
+
 Tooltips and radial-menu labels show the current shortcut rather than the default. Disabled shortcuts have no key hint. The drawing-hold binding (Space by default) applies to both PDF annotations and the Sketch canvas. Existing custom bindings are kept when upgrading; former default Ctrl+N, Ctrl+E and Ctrl+T bindings are migrated to N, X and G respectively if the new key is free.
 
 ### Export & PDF

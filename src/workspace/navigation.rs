@@ -2,6 +2,16 @@
 
 use super::*;
 
+/// Where the view was before Fit Page, which shows the whole page and so cannot hold a position.
+#[derive(Clone, Copy)]
+pub(super) struct FitPageReturn {
+    /// The page shown in Fit Page. Turning to another one forgets the position.
+    pub shown: u32,
+    /// Page at the top of the view before, and how far down it the view started.
+    pub page: u32,
+    pub frac: f32,
+}
+
 /// Keep the content point under `anchor` fixed during zoom.
 
 pub(super) fn zoom_scroll_offset(
