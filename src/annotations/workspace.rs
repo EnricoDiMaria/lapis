@@ -84,6 +84,10 @@ pub(crate) fn paint_tool_cursor(
     color: egui::Color32,
     glyph: &str,
 ) {
+    // The laser is never hidden: a presenter holds it still to point.
+    if tool != AnnotationTool::Laser && crate::workspace::cursor_hidden(ctx) {
+        return;
+    }
     let painter = ctx.layer_painter(layer).with_clip_rect(ctx.content_rect());
     if tool == AnnotationTool::Laser {
         paint_laser_spot(&painter, pos, 255);
@@ -1954,7 +1958,10 @@ impl Lapis {
             AnnotationTool::Eraser => {
                 if let Some(pos) = pointer_pos {
                     let radius = self.ink().eraser_reach(self.page_view(ui.ctx(), slide_rect));
-                    if pointer_in_slide && ui.clip_rect().contains(pos) {
+                    if pointer_in_slide
+                        && ui.clip_rect().contains(pos)
+                        && !crate::workspace::cursor_hidden(ui.ctx())
+                    {
                         // The circle is the real reach of the eraser.
                         ui.painter().circle_stroke(
                             pos,

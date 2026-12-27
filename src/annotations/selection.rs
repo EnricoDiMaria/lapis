@@ -658,6 +658,9 @@ impl Selector {
             painter.rect_filled(marquee, 0.0, accent.gamma_multiply(0.12));
             painter.rect_stroke(marquee, 0.0, Stroke::new(1.0, accent), StrokeKind::Middle);
         }
+        if crate::workspace::cursor_hidden(ui.ctx()) {
+            return;
+        }
         // Menus and popups lie on other layers and keep their own pointer.
         let Some(p) = hover.filter(|&p| {
             !panning

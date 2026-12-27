@@ -104,6 +104,8 @@ When already in Book mode, selecting the mode again toggles between these arrang
 
 ### Slideshow — `Alt + 4`
 
+In both slideshow modes the pointer hides after it has rested for 2.5 seconds, and returns as soon as you move it, click or scroll. It stays while a menu or dialog is open, and the laser pointer is never hidden.
+
 Turns the PDF into a presentation view.
 
 The document is displayed as a sequence of pages, making it suitable for presenting lecture material or reviewing pages without the normal reading interface.

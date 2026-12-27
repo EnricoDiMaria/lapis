@@ -1192,7 +1192,7 @@ fn canvas_area(
         if panning {
             ui.scroll_with_delta(resp.drag_delta() * PAN_SPEED);
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-        } else if resp.hovered() {
+        } else if resp.hovered() && !crate::workspace::cursor_hidden(ui.ctx()) {
             paint_cursor(ui, st, page, sketches, origin, &painter, pointer, ink);
         }
 

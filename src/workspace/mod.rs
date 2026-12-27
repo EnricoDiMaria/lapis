@@ -37,6 +37,7 @@ mod document;
 mod frame;
 mod navigation;
 mod click_guard;
+mod idle_cursor;
 mod onboarding;
 mod pdf_text;
 mod prefs;
@@ -49,6 +50,7 @@ mod tests;
 #[path = "../annotations/workspace.rs"]
 mod annotation_tools;
 pub(crate) use annotation_tools::paint_tool_cursor;
+pub(crate) use idle_cursor::hidden as cursor_hidden;
 #[path = "../flashcards/trainer.rs"]
 mod flashcards_trainer;
 #[path = "../markdown/preview.rs"]
@@ -295,6 +297,7 @@ pub(crate) struct Lapis {
     /// A highlight or underline following the text: page, anchor caret and the marks so far.
     markup_drag: Option<(u32, usize, Vec<annotations::PageAnnotation>)>,
     click_guard: click_guard::ClickGuard,
+    idle_cursor: idle_cursor::IdleCursor,
     /// Selected drawings on the PDF page.
     selection: annotations::selection::Selector,
     annotation_clipboard: Option<selection_cmds::AnnotationClipboard>,
@@ -465,6 +468,7 @@ impl Lapis {
             opt.zoom_with_keyboard = false;
         });
 
+        idle_cursor::install(&cc.egui_ctx);
         fonts::install(&cc.egui_ctx, None, None, fonts::DEFAULT_UI_SCALE);
         let theme = SuiteTheme::load_or_init();
         theme.apply(&cc.egui_ctx);
@@ -553,6 +557,7 @@ impl Lapis {
             erase_gesture_page: None,
             markup_drag: None,
             click_guard: Default::default(),
+            idle_cursor: Default::default(),
             selection: Default::default(),
             annotation_clipboard: None,
             pointer_on_page: None,

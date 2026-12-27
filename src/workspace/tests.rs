@@ -1561,6 +1561,36 @@ mod touch_pan_page_view_tests {
     }
 
     #[test]
+    fn slideshows_hide_a_resting_pointer_until_it_moves() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(slideshows_hide_a_resting_pointer_until_it_moves);
+        let mut view = View::new(&root, 3);
+        let (x, y) = view.center();
+        let move_to = |view: &mut View, x| {
+            view.draw(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
+        };
+        // Frames are far apart enough in this harness for 200 to cover well over 2.5 s.
+        let rest = |view: &mut View| {
+            for _ in 0..200 {
+                view.draw(vec![]);
+            }
+        };
+        move_to(&mut view, x);
+        rest(&mut view);
+        assert_ne!(view.cursor, egui::CursorIcon::None, "not outside a slideshow");
+
+        for mode in [ViewMode::Slideshow, ViewMode::SlideshowWithNotes] {
+            view.app.set_view_mode(mode);
+            move_to(&mut view, x + 1.0);
+            assert_ne!(view.cursor, egui::CursorIcon::None, "{mode:?}: just moved");
+            rest(&mut view);
+            assert_eq!(view.cursor, egui::CursorIcon::None, "{mode:?}: resting");
+            move_to(&mut view, x + 40.0);
+            assert_ne!(view.cursor, egui::CursorIcon::None, "{mode:?}: moved again");
+        }
+    }
+
+    #[test]
     fn only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off() {
         use crate::test_support::isolated_dir;
         let root = isolated_dir!(only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off);
