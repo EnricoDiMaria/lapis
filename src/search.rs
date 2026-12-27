@@ -37,10 +37,10 @@ impl Source {
 
     pub fn icon(self) -> &'static str {
         match self {
-            Source::Note => "\u{e68f}",
-            Source::Pdf => "\u{f0219}",
-            Source::Audio => "\u{f057e}",
-            Source::Memo => "\u{f036c}",
+            Source::Note => "\u{e30c}",
+            Source::Pdf => "\u{e23a}",
+            Source::Audio => "\u{e44a}",
+            Source::Memo => "\u{e326}",
         }
     }
 }

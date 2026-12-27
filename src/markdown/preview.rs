@@ -176,7 +176,7 @@ impl Lapis {
             ui.painter().text(
                 pill_rect.center(),
                 egui::Align2::CENTER_CENTER,
-                "󰁅",
+                "",
                 egui::FontId::proportional(14.0),
                 text_col,
             );

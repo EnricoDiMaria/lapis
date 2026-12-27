@@ -482,7 +482,7 @@ kept and the tab (and the sketches in exports) come back when you turn it on aga
 
 ### Unicode and multilingual text
 
-Edit and Preview use installed system fonts as fallbacks for missing characters, including non-Latin scripts, symbols and emoji. Your selected font and the built-in icon font retain priority. Install fonts for any missing script and restart Lapis. Emoji may appear monochrome; complex script shaping, bidirectional layout and combined emoji sequences are limited by the text renderer. This does not change PDF export fonts.
+The interface uses **Inter** and notes use **Literata**, with Noto Sans Math and Noto Sans Symbols 2 for math and symbols; code stays in a monospaced font. Edit and Preview use installed system fonts as fallbacks for missing characters, including non-Latin scripts, symbols and emoji. The built-in icons, your selected fonts and the bundled fonts keep priority. Install fonts for any missing script and restart Lapis. Emoji may appear monochrome; complex script shaping, bidirectional layout and combined emoji sequences are limited by the text renderer. This does not change PDF export fonts.
 
 ### Mathematical notation
 
@@ -837,7 +837,9 @@ Named palettes are stored in `custom_themes.json` alongside the active `theme.js
 
 **Topbar** sets where the topbar sits and when it shows. **Position** moves it to the **Top** (default) or **Bottom** edge of the window; at the bottom its menus, the bookmark popup and the search popup open upwards, and notifications move up to stay clear of it. The annotation toolbar follows by default, but its edge can be set independently under **Tools & Study → Annotation toolbar**. The vertical rail stays on the right edge. **Auto-hide topbar** is described under [Auto-hide topbar](#auto-hide-topbar--altt). The command palette also has **Move Topbar to Bottom / Top**.
 
-Under **Appearance → PDF & notes text**, use **Notes font size** to resize the text in Notes. To choose a font, scroll to **Custom notes font**, click **Load Font (.ttf/.otf)…**, and select a font file. Lapis shows the active filename there. **Reset Font** switches back to the default. Keep the font file in place so Lapis can load it when you reopen the app.
+Under **Appearance → PDF & notes text**, use **Notes font size** to resize the text in Notes. **Interface text size** (90 % to 140 %, default 110 %) scales menus, buttons and panels. It does not change your documents, or the notes, which have their own size setting.
+
+Under **Fonts**, the **Interface font** and the **Notes and editor font** are chosen separately: **Load font (.ttf/.otf)…** picks a file and **Reset** returns to Inter or Literata. A file that is not a usable font is refused. A custom font chosen in an earlier version is kept for both. Keep the font file in place so Lapis can load it when you reopen the app.
 
 Use **PDF Dark Mode** in the same section to change how the PDF page is drawn. Change the size of printed notes in **Export & PDF**.
 

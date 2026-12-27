@@ -163,7 +163,7 @@ fn export_rasterized(
     let mut pdf = LoDocument::with_version("1.5");
     let pages_id = pdf.new_object_id();
 
-    // Embed JetBrainsMono Nerd Font (or standard WinAnsi monospace fallback descriptor)
+    // Standard monospace fonts for the WinAnsi range; other characters use the embedded font.
     let font_regular_id = embed_monospace_font(&mut pdf, "JetBrainsMono-Regular")?;
     let font_bold_id = embed_monospace_font(&mut pdf, "JetBrainsMono-Bold")?;
     let font_italic_id = embed_monospace_font(&mut pdf, "JetBrainsMono-Italic")?;
@@ -2038,7 +2038,7 @@ fn normalize_for_pdf(input: &str) -> String {
             '—' | '–' => out.push('-'),
             '…' => out.push_str("..."),
             c if (c as u32) <= 0xFF => out.push(c),
-            // Strip private-use Nerd Font icons cleanly in PDF export
+            // Strip private-use icon characters cleanly in PDF export
             c if ('\u{e000}'..='\u{f8ff}').contains(&c)
                 || ('\u{f0000}'..='\u{fffff}').contains(&c) => {}
             _ => {}

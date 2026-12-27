@@ -13,6 +13,7 @@ use self::ZoomMode::FitWidth;
 use crate::annotations::{self, *};
 use crate::audio::*;
 use crate::clipboard::*;
+use crate::fonts;
 use crate::dialogs::{AsrRetry, DialogKind, DialogSpec, Dialogs};
 use crate::doc_store::{self, DocOverrides, DocRecord};
 use crate::sketch::SketchTool;
@@ -67,29 +68,6 @@ use ui::{
     COMMAND_PALETTE_LABEL, MENU_GLASS_ALPHA, SettingsTab, TopbarSlot, centered_icon_button,
     truncate_filename,
 };
-
-fn setup_nerd_fonts(ctx: &egui::Context) {
-    let mut fonts = egui::FontDefinitions::default();
-
-    // Using include_bytes! to incorporate in the executable binary (in .rodata) the font. It returns a static reference
-    fonts.font_data.insert(
-        "nerd_font".to_string(),
-        egui::FontData::from_static(include_bytes!(
-            "../../assets/JetBrainsMonoNerdFont-Regular.ttf"
-        ))
-        .into(),
-    );
-
-    for family in [egui::FontFamily::Proportional, egui::FontFamily::Monospace] {
-        fonts
-            .families
-            .entry(family)
-            .or_default()
-            .insert(0, "nerd_font".to_string());
-    }
-
-    ctx.set_fonts(fonts);
-}
 
 fn crop_slide_region_to_png(
     pdf_path: &Path,
@@ -487,7 +465,7 @@ impl Lapis {
             opt.zoom_with_keyboard = false;
         });
 
-        setup_nerd_fonts(&cc.egui_ctx);
+        fonts::install(&cc.egui_ctx, None, None, fonts::DEFAULT_UI_SCALE);
         let theme = SuiteTheme::load_or_init();
         theme.apply(&cc.egui_ctx);
         let app_state = AppState::load();
@@ -719,7 +697,7 @@ impl Lapis {
             app.open_pdf(path, &cc.egui_ctx);
         }
 
-        app.apply_custom_font(&cc.egui_ctx);
+        app.apply_fonts(&cc.egui_ctx);
 
         app
     }
@@ -977,9 +955,9 @@ impl Lapis {
             if changed {
                 self.save_study_edit();
                 let message = if redo {
-                    "󰑎 Redo sketch"
+                    " Redo sketch"
                 } else {
-                    "󰕌 Undo sketch"
+                    " Undo sketch"
                 };
                 self.toast_message = Some((message.into(), std::time::Instant::now()));
             }
@@ -1034,7 +1012,7 @@ impl Lapis {
         self.finish_sketch_edit();
         self.sync_and_save();
         self.is_exporting = true;
-        self.toast_message = Some((" Exporting...".to_string(), std::time::Instant::now()));
+        self.toast_message = Some((" Exporting...".to_string(), std::time::Instant::now()));
 
         let source_path = self.pdf_path.clone();
         let observed_digest = notes::observed_pdf_digest(&source_path);
@@ -1103,7 +1081,7 @@ impl Lapis {
                 let count = imported.len();
                 if count == 0 {
                     self.toast_message = Some((
-                        "󰅚 No page headers found".to_string(),
+                        " No page headers found".to_string(),
                         std::time::Instant::now(),
                     ));
                     return;
@@ -1119,13 +1097,13 @@ impl Lapis {
                 }
 
                 self.toast_message = Some((
-                    format!("󰄬 Notes imported for {} pages", count),
+                    format!(" Notes imported for {} pages", count),
                     std::time::Instant::now(),
                 ));
             }
             Err(e) => {
                 self.toast_message =
-                    Some((format!("󰅚 Import error: {}", e), std::time::Instant::now()));
+                    Some((format!(" Import error: {}", e), std::time::Instant::now()));
             }
         }
     }
@@ -1135,7 +1113,7 @@ impl Lapis {
 
         if self.notes.is_empty() {
             self.toast_message = Some((
-                "󰅚 No notes to export".to_string(),
+                " No notes to export".to_string(),
                 std::time::Instant::now(),
             ));
             return;
@@ -1195,13 +1173,13 @@ impl Lapis {
             Ok(_) => {
                 let fname = out_path.file_name().unwrap_or_default().to_string_lossy();
                 self.toast_message = Some((
-                    format!("󰄬 Saved raw notes: {}", fname),
+                    format!(" Saved raw notes: {}", fname),
                     std::time::Instant::now(),
                 ));
             }
             Err(e) => {
                 self.toast_message =
-                    Some((format!("󰅚 Export error: {}", e), std::time::Instant::now()));
+                    Some((format!(" Export error: {}", e), std::time::Instant::now()));
             }
         }
     }
@@ -1220,14 +1198,14 @@ impl Lapis {
                 loaded.apply(ctx);
                 let _ = loaded.save_to_file(&SuiteTheme::default_config_path());
                 self.toast_message = Some((
-                    format!("󰄬 Loaded theme: {}", loaded.name),
+                    format!(" Loaded theme: {}", loaded.name),
                     std::time::Instant::now(),
                 ));
                 self.theme = loaded;
             }
             Err(e) => {
                 self.toast_message = Some((
-                    format!("󰅚 Invalid theme file: {}", e),
+                    format!(" Invalid theme file: {}", e),
                     std::time::Instant::now(),
                 ));
             }
@@ -1250,11 +1228,11 @@ impl Lapis {
         match self.theme.save_to_file(&path) {
             Ok(_) => {
                 self.toast_message =
-                    Some(("󰄬 Theme exported".to_string(), std::time::Instant::now()));
+                    Some((" Theme exported".to_string(), std::time::Instant::now()));
             }
             Err(e) => {
                 self.toast_message = Some((
-                    format!("󰅚 Theme export error: {}", e),
+                    format!(" Theme export error: {}", e),
                     std::time::Instant::now(),
                 ));
             }
@@ -1275,7 +1253,7 @@ impl Lapis {
                         self.app_state.save();
                         msg
                     }
-                    Err(err) => format!("󰅚 {err}"),
+                    Err(err) => format!(" {err}"),
                 };
                 self.toast_message = Some((msg, std::time::Instant::now()));
             }
@@ -1298,12 +1276,12 @@ impl Lapis {
                             } => self.start_memo_transcription(page, memo_idx, wav_path, ctx),
                         }
                     } else {
-                        self.audio_toast("󰅚 Not a Parakeet model folder");
+                        self.audio_toast(" Not a Parakeet model folder");
                     }
                 }
                 None => {
                     self.audio_toast(format!(
-                        "󰅚 Put parakeet-tdt-0.6b-v3-int8 in {}",
+                        " Put parakeet-tdt-0.6b-v3-int8 in {}",
                         paths::models_dir().display()
                     ));
                 }
@@ -1328,7 +1306,7 @@ impl Lapis {
                             Ok(()) => self.open_pdf_user(path, ctx),
                             Err(e) => {
                                 self.toast_message = Some((
-                                    format!("󰅚 Notebook creation failed: {}", e),
+                                    format!(" Notebook creation failed: {}", e),
                                     std::time::Instant::now(),
                                 ));
                             }
@@ -1422,52 +1400,15 @@ impl Lapis {
         self.note_page = p;
         self.current_note = self.notes.get(&p).cloned().unwrap_or_default();
     }
-    fn apply_custom_font(&self, ctx: &egui::Context) {
-        let mut fonts = egui::FontDefinitions::default();
-
-        // Always keep JetBrainsMono Nerd Font as base/fallback for Nerd Icons!
-        fonts.font_data.insert(
-            "JetBrainsMono".to_owned(),
-            std::sync::Arc::new(egui::FontData::from_static(include_bytes!(
-                "../../assets/JetBrainsMonoNerdFont-Regular.ttf"
-            ))),
+    /// Loads the bundled fonts, with the user's interface and notes fonts in front.
+    fn apply_fonts(&self, ctx: &egui::Context) {
+        let settings = &self.app_state.settings;
+        fonts::install(
+            ctx,
+            settings.custom_font_path.as_deref(),
+            settings.notes_font_path.as_deref(),
+            settings.ui_font_scale,
         );
-
-        let mut primary_loaded = false;
-        if let Some(custom_path) = &self.app_state.settings.custom_font_path
-            && let Ok(bytes) = std::fs::read(custom_path)
-        {
-            fonts.font_data.insert(
-                "UserCustomFont".to_owned(),
-                std::sync::Arc::new(egui::FontData::from_owned(bytes)),
-            );
-            fonts
-                .families
-                .entry(egui::FontFamily::Proportional)
-                .or_default()
-                .insert(0, "UserCustomFont".to_owned());
-            fonts
-                .families
-                .entry(egui::FontFamily::Monospace)
-                .or_default()
-                .insert(0, "UserCustomFont".to_owned());
-            primary_loaded = true;
-        }
-
-        // Put JetBrainsMono right after UserCustomFont (or first if no custom font) so icons always render!
-        let pos = if primary_loaded { 1 } else { 0 };
-        fonts
-            .families
-            .entry(egui::FontFamily::Proportional)
-            .or_default()
-            .insert(pos, "JetBrainsMono".to_owned());
-        fonts
-            .families
-            .entry(egui::FontFamily::Monospace)
-            .or_default()
-            .insert(pos, "JetBrainsMono".to_owned());
-
-        ctx.set_fonts(fonts);
     }
     fn rebuild_spellchecker(&mut self) {
         let sc = spellcheck::SpellChecker::with_preferences(
@@ -1610,7 +1551,7 @@ impl Lapis {
         }
         self.rebuild_spellchecker();
         if warnings.is_empty() {
-            Ok(format!("󰄬 Dictionaries installed: {}", added.join(", ")))
+            Ok(format!(" Dictionaries installed: {}", added.join(", ")))
         } else {
             Ok(format!("⚠ {}", warnings.join("; ")))
         }

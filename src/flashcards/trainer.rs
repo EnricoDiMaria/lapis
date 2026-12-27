@@ -72,13 +72,13 @@ impl Lapis {
         match flashcards::export_flashcards_anki_tsv(&path, &self.pdf_name, &cards) {
             Ok(_) => {
                 self.toast_message = Some((
-                    format!("󰄬 Exported {} cards", cards.len()),
+                    format!(" Exported {} cards", cards.len()),
                     std::time::Instant::now(),
                 ));
             }
             Err(e) => {
                 self.toast_message =
-                    Some((format!("󰅚 Export error: {}", e), std::time::Instant::now()));
+                    Some((format!(" Export error: {}", e), std::time::Instant::now()));
             }
         }
     }
@@ -369,7 +369,7 @@ impl Lapis {
                 // Top Header Bar — allocate remaining width explicitly so right-to-left never overlaps title
                 ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new("󰘸  Flashcards")
+                        egui::RichText::new("  Flashcards")
                             .strong()
                             .size(16.5)
                             .color(rgb(self.theme.fg_primary)),
@@ -381,7 +381,7 @@ impl Lapis {
                         egui::Layout::right_to_left(egui::Align::Center),
                         |ui| {
                             if ui
-                                .add_sized([26.0, 24.0], egui::Button::new("󰅖"))
+                                .add_sized([26.0, 24.0], egui::Button::new(""))
                                 .on_hover_text("Close [Esc]")
                                 .clicked()
                             {
@@ -395,7 +395,7 @@ impl Lapis {
                                     .add_sized(
                                         [118.0, 24.0],
                                         egui::Button::new(
-                                            egui::RichText::new("󰈇 Export Anki").size(12.0),
+                                            egui::RichText::new(" Export Anki").size(12.0),
                                         ),
                                     )
                                     .on_hover_text(
@@ -409,7 +409,7 @@ impl Lapis {
                             if ui
                                 .add_sized(
                                     [80.0, 24.0],
-                                    egui::Button::new(egui::RichText::new("󰑐 Refresh").size(12.0)),
+                                    egui::Button::new(egui::RichText::new(" Refresh").size(12.0)),
                                 )
                                 .on_hover_text("Re-scan document notes for flashcards")
                                 .clicked()
@@ -449,7 +449,7 @@ impl Lapis {
                     ui.add_space(28.0);
                     ui.vertical_centered(|ui| {
                         ui.label(
-                            egui::RichText::new("󰄬  Deck Review Complete!")
+                            egui::RichText::new("  Deck Review Complete!")
                                 .strong()
                                 .size(19.0)
                                 .color(rgb(self.theme.success)),
@@ -489,7 +489,7 @@ impl Lapis {
                             .add_sized(
                                 [190.0, 36.0],
                                 egui::Button::new(
-                                    egui::RichText::new("󰑐  Restart Session").strong(),
+                                    egui::RichText::new("  Restart Session").strong(),
                                 ),
                             )
                             .clicked()
@@ -523,7 +523,7 @@ impl Lapis {
                     ui.add_space(6.0);
 
                     if ui
-                        .small_button(format!("󰈙 Go to Page {}", card.page))
+                        .small_button(format!(" Go to Page {}", card.page))
                         .on_hover_text(
                             "Jump to this page and hide modal to read (session progress is saved)",
                         )

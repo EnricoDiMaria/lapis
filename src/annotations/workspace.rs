@@ -400,8 +400,8 @@ impl Lapis {
                         painter.text(
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
-                            "󰈈 Peek",
-                            egui::FontId::proportional((11.5 * scale).max(2.0)),
+                            " Peek",
+                            egui::FontId::new((11.5 * scale).max(2.0), crate::fonts::canvas()),
                             egui::Color32::from_black_alpha(190),
                         );
                     }
@@ -1119,7 +1119,7 @@ impl Lapis {
                                     let grip = ui
                                         .add(
                                             egui::Label::new(
-                                                egui::RichText::new("󰆾").size(16.0).color(fg),
+                                                egui::RichText::new("").size(16.0).color(fg),
                                             )
                                             // A handle, not text: dragging must not highlight it.
                                             .selectable(false)
@@ -1214,9 +1214,9 @@ impl Lapis {
                                             });
                                         });
                                     let bg_label = match bg_mode {
-                                        1 => "󰝤 Bg: Dark",
-                                        2 => "󰝤 Bg: Light",
-                                        _ => "󰝣 Bg",
+                                        1 => " Bg: Dark",
+                                        2 => " Bg: Light",
+                                        _ => " Bg",
                                     };
                                     if ui
                                         .add(crate::theme::selected_button(
@@ -1293,14 +1293,14 @@ impl Lapis {
 
                                     ui.separator();
                                     if ui
-                                        .small_button("󰆴")
+                                        .small_button("")
                                         .on_hover_text("Delete text box [Del]")
                                         .clicked()
                                     {
                                         t_delete = true;
                                     }
                                     if ui
-                                        .small_button("󰆏 ")
+                                        .small_button("")
                                         .on_hover_text("Copy whole textbox")
                                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                                         .clicked()
@@ -1544,21 +1544,21 @@ impl Lapis {
 
     pub(super) fn annotation_cursor_icon(&self) -> &'static str {
         match self.annotation_tool {
-            AnnotationTool::Cursor => "󰇀",
-            AnnotationTool::Select => "󰒅",
-            AnnotationTool::Draw => "󱦹",
-            AnnotationTool::Highlight => "",
-            AnnotationTool::Underline => "󰊇",
-            AnnotationTool::TextBox => "󰊄",
-            AnnotationTool::Eraser => "󰇾",
-            AnnotationTool::Tape => "󰝤",
-            AnnotationTool::Snip => "󰆞",
-            AnnotationTool::Laser => "󰐾",
+            AnnotationTool::Cursor => "",
+            AnnotationTool::Select => "",
+            AnnotationTool::Draw => "",
+            AnnotationTool::Highlight => "",
+            AnnotationTool::Underline => "",
+            AnnotationTool::TextBox => "",
+            AnnotationTool::Eraser => "",
+            AnnotationTool::Tape => "",
+            AnnotationTool::Snip => "",
+            AnnotationTool::Laser => "",
             AnnotationTool::Shape => match self.shape_kind {
-                ShapeKind::Rect => "󰝣",
-                ShapeKind::Circle => "󰝥",
-                ShapeKind::Line => "󰕞",
-                ShapeKind::Arrow => "󰁔",
+                ShapeKind::Rect => "",
+                ShapeKind::Circle => "",
+                ShapeKind::Line => "",
+                ShapeKind::Arrow => "",
             },
         }
     }
@@ -1689,7 +1689,7 @@ impl Lapis {
             egui::Popup::context_menu(img_resp)
                 .style(glass_style)
                 .show(|ui| {
-                    if ui.button("󰆏  Copy").clicked() {
+                    if ui.button("  Copy").clicked() {
                         if let Some(text) = &selected_pdf_text {
                             self.clipboard.set_text(text);
                         }
@@ -2060,13 +2060,13 @@ impl Lapis {
                             self.sync_and_save();
                             self.show_notes = true;
                             self.toast_message = Some((
-                                format!("󰆞 Snip saved to page {} notes", self.note_page),
+                                format!(" Snip saved to page {} notes", self.note_page),
                                 std::time::Instant::now(),
                             ));
                         }
                         Err(e) => {
                             self.toast_message =
-                                Some((format!("󰅚 Snip failed: {}", e), std::time::Instant::now()));
+                                Some((format!(" Snip failed: {}", e), std::time::Instant::now()));
                         }
                     }
                 }
@@ -2405,7 +2405,7 @@ impl Lapis {
             self.textbox_epoch = self.textbox_epoch.wrapping_add(1);
             self.sketch.clear_focus();
             self.save_study_edit();
-            self.toast_message = Some(("󰕌 Undo annotation".to_string(), std::time::Instant::now()));
+            self.toast_message = Some((" Undo annotation".to_string(), std::time::Instant::now()));
         }
     }
 
@@ -2427,7 +2427,7 @@ impl Lapis {
             self.textbox_epoch = self.textbox_epoch.wrapping_add(1);
             self.sketch.clear_focus();
             self.save_study_edit();
-            self.toast_message = Some(("󰑎 Redo annotation".to_string(), std::time::Instant::now()));
+            self.toast_message = Some((" Redo annotation".to_string(), std::time::Instant::now()));
         }
     }
     fn crop_image_edges(
@@ -2813,7 +2813,7 @@ impl Lapis {
             let color = action_icon_color(crop_resp.hovered());
             let icon =
                 ui.painter()
-                    .layout_no_wrap("󰆞".into(), egui::FontId::proportional(12.0), color);
+                    .layout_no_wrap("".into(), egui::FontId::proportional(12.0), color);
             ui.painter().galley(
                 crop_center - icon.mesh_bounds.center().to_vec2(),
                 icon,
@@ -3497,7 +3497,7 @@ mod tests {
             .shapes
             .iter()
             .find_map(|s| match &s.shape {
-                egui::Shape::Text(t) if t.galley.text() == "\u{f01be}" => {
+                egui::Shape::Text(t) if t.galley.text() == "\u{e0a4}" => {
                     Some(t.visual_bounding_rect().center())
                 }
                 _ => None,

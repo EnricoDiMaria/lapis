@@ -256,7 +256,7 @@ impl Lapis {
                 Ok(()) => {
                     self.recording_timeline = vec![(0, self.current_page)];
                 }
-                Err(e) => self.audio_toast(format!("󰅚 Mic error: {}", e)),
+                Err(e) => self.audio_toast(format!(" Mic error: {}", e)),
             }
         }
     }
@@ -301,14 +301,14 @@ impl Lapis {
                     .load_and_play(&out_wav, "Lecture".to_string(), 0);
                 self.preload_asr_model();
                 match playback {
-                    Ok(()) => self.audio_toast("󰄬 Lecture imported"),
+                    Ok(()) => self.audio_toast(" Lecture imported"),
                     Err(err) => self
                         .audio_toast(format!("Lecture imported. Playback could not start: {err}")),
                 }
             }
             Err(err) => {
                 let _ = std::fs::remove_file(&out_wav);
-                self.audio_toast(format!("󰅚 Lecture import failed: {err}"));
+                self.audio_toast(format!(" Lecture import failed: {err}"));
             }
         }
     }
@@ -502,7 +502,7 @@ impl Lapis {
 
                     // PLAY / PAUSE
                     if wav.is_some() {
-                        let icon = if playing { "󰏤" } else { "󰐊" };
+                        let icon = if playing { "" } else { "" };
 
                         let play_button = egui::Button::new(
                             egui::RichText::new(icon)
@@ -696,7 +696,7 @@ impl Lapis {
             ui.set_height(22.0);
             ui.spacing_mut().item_spacing.x = 4.0;
 
-            ui.label(egui::RichText::new("󰍬").size(11.5).color(accent));
+            ui.label(egui::RichText::new("").size(11.5).color(accent));
 
             if !ultra_narrow {
                 let hdr_text = if compact_title {
@@ -725,7 +725,7 @@ impl Lapis {
                 // 1. Voice memo recording button.
                 let fab_response = Self::audio_fab_button(
                     ui,
-                    if memo_is_recording { "■" } else { "󰍬" },
+                    if memo_is_recording { "■" } else { "" },
                     if memo_is_recording { error } else { accent },
                     elevated,
                     border,
@@ -823,7 +823,7 @@ impl Lapis {
                             let is_this_memo_playing =
                                 memo_is_loaded && self.memo_audio_engine.is_playing();
 
-                            let play_icon = if is_this_memo_playing { "󰏤" } else { "󰐊" };
+                            let play_icon = if is_this_memo_playing { "" } else { "" };
 
                             let play_button = egui::Button::new(
                                 egui::RichText::new(play_icon).size(10.5).color(primary),
@@ -966,7 +966,7 @@ impl Lapis {
                                         |menu| {
                                             menu.set_min_width(150.0);
 
-                                            if menu.button("󰑕 Rename").clicked() {
+                                            if menu.button(" Rename").clicked() {
                                                 to_start_rename = Some((
                                                     i,
                                                     memo.title
@@ -979,7 +979,7 @@ impl Lapis {
                                             if menu
                                                 .add_enabled(
                                                     !is_transcribing,
-                                                    egui::Button::new("󰗊 Transcribe"),
+                                                    egui::Button::new(" Transcribe"),
                                                 )
                                                 .clicked()
                                             {
@@ -988,14 +988,14 @@ impl Lapis {
                                                 menu.close();
                                             }
 
-                                            if menu.button("󰆐 Trim").clicked() {
+                                            if menu.button(" Trim").clicked() {
                                                 to_trim = Some((i, memo_duration));
                                                 menu.close();
                                             }
 
                                             if menu
                                                 .add(egui::Button::new(
-                                                    egui::RichText::new("󰆴 Delete").color(error),
+                                                    egui::RichText::new(" Delete").color(error),
                                                 ))
                                                 .clicked()
                                             {
@@ -1179,7 +1179,7 @@ impl Lapis {
 
                     // 1. Player controls and waveform.
                     ui.horizontal(|ui| {
-                        let play_icon = if is_playing { "󰏤" } else { "󰐊" };
+                        let play_icon = if is_playing { "" } else { "" };
                         let play_btn = egui::Button::new(
                             egui::RichText::new(play_icon)
                                 .size(16.0)
@@ -1378,18 +1378,18 @@ impl Lapis {
                         ui.toggle_value(
                             &mut self.audio_engine.follow_pdf,
                             if compact_controls {
-                                "󰁔"
+                                ""
                             } else {
-                                "󰁔 Sync"
+                                " Sync"
                             },
                         )
                         .on_hover_text("Automatically synchronize pages with audio");
 
                         if let Some(slide_ts) = self.audio_index.time_for_page(self.current_page) {
                             let jmp_txt = if ultra_narrow {
-                                "󰁨".to_string()
+                                "".to_string()
                             } else {
-                                format!("󰁨 {}", audio::format_ms(slide_ts))
+                                format!(" {}", audio::format_ms(slide_ts))
                             };
                             let jmp_btn = egui::Button::new(
                                 egui::RichText::new(jmp_txt)
@@ -1411,9 +1411,9 @@ impl Lapis {
                             }
                         } else {
                             let pin_txt = if compact_controls {
-                                "󰃀"
+                                ""
                             } else {
-                                "󰃀 Pin Page"
+                                " Pin Page"
                             };
                             if ui
                                 .add(
@@ -1440,7 +1440,7 @@ impl Lapis {
                         if ui
                             .add_enabled(
                                 !busy,
-                                crate::theme::selected_button("󰆐", trim_open, ui.visuals())
+                                crate::theme::selected_button("", trim_open, ui.visuals())
                                     .corner_radius(egui::CornerRadius::same(6)),
                             )
                             .on_hover_text("Trim lesson start/end")
@@ -1455,7 +1455,7 @@ impl Lapis {
                         if ui
                             .add_enabled(
                                 !busy && !self.audio_engine.is_recording(),
-                                egui::Button::new("󰖁").corner_radius(egui::CornerRadius::same(6)),
+                                egui::Button::new("").corner_radius(egui::CornerRadius::same(6)),
                             )
                             .on_hover_text("Remove silences and adjust timestamps")
                             .clicked()
@@ -1467,9 +1467,9 @@ impl Lapis {
                             .add_enabled(
                                 !busy && !self.audio_engine.is_recording(),
                                 egui::Button::new(if self.confirm_remove_lecture {
-                                    "󰆴 Confirm"
+                                    " Confirm"
                                 } else {
-                                    "󰆴"
+                                    ""
                                 })
                                 .corner_radius(egui::CornerRadius::same(6)),
                             )
@@ -1508,10 +1508,10 @@ impl Lapis {
                         let can_rec = is_rec || (!self.audio_engine.is_recording() && !busy);
                         let rec_lbl = if is_rec {
                             let txt = if ultra_narrow {
-                                "󰓛".to_string()
+                                "".to_string()
                             } else {
                                 format!(
-                                    "󰓛 {}",
+                                    " {}",
                                     audio::format_ms(self.audio_engine.recording_elapsed_ms())
                                 )
                             };
@@ -1519,7 +1519,7 @@ impl Lapis {
                                 .color(rgb(self.theme.error))
                                 .strong()
                         } else {
-                            egui::RichText::new("󰍬")
+                            egui::RichText::new("")
                         };
                         if ui
                             .add_enabled(
@@ -1540,7 +1540,7 @@ impl Lapis {
                         if ui
                             .add_enabled(
                                 !self.audio_engine.is_recording() && !busy,
-                                egui::Button::new("󰈦").corner_radius(egui::CornerRadius::same(6)),
+                                egui::Button::new("").corner_radius(egui::CornerRadius::same(6)),
                             )
                             .on_hover_text("Replace with audio/video file (mp4, mkv, mp3, wav...)")
                             .clicked()
@@ -1550,9 +1550,9 @@ impl Lapis {
 
                         if !busy {
                             let tx_label = if compact_controls {
-                                "󰗊"
+                                ""
                             } else {
-                                "󰗊 Transcribe"
+                                " Transcribe"
                             };
 
                             let tx_btn = egui::Button::new(
@@ -1579,9 +1579,9 @@ impl Lapis {
                             }
                             let has_tx = !self.audio_index.segments.is_empty();
                             let al_label = if compact_controls {
-                                "󰌷"
+                                ""
                             } else {
-                                "󰌷 Align"
+                                " Align"
                             };
                             if ui
                                 .add_enabled(
@@ -1632,7 +1632,7 @@ impl Lapis {
                                         );
                                     }
                                     if ui
-                                        .small_button("󰅖")
+                                        .small_button("")
                                         .on_hover_text("Cancel (retains partial transcription)")
                                         .clicked()
                                     {
@@ -1657,9 +1657,9 @@ impl Lapis {
                             }
                         } else {
                             let record = if compact {
-                                "󰍬"
+                                ""
                             } else {
-                                "󰍬 Record Lesson"
+                                " Record Lesson"
                             };
 
                             if ui
@@ -1674,9 +1674,9 @@ impl Lapis {
                             }
 
                             let import = if compact {
-                                "󰈦"
+                                ""
                             } else {
-                                "󰈦 Import Audio / Video"
+                                " Import Audio / Video"
                             };
 
                             if ui
@@ -1708,20 +1708,20 @@ impl Lapis {
 
                     let title = if tiny_tx {
                         if self.transcript_all {
-                            "󰗊".to_string()
+                            "".to_string()
                         } else {
                             format!("P.{}", self.current_page)
                         }
                     } else if compact_tx {
                         if self.transcript_all {
-                            "󰗊 ALL".to_string()
+                            " ALL".to_string()
                         } else {
-                            format!("󰗊 P.{}", self.current_page)
+                            format!(" P.{}", self.current_page)
                         }
                     } else if self.transcript_all {
-                        "󰗊 Full Transcript".to_string()
+                        " Full Transcript".to_string()
                     } else {
-                        format!("󰗊 Page {} Transcript", self.current_page)
+                        format!(" Page {} Transcript", self.current_page)
                     };
 
                     ui.horizontal_wrapped(|ui| {
@@ -1734,7 +1734,7 @@ impl Lapis {
                                 .color(rgb(self.theme.fg_primary)),
                         );
 
-                        let note_label = if compact_tx { "󰈙" } else { "󰈙 +Note" };
+                        let note_label = if compact_tx { "" } else { " +Note" };
 
                         let note_btn = egui::Button::new(
                             egui::RichText::new(note_label)
@@ -1763,10 +1763,10 @@ impl Lapis {
                                 if !self.current_note.is_empty() {
                                     self.current_note.push_str("\n\n");
                                 }
-                                self.current_note.push_str("### 󰗊 Lecture Transcript\n");
+                                self.current_note.push_str("###  Lecture Transcript\n");
                                 self.current_note.push_str(&lines.join("\n"));
                                 self.sync_and_save();
-                                self.audio_toast("󰄬 Transcription added to the notes");
+                                self.audio_toast(" Transcription added to the notes");
                             }
                         }
 
@@ -1995,11 +1995,11 @@ impl Lapis {
         let glyph = if is_rec {
             "●"
         } else if playing && has_wav {
-            "󰏤"
+            ""
         } else if has_wav {
-            "󰕾"
+            ""
         } else {
-            "󰋋"
+            ""
         };
 
         let active = self.audio_dock_open || is_rec || playing;
@@ -2082,7 +2082,7 @@ impl Lapis {
 
                         if Self::audio_fab_button(
                             ui,
-                            if is_rec_memo { "■" } else { "󰍬" },
+                            if is_rec_memo { "■" } else { "" },
                             accent,
                             rgb(self.theme.bg_elevated),
                             rgb(self.theme.border),
@@ -2223,8 +2223,8 @@ impl Lapis {
                 let (full_title, short_title, max_dur_ms, target_wav) = match self.trim_memo_target
                 {
                     None => (
-                        "󰆐 Trim Lecture".to_string(),
-                        "󰆐 Trim".to_string(),
+                        " Trim Lecture".to_string(),
+                        " Trim".to_string(),
                         self.audio_index.lecture_duration_ms.max(1),
                         self.audio_index
                             .lecture_wav
@@ -2241,8 +2241,8 @@ impl Lapis {
                                     .filter(|t| !t.trim().is_empty())
                                     .unwrap_or(&m.id);
                                 (
-                                    format!("󰆐 Trim {} (p.{})", name, p),
-                                    "󰆐 Trim".to_string(),
+                                    format!(" Trim {} (p.{})", name, p),
+                                    " Trim".to_string(),
                                     m.duration_ms.max(1),
                                     Some(media_dir.join(&m.filename)),
                                 )
@@ -2285,7 +2285,7 @@ impl Lapis {
                             if ultra_narrow {
                                 left_ui.add(
                                     egui::Label::new(
-                                        egui::RichText::new(format!("󰆐 {}", kept_str))
+                                        egui::RichText::new(format!(" {}", kept_str))
                                             .strong()
                                             .monospace()
                                             .size(10.5)
@@ -2327,7 +2327,7 @@ impl Lapis {
 
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                         if ui
-                            .small_button("󰅖")
+                            .small_button("")
                             .on_hover_text("Close trimmer without cutting")
                             .clicked()
                         {
@@ -2497,7 +2497,7 @@ impl Lapis {
                         self.trim_start_ms = (start_sec * 1000.0) as u64;
                     }
                     if ui
-                        .small_button("[󰁨")
+                        .small_button("[")
                         .on_hover_text("Set Start point to current playhead")
                         .clicked()
                     {
@@ -2523,14 +2523,14 @@ impl Lapis {
                         self.trim_end_ms = (end_sec * 1000.0) as u64;
                     }
                     if ui
-                        .small_button("󰁨]")
+                        .small_button("]")
                         .on_hover_text("Set End point to current playhead")
                         .clicked()
                     {
                         self.trim_end_ms = cur_pos.max(self.trim_start_ms + 200).min(max_dur_ms);
                     }
 
-                    let preview_lbl = if compact { "󰐊" } else { "󰐊 Preview" };
+                    let preview_lbl = if compact { "" } else { " Preview" };
                     if ui
                         .small_button(preview_lbl)
                         .on_hover_text("Preview audio from the selected Start point")
@@ -2546,11 +2546,11 @@ impl Lapis {
                     }
 
                     let cut_lbl = if ultra_narrow {
-                        "󰆐"
+                        ""
                     } else if compact {
-                        "󰆐 Cut"
+                        " Cut"
                     } else {
-                        "󰆐 Apply Cut"
+                        " Apply Cut"
                     };
 
                     let cut_btn = egui::Button::new(
@@ -2601,7 +2601,7 @@ impl Lapis {
                     self.audio_toast(format!("Silence removed. Playback could not start: {err}"));
                 } else {
                     self.audio_toast(format!(
-                        "󰄬 Removed {}s of silence",
+                        " Removed {}s of silence",
                         before.saturating_sub(after) / 1000
                     ));
                 }
@@ -2672,7 +2672,7 @@ impl Lapis {
                 {
                     self.audio_toast(format!("Audio trimmed. Playback could not start: {err}"));
                 } else {
-                    self.audio_toast(format!("󰄬 Audio trimmed ({})", audio::format_ms(duration)));
+                    self.audio_toast(format!(" Audio trimmed ({})", audio::format_ms(duration)));
                 }
             }
             Err(err) => {
@@ -2768,7 +2768,7 @@ impl Lapis {
                 });
 
             if ui
-                .small_button("󰐕")
+                .small_button("")
                 .on_hover_text("Add another lecture")
                 .clicked()
             {
@@ -2808,7 +2808,7 @@ impl Lapis {
             .inner_margin(egui::Margin::symmetric(8, 8))
             .show(ui, |ui| {
                 ui.label(
-                    egui::RichText::new("󰌷 Align transcript to pages")
+                    egui::RichText::new(" Align transcript to pages")
                         .strong()
                         .size(11.5),
                 );
@@ -2854,7 +2854,7 @@ impl Lapis {
             self.audio_index.timeline_is_live = true;
             self.transcript_all = false;
             self.audio_index.save(&self.pdf_path);
-            self.audio_toast("󰄬 Assigned segment pages from pins");
+            self.audio_toast(" Assigned segment pages from pins");
         }
         if close {
             self.show_align_panel = false;
@@ -2910,7 +2910,7 @@ impl Lapis {
         }
         let (lo, hi) = (self.align_from.max(1), self.align_to.min(self.total_pages));
         if lo > hi {
-            self.audio_toast("󰅚 Invalid page range");
+            self.audio_toast(" Invalid page range");
             return;
         }
         self.is_transcribing = true; // riusa il flag "busy" del dock
@@ -2973,7 +2973,7 @@ impl Lapis {
 
         self.is_transcribing = true;
         self.asr_progress = None;
-        self.audio_toast("󱑚 Transcribing voice memo...");
+        self.audio_toast(" Transcribing voice memo...");
 
         let (tx, cancel) = self.new_asr_job();
         let w_ctx = ctx.clone();

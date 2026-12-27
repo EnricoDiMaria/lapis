@@ -163,14 +163,14 @@ impl Lapis {
                         // --- HEADER ---
                         ui.horizontal(|ui| {
                             ui.label(
-                                egui::RichText::new("󰒓  Advanced Settings")
+                                egui::RichText::new("  Advanced Settings")
                                     .size(17.0)
                                     .strong(),
                             );
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.button("󰅖 Close").clicked() {
+                                    if ui.button(" Close").clicked() {
                                         self.show_settings = false;
                                     }
                                 },
@@ -204,13 +204,13 @@ impl Lapis {
                                             .auto_shrink([false, false])
                                             .show(ui, |ui| {
                                                 let tabs = [
-                                                    (SettingsTab::AppearanceAndTheme, "󰔎  Appearance"),
-                                                    (SettingsTab::StudyAndTools, "󰏫  Tools & Study"),
-                                                    (SettingsTab::Workspace, "󰕮  Workspace"),
-                                                    (SettingsTab::Shortcuts, "󰌌  Keybindings"),
-                                                    (SettingsTab::SystemAndData, "󰚥  Export & PDF"),
-                                                    (SettingsTab::Storage, "󰋊  Storage & Data"),
-                                                    (SettingsTab::Dictionaries, "󰗊  Dictionaries"),
+                                                    (SettingsTab::AppearanceAndTheme, "  Appearance"),
+                                                    (SettingsTab::StudyAndTools, "  Tools & Study"),
+                                                    (SettingsTab::Workspace, "  Workspace"),
+                                                    (SettingsTab::Shortcuts, "  Keybindings"),
+                                                    (SettingsTab::SystemAndData, "  Export & PDF"),
+                                                    (SettingsTab::Storage, "  Storage & Data"),
+                                                    (SettingsTab::Dictionaries, "  Dictionaries"),
                                                 ];
 
                                                 for (tab, label) in tabs {
@@ -229,7 +229,7 @@ impl Lapis {
                                             });
 
                                         let btn = crate::theme::selected_button(
-                                            egui::RichText::new("󰋼  Credits").size(13.0),
+                                            egui::RichText::new("  Credits").size(13.0),
                                             self.settings_tab == SettingsTab::Credits,
                                             ui.visuals(),
                                         )
@@ -324,8 +324,8 @@ impl Lapis {
                                                                 ui,
                                                                 &mut layout,
                                                                 &[
-                                                                    (state::ToolsLayoutMode::SubTopbar, "󰕮  Horizontal"),
-                                                                    (state::ToolsLayoutMode::VerticalRail, "󰍜  Vertical Rail"),
+                                                                    (state::ToolsLayoutMode::SubTopbar, "  Horizontal"),
+                                                                    (state::ToolsLayoutMode::VerticalRail, "  Vertical Rail"),
                                                                 ],
                                                                 150.0,
                                                             ) {
@@ -447,7 +447,7 @@ impl Lapis {
                                                             ui.add_space(4.0);
                                                             ui.horizontal_wrapped(|ui| {
                                                                 if ui
-                                                                    .button("󰝤  Cover All Tapes (Quiz Mode)")
+                                                                    .button("  Cover All Tapes (Quiz Mode)")
                                                                     .on_hover_text("Hide all revealed occlusion tapes across the PDF")
                                                                     .clicked()
                                                                 {
@@ -455,7 +455,7 @@ impl Lapis {
                                                                 }
 
                                                                 if ui
-                                                                    .button("󰈈  Reveal All Tapes")
+                                                                    .button("  Reveal All Tapes")
                                                                     .on_hover_text("Temporarily uncover all occlusion tapes in the document")
                                                                     .clicked()
                                                                 {
@@ -491,11 +491,11 @@ impl Lapis {
                                                                 settings_dirty = true;
                                                             }
                                                             ui.horizontal_wrapped(|ui| {
-                                                                if ui.button("󰘸 Open Flashcards Modal").clicked() {
+                                                                if ui.button(" Open Flashcards Modal").clicked() {
                                                                     self.toggle_flashcards_modal();
                                                                 }
 
-                                                                if ui.button("󰈇 Export Anki Deck (.tsv)").clicked() {
+                                                                if ui.button(" Export Anki Deck (.tsv)").clicked() {
                                                                     self.export_anki_dialog(ui.ctx());
                                                                 }
                                                             });
@@ -812,36 +812,67 @@ impl Lapis {
                                                                 }
                                                             });
 
-                                                            settings_subheading(ui, "Custom notes font");
-                                                            let font_label = self
-                                                                .app_state
-                                                                .settings
-                                                                .custom_font_path
-                                                                .as_ref()
-                                                                .and_then(|p| p.file_name())
-                                                                .and_then(|s| s.to_str())
-                                                                .unwrap_or("Default font");
-                                                            ui.weak(format!("Active font: {}", font_label));
-                                                            ui.add_space(4.0);
+                                                            settings_subheading(ui, "Interface text size");
+                                                            let mut size_changed = false;
                                                             ui.horizontal_wrapped(|ui| {
-                                                                if ui.button("󰛖  Load Font (.ttf/.otf)...").clicked()
-                                                                    && let Some(path) = rfd::FileDialog::new()
-                                                                        .add_filter("Font Files", &["ttf", "otf"])
-                                                                        .pick_file()
-                                                                {
-                                                                    self.app_state.settings.custom_font_path = Some(path);
-                                                                    self.apply_custom_font(ui.ctx());
-                                                                    settings_dirty = true;
-                                                                }
-
-                                                                if self.app_state.settings.custom_font_path.is_some()
-                                                                    && ui.button("Reset Font").clicked()
-                                                                {
-                                                                    self.app_state.settings.custom_font_path = None;
-                                                                    self.apply_custom_font(ui.ctx());
-                                                                    settings_dirty = true;
+                                                                for scale in crate::fonts::UI_SCALES {
+                                                                    size_changed |= ui
+                                                                        .selectable_value(
+                                                                            &mut self.app_state.settings.ui_font_scale,
+                                                                            scale,
+                                                                            format!("{:.0} %", scale * 100.0),
+                                                                        )
+                                                                        .changed();
                                                                 }
                                                             });
+                                                            if size_changed {
+                                                                self.apply_fonts(ui.ctx());
+                                                                settings_dirty = true;
+                                                            }
+                                                            ui.add_space(8.0);
+                                                            settings_subheading(ui, "Fonts");
+                                                            let mut fonts_changed = false;
+                                                            for (label, bundled, is_notes) in [
+                                                                ("Interface font", "Inter", false),
+                                                                ("Notes and editor font", "Literata", true),
+                                                            ] {
+                                                                let settings = &mut self.app_state.settings;
+                                                                let path = if is_notes {
+                                                                    &mut settings.notes_font_path
+                                                                } else {
+                                                                    &mut settings.custom_font_path
+                                                                };
+                                                                let name = path
+                                                                    .as_ref()
+                                                                    .and_then(|p| p.file_name())
+                                                                    .map_or_else(|| format!("{bundled} (built in)"), |n| n.to_string_lossy().into_owned());
+                                                                ui.label(label);
+                                                                ui.weak(name);
+                                                                ui.horizontal_wrapped(|ui| {
+                                                                    if ui.button("Load font (.ttf/.otf)...").clicked()
+                                                                        && let Some(file) = rfd::FileDialog::new()
+                                                                            .add_filter("Font Files", &["ttf", "otf"])
+                                                                            .pick_file()
+                                                                    {
+                                                                        if crate::fonts::is_usable(&file) {
+                                                                            *path = Some(file);
+                                                                            fonts_changed = true;
+                                                                        } else {
+                                                                            self.toast_message =
+                                                                                Some(("This file is not a usable font".into(), std::time::Instant::now()));
+                                                                        }
+                                                                    }
+                                                                    if path.is_some() && ui.button("Reset").clicked() {
+                                                                        *path = None;
+                                                                        fonts_changed = true;
+                                                                    }
+                                                                });
+                                                                ui.add_space(4.0);
+                                                            }
+                                                            if fonts_changed {
+                                                                self.apply_fonts(ui.ctx());
+                                                                settings_dirty = true;
+                                                            }
                                                         });
                                                     }
 
@@ -910,7 +941,7 @@ impl Lapis {
                                                                         .map(|(l, _)| *l);
 
                                                                     let text = if is_rebinding {
-                                                                        "󰌌  Press keys…  (Esc to cancel)".to_string()
+                                                                        "  Press keys…  (Esc to cancel)".to_string()
                                                                     } else {
                                                                         binding.format_label()
                                                                     };
@@ -927,7 +958,7 @@ impl Lapis {
                                                                         }
                                                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                                             if let Some(def) = &default {
-                                                                                if ui.add_enabled(*binding != *def, egui::Button::new("󰑐").small())
+                                                                                if ui.add_enabled(*binding != *def, egui::Button::new("").small())
                                                                                     .on_hover_text("Reset to default and enable").clicked()
                                                                                 {
                                                                                     *binding = def.clone();
@@ -971,7 +1002,7 @@ impl Lapis {
                                                         }
 
                                                         ui.add_space(8.0);
-                                                        if ui.button("󰑐  Reset All Shortcuts to Default").clicked() {
+                                                        if ui.button("  Reset All Shortcuts to Default").clicked() {
                                                             *cfg = ShortcutsConfig::default();
                                                             self.rebinding_action = None;
                                                             settings_dirty = true;
@@ -1012,14 +1043,14 @@ impl Lapis {
 
                                                         settings_section(ui, "Current document", "Save the open PDF.", |ui| {
                                                             ui.horizontal_wrapped(|ui| {
-                                                                if ui.button("󰇚  Download Original PDF").clicked() {
+                                                                if ui.button("  Download Original PDF").clicked() {
                                                                     self.prompt_download_original_pdf(ui.ctx());
                                                                 }
                                                                 let export_label = if self.is_exporting {
-                                                                    "󱑚  Exporting...".to_string()
+                                                                    "  Exporting...".to_string()
                                                                 } else {
                                                                     format!(
-                                                                        "󰚥  Export PDF ({})",
+                                                                        "  Export PDF ({})",
                                                                         self.app_state.export_settings.content.short_label()
                                                                     )
                                                                 };
@@ -1096,7 +1127,7 @@ impl Lapis {
 
                                                             ui.add_space(8.0);
 
-                                                            if ui.button("󰑐  Restore Export Defaults").clicked() {
+                                                            if ui.button("  Restore Export Defaults").clicked() {
                                                                 *cfg = state::ExportSettings::default();
                                                                 export_changed = true;
                                                             }
@@ -1162,7 +1193,7 @@ impl Lapis {
                                                                 human_size(total),
                                                                 human_size(audio_total)
                                                             ));
-                                                            if ui.button("󰑐 Refresh").clicked() {
+                                                            if ui.button(" Refresh").clicked() {
                                                                 ui.data_mut(|d| d.remove::<Vec<StorageEntry>>(cache_id));
                                                             }
                                                         });
@@ -1175,7 +1206,7 @@ impl Lapis {
                                                                     &mut confirm,
                                                                     "orphans".to_string(),
                                                                     &format!(
-                                                                        "󰆴 Clean {} orphan(s) · {}",
+                                                                        " Clean {} orphan(s) · {}",
                                                                         orphan_count,
                                                                         human_size(orphan_bytes)
                                                                     ),
@@ -1299,7 +1330,7 @@ impl Lapis {
                                                                                     ui,
                                                                                     &mut confirm,
                                                                                     format!("clear:{}", en.id),
-                                                                                    "󰆴 Notes",
+                                                                                    " Notes",
                                                                                     if is_open {
                                                                                         busy
                                                                                     } else {
@@ -1315,7 +1346,7 @@ impl Lapis {
                                                                                         ui,
                                                                                         &mut confirm,
                                                                                         format!("lec:{}", en.id),
-                                                                                        "󰆴 Lecture audio",
+                                                                                        " Lecture audio",
                                                                                         if is_open {
                                                                                             busy
                                                                                         } else {
@@ -1332,7 +1363,7 @@ impl Lapis {
                                                                                         ui,
                                                                                         &mut confirm,
                                                                                         format!("memo:{}", en.id),
-                                                                                        "󰆴 Voice memos",
+                                                                                        " Voice memos",
                                                                                         if is_open {
                                                                                             busy
                                                                                         } else {
@@ -1349,7 +1380,7 @@ impl Lapis {
                                                                                         ui,
                                                                                         &mut confirm,
                                                                                         format!("orig:{}", en.id),
-                                                                                        "󰆴 Original copy",
+                                                                                        " Original copy",
                                                                                         "Deletes the hidden .orig copy. 'Download Original PDF' will then return the current (modified) PDF.",
                                                                                         true,
                                                                                     )
@@ -1360,7 +1391,7 @@ impl Lapis {
                                                                                 ui,
                                                                                 &mut confirm,
                                                                                 format!("left:{}", en.id),
-                                                                                "󰆴 Delete leftovers",
+                                                                                " Delete leftovers",
                                                                                 "Deletes the notes backup, the audio and the .orig copy of this document",
                                                                                 true,
                                                                             ) {
@@ -1375,7 +1406,7 @@ impl Lapis {
                                                         });
 
                                                         settings_section(ui, "PDF revision history", "Rebuild the current PDF to remove historical Lapis incremental updates. Keeps a copy of the original alongside the PDF. Signed and encrypted PDFs are not supported.", |ui| {
-                                                        if ui.add_enabled(self.has_pdf() && self.pdf_save_job.is_none() && self.queued_pdf_save.is_none() && self.pdf_save_failure.is_none(), egui::Button::new("󰐻  Compact Lapis PDF history..."))
+                                                        if ui.add_enabled(self.has_pdf() && self.pdf_save_job.is_none() && self.queued_pdf_save.is_none() && self.pdf_save_failure.is_none(), egui::Button::new("  Compact Lapis PDF history..."))
                                                             .on_hover_text("Compact the current PDF (may rewrite external PDF revision history)")
                                                             .clicked()
                                                         {
@@ -1391,7 +1422,7 @@ impl Lapis {
                                                             ));
                                                             self.toast_message = Some((
                                                                 match result {
-                                                                    Ok(()) => "󰄬 PDF history compacted (backup preserved)".to_string(),
+                                                                    Ok(()) => " PDF history compacted (backup preserved)".to_string(),
                                                                     Err(err) if notes::is_external_modification(&err) => {
                                                                         match self.merge_external_into_model() {
                                                                             Ok(()) => "PDF changed outside Lapis; its annotations were merged. Compact again to continue".to_string(),
@@ -1411,7 +1442,7 @@ ui.horizontal_wrapped(|ui| {
                                                                 ui,
                                                                 &mut confirm,
                                                                 "stretch".to_string(),
-                                                                "󰆴 Clear playback-speed cache",
+                                                                " Clear playback-speed cache",
                                                                 "Safe: files are regenerated the next time you play at that speed",
                                                                 stretch_size > 0,
                                                             ) {
@@ -1445,7 +1476,7 @@ let state_path = crate::state::AppState::config_path();
                                                                 ui,
                                                                 &mut confirm,
                                                                 "recent".to_string(),
-                                                                "󰆴 Clear recent files list",
+                                                                " Clear recent files list",
                                                                 "Also forgets last page, zoom and bookmarks of every recent file. Notes and audio are not touched.",
                                                                 !self.app_state.recent_files.is_empty(),
                                                             ) {
@@ -1468,8 +1499,8 @@ let state_path = crate::state::AppState::config_path();
                                                         if let Some(act) = action {
                                                             let report = |what: &str, name: &str, r: std::io::Result<()>| -> String {
                                                                 match r {
-                                                                    Ok(_) => format!("󰄬 {} {}", what, name),
-                                                                    Err(e) => format!("󰅚 Error: {}", e),
+                                                                    Ok(_) => format!(" {} {}", what, name),
+                                                                    Err(e) => format!(" Error: {}", e),
                                                                 }
                                                             };
 
@@ -1527,16 +1558,16 @@ let state_path = crate::state::AppState::config_path();
                                                                             freed += en.total();
                                                                         }
                                                                     }
-                                                                    format!("󰄬 Cleaned {} orphan(s), freed {}", ok, human_size(freed))
+                                                                    format!(" Cleaned {} orphan(s), freed {}", ok, human_size(freed))
                                                                 }
                                                                 StorageAction::ClearStretchCache => {
                                                                     let freed = stretch_size;
                                                                     match std::fs::remove_dir_all(stretch_cache_dir()) {
-                                                                        Ok(_) => format!("󰄬 Cleared cache, freed {}", human_size(freed)),
+                                                                        Ok(_) => format!(" Cleared cache, freed {}", human_size(freed)),
                                                                         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-                                                                            "󰄬 Cache already empty".to_string()
+                                                                            " Cache already empty".to_string()
                                                                         }
-                                                                        Err(e) => format!("󰅚 Error: {}", e),
+                                                                        Err(e) => format!(" Error: {}", e),
                                                                     }
                                                                 }
                                                                 StorageAction::ClearRecent => {
@@ -1544,7 +1575,7 @@ let state_path = crate::state::AppState::config_path();
                                                                     // Lets the open document join the list again.
                                                                     self.saved_record = None;
                                                                     settings_dirty = true;
-                                                                    "󰄬 Recent files list cleared".to_string()
+                                                                    " Recent files list cleared".to_string()
                                                                 }
                                                             };
                                                             self.toast_message = Some((msg, std::time::Instant::now()));
@@ -1716,7 +1747,7 @@ let state_path = crate::state::AppState::config_path();
                                                                                 ui,
                                                                                 &mut confirm,
                                                                                 format!("dict:{}", p.display()),
-                                                                                "󰆴 Remove",
+                                                                                " Remove",
                                                                                 "Removes it from the list. If the copy lives in the app's dictionaries folder it is deleted too.",
                                                                                 true,
                                                                             ) {
@@ -1733,7 +1764,7 @@ let state_path = crate::state::AppState::config_path();
                                                         }
 
                                                         ui.add_space(4.0);
-                                                        if ui.button("󰐕  Add dictionary...").clicked() {
+                                                        if ui.button("  Add dictionary...").clicked() {
                                                             self.dialogs.open(
                                                                 ui.ctx(),
                                                                 DialogKind::AddDictionary,
@@ -1756,7 +1787,7 @@ let state_path = crate::state::AppState::config_path();
                                                             self.rebuild_spellchecker();
                                                             settings_dirty = true;
                                                             self.toast_message = Some((
-                                                                "󰄬 Dictionary removed".to_string(),
+                                                                " Dictionary removed".to_string(),
                                                                 std::time::Instant::now(),
                                                             ));
                                                         }
@@ -1827,7 +1858,7 @@ let state_path = crate::state::AppState::config_path();
                                                                     ui,
                                                                     &mut confirm,
                                                                     "user_words".to_string(),
-                                                                    "󰆴 Clear all custom words",
+                                                                    " Clear all custom words",
                                                                     "Deletes your personal word list",
                                                                     true,
                                                                 ) {

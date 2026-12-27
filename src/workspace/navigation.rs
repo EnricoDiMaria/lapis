@@ -489,7 +489,7 @@ impl Lapis {
             // Prevent hiding every single page in the document
             if self.hidden_pages.len() + 1 >= self.total_pages as usize {
                 self.toast_message = Some((
-                    "󰅚 Cannot hide all pages".to_string(),
+                    " Cannot hide all pages".to_string(),
                     std::time::Instant::now(),
                 ));
                 return;

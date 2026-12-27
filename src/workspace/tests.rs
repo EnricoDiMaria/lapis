@@ -1249,6 +1249,7 @@ mod touch_pan_page_view_tests {
         time: f64,
         /// Pointer shape asked for by the last frame.
         cursor: egui::CursorIcon,
+        shapes: Vec<egui::epaint::ClippedShape>,
     }
 
     impl View {
@@ -1261,7 +1262,7 @@ mod touch_pan_page_view_tests {
                 Some(pdf),
             );
             app.annotation_tool = AnnotationTool::Cursor;
-            let mut view = Self { ctx, app, frame: eframe::Frame::_new_kittest(), time: 0.0, cursor: Default::default() };
+            let mut view = Self { ctx, app, frame: eframe::Frame::_new_kittest(), time: 0.0, cursor: Default::default(), shapes: Vec::new() };
             for _ in 0..4 {
                 view.draw(vec![]);
             }
@@ -1282,6 +1283,7 @@ mod touch_pan_page_view_tests {
             let mut out = self.ctx.run_ui(raw, |ui| eframe::App::ui(app, ui, frame));
             out.textures_delta.clear();
             self.cursor = out.platform_output.cursor_icon;
+            self.shapes = out.shapes;
         }
 
         /// Draws until the viewer has a sharp render of `page` (rendered by a worker thread).
@@ -1458,6 +1460,72 @@ mod touch_pan_page_view_tests {
             let back = place(&view);
             assert!((back - before).abs() < 0.03, "{mode:?} F then W: {before} -> {back}");
         }
+    }
+
+    /// Icons alone in a button that are not in its middle: (icon, offset, button).
+    fn off_center_icons(view: &View) -> Vec<String> {
+        fn walk<'a>(shape: &'a egui::Shape, out: &mut Vec<&'a egui::Shape>) {
+            match shape {
+                egui::Shape::Vec(list) => list.iter().for_each(|s| walk(s, out)),
+                other => out.push(other),
+            }
+        }
+        let mut shapes = Vec::new();
+        view.shapes.iter().for_each(|c| walk(&c.shape, &mut shapes));
+        let buttons: Vec<egui::Rect> = shapes
+            .iter()
+            .filter_map(|s| match s {
+                egui::Shape::Rect(r) if r.rect.width() < 70.0 && r.rect.height() < 50.0 => {
+                    Some(r.rect)
+                }
+                _ => None,
+            })
+            .collect();
+        let mut off = Vec::new();
+        for shape in &shapes {
+            let egui::Shape::Text(text) = shape else {
+                continue;
+            };
+            let label = text.galley.text().trim();
+            let icon = |c: char| ('\u{E000}'..='\u{F8FF}').contains(&c);
+            if label.chars().count() == 0 || !label.chars().all(icon) || label.chars().count() > 1 {
+                continue;
+            }
+            let glyph = text.visual_bounding_rect();
+            let button = buttons
+                .iter()
+                .filter(|b| b.expand(1.0).contains_rect(glyph) && b.width() >= 16.0)
+                .min_by(|a, b| a.area().total_cmp(&b.area()));
+            if let Some(button) = button {
+                let d = glyph.center() - button.center();
+                if d.x.abs() > 1.5 || d.y.abs() > 2.0 {
+                    let code = label.chars().next().unwrap() as u32;
+                    off.push(format!("U+{code:04X} {d:?} in {button:?}"));
+                }
+            }
+        }
+        off
+    }
+
+    #[test]
+    fn icons_sit_in_the_middle_of_their_buttons() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(icons_sit_in_the_middle_of_their_buttons);
+        let mut view = View::new(&root, 3);
+        view.app.show_tools_rail = true;
+        view.app.show_notes = true;
+        let mut off = Vec::new();
+        for mode in [NoteMode::Edit, NoteMode::Sketch] {
+            view.app.note_mode = mode;
+            view.settle();
+            off.extend(off_center_icons(&view));
+        }
+        view.app.close_pdf();
+        view.settle();
+        off.extend(off_center_icons(&view));
+        off.sort();
+        off.dedup();
+        assert!(off.is_empty(), "{}", off.join("\n"));
     }
 
     #[test]

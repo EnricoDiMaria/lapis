@@ -694,7 +694,7 @@ impl Selector {
                     p,
                     AnnotationTool::Select,
                     Color32::WHITE,
-                    "󰒅",
+                    "",
                 );
             }
         }
@@ -706,10 +706,10 @@ impl Selector {
         let mut chosen = None;
         resp.context_menu(|ui| {
             for (command, label, enabled) in [
-                (Command::Copy, "󰆏  Copy", has),
-                (Command::Cut, "󰆐  Cut", has),
-                (Command::Paste, "󰆒  Paste", can_paste),
-                (Command::Delete, "󰆴  Delete", has),
+                (Command::Copy, "  Copy", has),
+                (Command::Cut, "  Cut", has),
+                (Command::Paste, "  Paste", can_paste),
+                (Command::Delete, "  Delete", has),
             ] {
                 if ui.add_enabled(enabled, egui::Button::new(label)).clicked() {
                     chosen = Some(command);

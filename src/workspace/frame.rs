@@ -222,11 +222,11 @@ impl eframe::App for Lapis {
                 Ok(path) => {
                     let name = path.file_name().unwrap_or_default().to_string_lossy();
                     self.toast_message =
-                        Some((format!("󰄬 Exported: {}", name), std::time::Instant::now()));
+                        Some((format!(" Exported: {}", name), std::time::Instant::now()));
                 }
                 Err(err) => {
                     self.toast_message = Some((
-                        format!("󰅚 Export error: {}", err),
+                        format!(" Export error: {}", err),
                         std::time::Instant::now(),
                     ));
                 }
@@ -253,7 +253,7 @@ impl eframe::App for Lapis {
                             self.transcript_all = true;
                         }
                         self.report_audio_index_result(format!(
-                            "󰄬 Transcribed {n} segments. Use Align to map them to pages"
+                            " Transcribed {n} segments. Use Align to map them to pages"
                         ));
                     } else {
                         self.asr_progress = Some((done_ms, total_ms));
@@ -272,7 +272,7 @@ impl eframe::App for Lapis {
                     self.audio_index.page_range = Some(range);
                     self.transcript_all = false;
                     self.report_audio_index_result(format!(
-                        "󰄬 Aligned {n} segments to pages {}–{}",
+                        " Aligned {n} segments to pages {}–{}",
                         range.0, range.1
                     ));
                 }
@@ -280,14 +280,14 @@ impl eframe::App for Lapis {
                     self.is_transcribing = false;
                     self.asr_progress = None;
                     if self.audio_index.set_memo_transcript(&filename, text) {
-                        self.report_audio_index_result("󰄬 Voice memo transcribed!");
+                        self.report_audio_index_result(" Voice memo transcribed!");
                     }
                 }
                 audio::AsrJobResult::Cancelled => {
                     self.is_transcribing = false;
                     self.asr_progress = None;
                     self.report_audio_index_result(
-                        "󰅖 Transcription cancelled (partial transcript kept)",
+                        " Transcription cancelled (partial transcript kept)",
                     );
                 }
                 audio::AsrJobResult::Error(err) => {
@@ -295,10 +295,10 @@ impl eframe::App for Lapis {
                     self.asr_progress = None;
                     if self.audio_index_pending {
                         self.report_audio_index_result(format!(
-                            "󰅚 Transcription: {err} (partial transcript kept)"
+                            " Transcription: {err} (partial transcript kept)"
                         ));
                     } else {
-                        self.audio_toast(format!("󰅚 Transcription: {err}"));
+                        self.audio_toast(format!(" Transcription: {err}"));
                     }
                 }
             }
@@ -821,8 +821,8 @@ impl eframe::App for Lapis {
                     ui.set_height(bar_h);
 
                     if stage < 5 {
-                        let toc_arrow = if self.show_toc { "" } else { "" };
-                        let toc_btn = crate::theme::selected_button(format!(" {toc_arrow}"), self.show_toc, ui.visuals())
+                        let toc_arrow = if self.show_toc { "" } else { "" };
+                        let toc_btn = crate::theme::selected_button(format!(" {toc_arrow}"), self.show_toc, ui.visuals())
                             .min_size(egui::vec2(44.0, bar_h));
                         if ui.add(toc_btn)
                             .on_hover_text(self.app_state.shortcuts.toggle_outline.hint("Toggle Outline"))
@@ -832,7 +832,7 @@ impl eframe::App for Lapis {
                         }
                         ui.separator();
 
-                        if stage < 3 && centered_icon_button(ui, "󰍴", sq_btn, self.sz(14.0), false)
+                        if stage < 3 && centered_icon_button(ui, "", sq_btn, self.sz(14.0), false)
                             .on_hover_text("Zoom Out [Ctrl+-]")
                             .clicked()
                         {
@@ -840,7 +840,7 @@ impl eframe::App for Lapis {
                             self.zoom_scale = (self.zoom_scale - 0.1).max(0.3);
                         }
                         self.topbar_zoom_menu(ui);
-                        if stage < 3 && centered_icon_button(ui, "󰐕", sq_btn, self.sz(14.0), false)
+                        if stage < 3 && centered_icon_button(ui, "", sq_btn, self.sz(14.0), false)
                             .on_hover_text("Zoom In [Ctrl++]")
                             .clicked()
                         {
@@ -859,7 +859,7 @@ impl eframe::App for Lapis {
                             if stage >= 4 {
                                 // At minimum width, the File menu moves here.
                                 if ui
-                                    .button("󰈦  File…")
+                                    .button("  File…")
                                     .on_hover_cursor(egui::CursorIcon::PointingHand)
                                     .clicked()
                                 {
@@ -906,8 +906,8 @@ impl eframe::App for Lapis {
                                 &self.sketches,
                             );
 
-                            let notes_arrow = if self.show_notes { "" } else { "" };
-                            let notes_btn = crate::theme::selected_button(format!("{} 󰠮 ", notes_arrow), self.show_notes, ui.visuals())
+                            let notes_arrow = if self.show_notes { "" } else { "" };
+                            let notes_btn = crate::theme::selected_button(format!("{} ", notes_arrow), self.show_notes, ui.visuals())
                                 .min_size(egui::vec2(44.0, bar_h));
 
                             let resp = ui.add(notes_btn);
@@ -937,7 +937,7 @@ impl eframe::App for Lapis {
                             ui.separator();
                         }
 
-                        if centered_icon_button(ui, "󰁔", sq_btn, self.sz(14.0), false)
+                        if centered_icon_button(ui, "", sq_btn, self.sz(14.0), false)
                             .on_hover_text(self.app_state.shortcuts.next_slide_global.hint("Next Page [→ / J / PageDown]"))
                             .clicked()
                         {
@@ -964,7 +964,7 @@ impl eframe::App for Lapis {
                                 self.go_to_page(self.target_page, ui.ctx());
                             }
 
-                        if centered_icon_button(ui, "󰁍", sq_btn, self.sz(14.0), false)
+                        if centered_icon_button(ui, "", sq_btn, self.sz(14.0), false)
                             .on_hover_text(self.app_state.shortcuts.prev_slide_global.hint("Previous Page [← / K / PageUp]"))
                             .clicked()
                         {
@@ -1013,7 +1013,7 @@ impl eframe::App for Lapis {
                 let arrow = if is_open { "▴" } else { "▾" };
 
                 let font_id = egui::FontId::proportional(13.0);
-                let make_label = |title: &str, arrow: &str| format!("  {}  {}", title, arrow);
+                let make_label = |title: &str, arrow: &str| format!("  {}  {}", title, arrow);
                 let label_w = |s: &str| -> f32 {
                     (ui.painter()
                         .layout_no_wrap(s.to_owned(), font_id.clone(), ui.visuals().text_color())
@@ -1138,7 +1138,7 @@ impl eframe::App for Lapis {
                                     };
 
                                     menu_heading(ui, "APPLICATION");
-                                    if menu_item(ui, "󰒓  Settings & customization...", true)
+                                    if menu_item(ui, "  Settings & customization...", true)
                                         .on_hover_text("Themes, export preferences and keyboard shortcuts")
                                         .clicked()
                                     {
@@ -1156,7 +1156,7 @@ impl eframe::App for Lapis {
                                     }
 
                                     menu_heading(ui, "DOCUMENT");
-                                    if menu_item(ui, "󰈦  Open PDF...", true).clicked() {
+                                    if menu_item(ui, "  Open PDF...", true).clicked() {
                                         self.dialogs.open(
                                             ui.ctx(),
                                             DialogKind::OpenPdf,
@@ -1165,7 +1165,7 @@ impl eframe::App for Lapis {
                                         close_requested = true;
                                     }
 
-                                    if menu_item(ui, "󰅖  Close PDF · Return to Home", self.has_pdf())
+                                    if menu_item(ui, "  Close PDF · Return to Home", self.has_pdf())
                                         .on_hover_text("Close current document and return to Welcome Screen")
                                         .clicked()
                                     {
@@ -1173,7 +1173,7 @@ impl eframe::App for Lapis {
                                         close_requested = true;
                                     }
 
-                                    if menu_item(ui, "󰆓  Save Notes", true)
+                                    if menu_item(ui, "  Save Notes", true)
                                         .on_hover_text(self.app_state.shortcuts.save_notes.hint("Checkpoint locally and commit the PDF"))
                                         .clicked()
                                     {
@@ -1181,7 +1181,7 @@ impl eframe::App for Lapis {
                                         close_requested = true;
                                     }
 
-                                    if menu_item(ui, "󰇚  Save Original PDF...", true)
+                                    if menu_item(ui, "  Save Original PDF...", true)
                                         .on_hover_text("Save a copy of the original, unmodified PDF")
                                         .clicked()
                                     {
@@ -1190,7 +1190,7 @@ impl eframe::App for Lapis {
                                     }
 
                                     menu_heading(ui, "NOTES & STUDY");
-                                    if menu_item(ui, "󰈦  Import Notes (.txt / .md)...", true)
+                                    if menu_item(ui, "  Import Notes (.txt / .md)...", true)
                                         .on_hover_text("Import notes mapped by page headers (e.g. # Page 1)")
                                         .clicked()
                                     {
@@ -1198,7 +1198,7 @@ impl eframe::App for Lapis {
                                         close_requested = true;
                                     }
 
-                                    if menu_item(ui, "󰚥  Export Raw Notes (.md)", true)
+                                    if menu_item(ui, "  Export Raw Notes (.md)", true)
                                         .on_hover_text("Export all notes into a single Markdown file")
                                         .clicked()
                                     {
@@ -1208,10 +1208,10 @@ impl eframe::App for Lapis {
 
                                     menu_heading(ui, "EXPORT");
                                     let export_label = if self.is_exporting {
-                                        "󱑚  Exporting...".to_string()
+                                        "  Exporting...".to_string()
                                     } else {
                                         format!(
-                                            "󰚥  Export PDF ({})",
+                                            "  Export PDF ({})",
                                             self.app_state.export_settings.content.short_label()
                                         )
                                     };
@@ -1336,7 +1336,7 @@ impl eframe::App for Lapis {
                             .add_sized(
                                 [cols[0].available_width(), tab_h],
                                 crate::theme::selected_button(
-                                    " 󰕰 ",
+                                    "  ",
                                     self.sidebar_tab == SidebarTab::Thumbnails,
                                     cols[0].visuals(),
                                 ),
@@ -1351,7 +1351,7 @@ impl eframe::App for Lapis {
                             .add_sized(
                                 [cols[1].available_width(), tab_h],
                                 crate::theme::selected_button(
-                                    "  ",
+                                    "  ",
                                     self.sidebar_tab == SidebarTab::Outline,
                                     cols[1].visuals(),
                                 ),
@@ -1579,9 +1579,9 @@ impl eframe::App for Lapis {
                                     // Footer label inside card
                                     let footer_y = card_rect.bottom() - 10.0;
                                     let lbl = match (has_note, is_bm) {
-                                        (true, true) => format!("p.{}  󰃀", p),
-                                        (true, false) => format!("p.{} ", p),
-                                        (false, true) => format!("p.{} 󰃀", p),
+                                        (true, true) => format!("p.{}  ", p),
+                                        (true, false) => format!("p.{} ", p),
+                                        (false, true) => format!("p.{} ", p),
                                         (false, false) => format!("p.{}", p),
                                     };
                                     ui.painter().text(
@@ -1629,7 +1629,7 @@ impl eframe::App for Lapis {
                                         ui.painter().text(
                                             del_rect.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "󰆴",
+                                            "",
                                             egui::FontId::proportional(11.0),
                                             if del_hovered {
                                                 rgb(self.theme.error)
@@ -1712,7 +1712,7 @@ impl eframe::App for Lapis {
                                         ui.painter().text(
                                             hide_rect.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            if is_hidden { "󰈉 " } else { "󰈈 " },
+                                            if is_hidden { "" } else { "" },
                                             egui::FontId::proportional(11.5),
                                             if is_hidden || hide_hovered {
                                                 rgb(self.theme.error)
@@ -1731,7 +1731,7 @@ impl eframe::App for Lapis {
                                         ui.painter().text(
                                             bm_rect.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            if is_bm { "󰃀" } else { "󰃃" },
+                                            if is_bm { "" } else { "" },
                                             egui::FontId::proportional(11.5),
                                             if is_bm || bm_hovered {
                                                 rgb(self.theme.warning)
@@ -1905,7 +1905,7 @@ impl eframe::App for Lapis {
                                     // 1. User Bookmarks
                                     if !self.user_bookmarks.is_empty() {
                                         ui.label(
-                                            egui::RichText::new("󰃀  Bookmarks")
+                                            egui::RichText::new("  Bookmarks")
                                                 .size(12.0)
                                                 .color(rgb(self.theme.fg_muted)),
                                         );
@@ -1924,7 +1924,7 @@ impl eframe::App for Lapis {
                                                     egui::Layout::right_to_left(egui::Align::Min),
                                                     |ui| {
                                                         let delete = ui
-                                                            .small_button("󰅖")
+                                                            .small_button("")
                                                             .on_hover_text("Delete bookmark");
                                                         let title = ui.with_layout(
                                                             egui::Layout::left_to_right(
@@ -1961,7 +1961,7 @@ impl eframe::App for Lapis {
                                     // 2. Document Native Outline (if present)
                                     if !self.outline.is_empty() {
                                         ui.label(
-                                            egui::RichText::new("󰈙 Document Outline")
+                                            egui::RichText::new(" Document Outline")
                                                 .size(12.0)
                                                 .color(rgb(self.theme.fg_muted)),
                                         );
@@ -2180,7 +2180,7 @@ impl eframe::App for Lapis {
                         .show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.label(
-                                    egui::RichText::new("󰯌 Split")
+                                    egui::RichText::new(" Split")
                                         .strong()
                                         .size(12.5)
                                         .color(rgb(self.theme.accent)),
@@ -2189,7 +2189,7 @@ impl eframe::App for Lapis {
 
                                 let split_h = self.sz(22.0);
                                 if ui
-                                    .add_sized([split_h, split_h], egui::Button::new(""))
+                                    .add_sized([split_h, split_h], egui::Button::new(""))
                                     .clicked()
                                     && self.split_secondary_page > 1
                                 {
@@ -2212,7 +2212,7 @@ impl eframe::App for Lapis {
                                 }
 
                                 if ui
-                                    .add_sized([split_h, split_h], egui::Button::new(""))
+                                    .add_sized([split_h, split_h], egui::Button::new(""))
                                     .clicked()
                                     && self.split_secondary_page < self.total_pages
                                 {
@@ -2222,7 +2222,7 @@ impl eframe::App for Lapis {
                                 ui.separator();
 
                                 // Independent zoom controls for the secondary pane
-                                if ui.small_button("󰍴").clicked() {
+                                if ui.small_button("").clicked() {
                                     self.split_secondary_zoom =
                                         (self.split_secondary_zoom - 0.15).max(0.4);
                                 }
@@ -2236,7 +2236,7 @@ impl eframe::App for Lapis {
                                 {
                                     self.split_secondary_zoom = 1.0;
                                 }
-                                if ui.small_button("󰐕").clicked() {
+                                if ui.small_button("").clicked() {
                                     self.split_secondary_zoom =
                                         (self.split_secondary_zoom + 0.15).min(4.0);
                                 }
@@ -2245,14 +2245,14 @@ impl eframe::App for Lapis {
                                     egui::Layout::right_to_left(egui::Align::Center),
                                     |ui| {
                                         if ui
-                                            .small_button("󰅖")
+                                            .small_button("")
                                             .on_hover_text("Close Split-View")
                                             .clicked()
                                         {
                                             self.split_view_enabled = false;
                                         }
                                         if ui
-                                            .small_button("󰁨 =Main")
+                                            .small_button(" =Main")
                                             .on_hover_text(
                                                 "Jump secondary view to current main page",
                                             )
@@ -2522,12 +2522,12 @@ impl eframe::App for Lapis {
                                 ui.horizontal(|ui| {
                                     ui.spacing_mut().item_spacing.x = 12.0;
                                     ui.label(
-                                        egui::RichText::new("")
+                                        egui::RichText::new("")
                                             .size(30.0)
                                             .color(rgb(self.theme.accent)),
                                     );
                                     ui.label(
-                                        egui::RichText::new(" Lapis")
+                                        egui::RichText::new("Lapis")
                                             .size(26.0)
                                             .strong()
                                             .color(rgb(self.theme.fg_primary)),
@@ -2536,7 +2536,7 @@ impl eframe::App for Lapis {
                                         egui::Layout::right_to_left(egui::Align::Center),
                                         |ui| {
                                             let settings = egui::Button::new(
-                                                egui::RichText::new("  Settings")
+                                                egui::RichText::new("  Settings")
                                                     .size(12.0)
                                                     .color(rgb(self.theme.fg_primary)),
                                             )
@@ -2571,7 +2571,7 @@ impl eframe::App for Lapis {
 
                                             ui.horizontal(|ui| {
                                                 ui.label(
-                                                    egui::RichText::new("󰝰  Open PDF")
+                                                    egui::RichText::new("  Open PDF")
                                                         .size(15.5)
                                                         .strong()
                                                         .color(rgb(self.theme.fg_primary)),
@@ -2638,7 +2638,7 @@ impl eframe::App for Lapis {
 
                                             ui.horizontal(|ui| {
                                                 ui.label(
-                                                    egui::RichText::new("󱞁  Blank Notebook")
+                                                    egui::RichText::new("  Blank Notebook")
                                                         .size(15.5)
                                                         .strong()
                                                         .color(rgb(self.theme.fg_primary)),
@@ -2711,7 +2711,7 @@ impl eframe::App for Lapis {
                                             if ui
                                                 .selectable_label(
                                                     self.app_state.home_grid_view,
-                                                    " 󱇙 ",
+                                                    "  ",
                                                 )
                                                 .on_hover_text("Grid view")
                                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2723,7 +2723,7 @@ impl eframe::App for Lapis {
                                             if ui
                                                 .selectable_label(
                                                     !self.app_state.home_grid_view,
-                                                    "  ",
+                                                    "  ",
                                                 )
                                                 .on_hover_text("List view")
                                                 .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -2750,7 +2750,7 @@ impl eframe::App for Lapis {
                                             ui.set_width((content_width - 58.0).max(100.0));
                                             ui.vertical_centered(|ui| {
                                                 ui.label(
-                                                    egui::RichText::new("󰈙")
+                                                    egui::RichText::new("")
                                                         .size(24.0)
                                                         .color(rgb(self.theme.fg_muted)),
                                                 );
@@ -3424,7 +3424,7 @@ impl eframe::App for Lapis {
                                                     egui::CornerRadius::same(12);
 
                                                 let exit_btn = egui::Button::new(
-                                                    egui::RichText::new("󰅖 Exit")
+                                                    egui::RichText::new(" Exit")
                                                         .size(13.0)
                                                         .strong()
                                                         .color(to_color(theme.accent)),
@@ -4219,15 +4219,15 @@ impl eframe::App for Lapis {
                 ui.ctx()
                     .request_repaint_after(std::time::Duration::from_millis(16));
 
-                // Separate the Nerd Font icon from the text and choose its color.
-                let (icon, clean_msg, accent_rgb) = if let Some(rest) = msg.strip_prefix("󰄬") {
-                    ("󰄬", rest.trim_start(), rgb(self.theme.success))
-                } else if let Some(rest) = msg.strip_prefix("󰅚") {
-                    ("󰅚", rest.trim_start(), rgb(self.theme.error))
-                } else if let Some(rest) = msg.strip_prefix("󰀪") {
-                    ("󰀪", rest.trim_start(), rgb(self.theme.warning))
+                // Separate the icon from the text and choose its color.
+                let (icon, clean_msg, accent_rgb) = if let Some(rest) = msg.strip_prefix("") {
+                    ("", rest.trim_start(), rgb(self.theme.success))
+                } else if let Some(rest) = msg.strip_prefix("") {
+                    ("", rest.trim_start(), rgb(self.theme.error))
+                } else if let Some(rest) = msg.strip_prefix("") {
+                    ("", rest.trim_start(), rgb(self.theme.warning))
                 } else {
-                    ("󰋼", msg.as_str(), rgb(self.theme.warning))
+                    ("", msg.as_str(), rgb(self.theme.warning))
                 };
 
                 let bg_color = rgb(self.theme.bg_panel).gamma_multiply(smooth_alpha * 0.98);

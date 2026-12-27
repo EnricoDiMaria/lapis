@@ -643,7 +643,7 @@ impl Lapis {
                                         ui.add_sized(
                                             [ICON_W, ROW_H],
                                             egui::Label::new(
-                                                egui::RichText::new("\u{f0349}")
+                                                egui::RichText::new("\u{e30c}")
                                                     .size(14.0)
                                                     .color(accent),
                                             ),
@@ -685,7 +685,7 @@ impl Lapis {
                                                 .min_size(egui::vec2(BTN, BTN))
                                         };
                                         if ui
-                                            .add_enabled(n > 0, icon_btn("\u{f0143}"))
+                                            .add_enabled(n > 0, icon_btn("\u{e13c}"))
                                             .on_hover_text("Previous result [Shift+Enter]")
                                             .clicked()
                                         {
@@ -693,7 +693,7 @@ impl Lapis {
                                             refocus = true;
                                         }
                                         if ui
-                                            .add_enabled(n > 0, icon_btn("\u{f0140}"))
+                                            .add_enabled(n > 0, icon_btn("\u{e136}"))
                                             .on_hover_text("Next result [Enter]")
                                             .clicked()
                                         {
@@ -701,7 +701,7 @@ impl Lapis {
                                             refocus = true;
                                         }
                                         if ui
-                                            .add(icon_btn("\u{f0156}"))
+                                            .add(icon_btn("\u{e4f6}"))
                                             .on_hover_text("Close and reset the search [Esc]")
                                             .clicked()
                                         {

@@ -151,7 +151,7 @@ impl Lapis {
                 let compact = full_width < 320.0;
 
                 // Page navigation stays compact and left aligned.
-                let lock_icon = if self.lock_note_page { "󰌾" } else { "󰌿" };
+                let lock_icon = if self.lock_note_page { "" } else { "" };
                 if centered_icon_button(
                     ui,
                     lock_icon,
@@ -172,7 +172,7 @@ impl Lapis {
                 if ui
                     .add_enabled(
                         self.note_page > 1,
-                        egui::Button::new(egui::RichText::new("\u{F438}").size(11.0))
+                        egui::Button::new(egui::RichText::new("\u{e138}").size(11.0))
                             .min_size(egui::vec2(17.0, nav_h))
                             .corner_radius(button_radius),
                     )
@@ -206,7 +206,7 @@ impl Lapis {
                 if ui
                     .add_enabled(
                         self.note_page < self.total_pages,
-                        egui::Button::new(egui::RichText::new("\u{F44A}").size(11.0))
+                        egui::Button::new(egui::RichText::new("\u{e13a}").size(11.0))
                             .min_size(egui::vec2(17.0, nav_h))
                             .corner_radius(button_radius),
                     )
@@ -231,15 +231,15 @@ impl Lapis {
                 let primary_width =
                     ((mode_available - sketch_width - mode_gap_total) / 2.0).max(18.0);
                 let show_labels = primary_width >= 84.0;
-                let edit_label = if show_labels { "󰏫  Edit" } else { "󰏫" };
-                let preview_label = if show_labels { "󰈈  Preview" } else { "󰈈" };
+                let edit_label = if show_labels { "  Edit" } else { "" };
+                let preview_label = if show_labels { "  Preview" } else { "" };
                 let mode_font_size = if show_labels { 10.0 } else { 11.0 };
 
                 if sk_on {
                     let resp = ui.add_sized(
                         [sketch_width, mode_h],
                         crate::theme::selected_button(
-                            egui::RichText::new(" ").size(11.0).strong(),
+                            egui::RichText::new("").size(11.0).strong(),
                             self.note_mode == NoteMode::Sketch,
                             ui.visuals(),
                         )
@@ -529,7 +529,7 @@ impl Lapis {
                                     job.wrap.max_width = wrap_width.max(1.0);
                                     // Match Preview's proportional body font so ordinary
                                     // paragraphs wrap at nearly the same points in both modes.
-                                    let font_id = egui::FontId::proportional(note_font_sz);
+                                    let font_id = egui::FontId::new(note_font_sz, crate::fonts::notes());
 
                                     // Char ranges of the search hits -> byte ranges of `s`.
                                     let hl_bytes: Vec<(usize, usize, bool)> = if note_hl.is_empty()
@@ -647,7 +647,7 @@ impl Lapis {
                                 .frame(egui::Frame::NONE)
                                 .margin(egui::Margin::ZERO)
                                 .layouter(&mut layouter)
-                                .font(egui::FontId::proportional(note_font_sz))
+                                .font(egui::FontId::new(note_font_sz, crate::fonts::notes()))
                                 .lock_focus(true)
                                 .hint_text("Write your Markdown & $LaTeX$ notes here...");
 
@@ -783,17 +783,17 @@ impl Lapis {
                             let clipboard_menu =
                                 |ui: &mut egui::Ui, action: &mut Option<&'static str>| {
                                     if has_selection {
-                                        if ui.button("󰆏  Copy").clicked() {
+                                        if ui.button("  Copy").clicked() {
                                             *action = Some("copy");
                                             ui.close();
                                         }
-                                        if ui.button("󰆴  Cut").clicked() {
+                                        if ui.button("  Cut").clicked() {
                                             *action = Some("cut");
                                             ui.close();
                                         }
                                     }
 
-                                    if ui.button("󰆒  Paste").clicked() {
+                                    if ui.button("  Paste").clicked() {
                                         *action = Some("paste");
                                         ui.close();
                                     }
@@ -882,11 +882,11 @@ impl Lapis {
                                         }
 
                                         ui.separator();
-                                        if ui.button("󰐕  Add to dictionary").clicked() {
+                                        if ui.button("  Add to dictionary").clicked() {
                                             spell_action = Some(SpellAction::AddToDict);
                                             ui.close();
                                         }
-                                        if ui.button("󰈉  Ignore (this session)").clicked() {
+                                        if ui.button("  Ignore (this session)").clicked() {
                                             spell_action = Some(SpellAction::Ignore);
                                             ui.close();
                                         }
@@ -994,7 +994,7 @@ impl Lapis {
                                 ui.vertical_centered(|ui| {
                                     ui.add_space(40.0);
                                     ui.label(
-                                        egui::RichText::new("󰦨")
+                                        egui::RichText::new("")
                                             .size(28.0)
                                             .color(rgb(self.theme.fg_muted)),
                                     );
@@ -1029,7 +1029,7 @@ impl Lapis {
 
                                     style.text_styles.insert(
                                         egui::TextStyle::Body,
-                                        egui::FontId::proportional(note_font_sz),
+                                        egui::FontId::new(note_font_sz, crate::fonts::notes()),
                                     );
                                     style.text_styles.insert(
                                         egui::TextStyle::Monospace,
@@ -1037,7 +1037,7 @@ impl Lapis {
                                     );
                                     style.text_styles.insert(
                                         egui::TextStyle::Heading,
-                                        egui::FontId::proportional(note_font_sz * 1.35),
+                                        egui::FontId::new(note_font_sz * 1.35, crate::fonts::notes()),
                                     );
 
                                     let rendered_md =
@@ -1067,7 +1067,7 @@ impl Lapis {
                                 egui::Popup::context_menu(&preview_response)
                                     .style(glass_style)
                                     .show(|ui| {
-                                        if ui.button("󰆏  Copy").clicked() {
+                                        if ui.button("  Copy").clicked() {
                                             let selection_id = ui.make_persistent_id(
                                                 "lapis_preview_context_copied_text",
                                             );
@@ -1229,7 +1229,7 @@ impl Lapis {
                         ui.painter().text(
                             pill_rect.center(),
                             egui::Align2::CENTER_CENTER,
-                            "󰁅",
+                            "",
                             egui::FontId::proportional(14.0),
                             text_col,
                         );
@@ -1352,7 +1352,7 @@ impl Lapis {
                     let size = egui::Vec2::splat(self.sz(26.0));
                     let font_size = self.sz(14.0);
                     let pinned = self.lock_note_page;
-                    let icon = if pinned { "󰌾" } else { "󰌿" };
+                    let icon = if pinned { "" } else { "" };
                     let tip = if pinned {
                         "Unpin note"
                     } else {
@@ -1421,7 +1421,7 @@ impl Lapis {
 
                 if !slide_segs.is_empty() {
                     ui.label(
-                        egui::RichText::new("󰗊 Lecture Audio Transcript")
+                        egui::RichText::new(" Lecture Audio Transcript")
                             .strong()
                             .size(13.5)
                             .color(rgb(self.theme.accent)),
@@ -1445,7 +1445,7 @@ impl Lapis {
                 if let Some((next_p, next_note)) = self.find_next_note(self.current_page) {
                     ui.add_space(6.0);
                     ui.label(
-                        egui::RichText::new(format!("󰒭 Up Next: Notes on Page {}", next_p))
+                        egui::RichText::new(format!(" Up Next: Notes on Page {}", next_p))
                             .strong()
                             .size(13.0)
                             .color(rgb(self.theme.fg_muted)),

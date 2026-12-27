@@ -55,7 +55,7 @@ impl Lapis {
                         };
                         let response = centered_icon_button(
                             ui,
-                            "󰐾",
+                            "",
                             egui::Vec2::splat(self.sz(28.0)),
                             self.sz(16.0),
                             laser_on,
@@ -248,10 +248,10 @@ impl Lapis {
 
     pub(in crate::workspace) fn topbar_zoom_menu(&mut self, ui: &mut egui::Ui) {
         let zoom_label = match self.zoom_mode {
-            ZoomMode::FitWidth => "󰤼 Fit Width".to_string(),
-            ZoomMode::FitHeight => "󰤻 Fit Height".to_string(),
-            ZoomMode::FitPage => "󰊓 Fit Page".to_string(),
-            ZoomMode::Custom => format!("󰍉 {:.0}%", self.zoom_scale * 100.0),
+            ZoomMode::FitWidth => " Fit Width".to_string(),
+            ZoomMode::FitHeight => " Fit Height".to_string(),
+            ZoomMode::FitPage => " Fit Page".to_string(),
+            ZoomMode::Custom => format!(" {:.0}%", self.zoom_scale * 100.0),
         };
 
         let zoom_menu = Self::glass_menu_button(ui, self.menu_glass(), zoom_label, |ui| {
@@ -268,7 +268,7 @@ impl Lapis {
             if ui
                 .selectable_label(
                     self.zoom_mode == ZoomMode::FitWidth,
-                    self.app_state.shortcuts.fit_width.hint("󰤼  Fit Width"),
+                    self.app_state.shortcuts.fit_width.hint("  Fit Width"),
                 )
                 .clicked()
             {
@@ -276,7 +276,7 @@ impl Lapis {
                 ui.close();
             }
             if ui
-                .selectable_label(self.zoom_mode == ZoomMode::FitHeight, "󰤻  Fit Height")
+                .selectable_label(self.zoom_mode == ZoomMode::FitHeight, "  Fit Height")
                 .clicked()
             {
                 self.zoom_mode = ZoomMode::FitHeight;
@@ -285,7 +285,7 @@ impl Lapis {
             if ui
                 .selectable_label(
                     self.zoom_mode == ZoomMode::FitPage,
-                    self.app_state.shortcuts.fit_pdf_page.hint("󰊓  Fit Page"),
+                    self.app_state.shortcuts.fit_pdf_page.hint("  Fit Page"),
                 )
                 .clicked()
             {
@@ -296,7 +296,7 @@ impl Lapis {
             if ui
                 .selectable_label(
                     self.zoom_mode == ZoomMode::Custom && (self.zoom_scale - 1.0).abs() < 0.01,
-                    "󰑐  100% [Ctrl+0]",
+                    "  100% [Ctrl+0]",
                 )
                 .clicked()
             {
@@ -321,11 +321,11 @@ impl Lapis {
     pub(in crate::workspace) fn topbar_view_mode_menu(&mut self, ui: &mut egui::Ui) {
         // View Mode Dropdown
         let view_label = match self.view_mode {
-            ViewMode::SinglePage => "󰈙 Single",
-            ViewMode::Continuous => "󰡏 Continuous",
-            ViewMode::TwoPage => "󰂺 Book",
-            ViewMode::Slideshow => "󰐨 Slideshow",
-            ViewMode::SlideshowWithNotes => "󰠮 Present+Notes",
+            ViewMode::SinglePage => " Single",
+            ViewMode::Continuous => " Continuous",
+            ViewMode::TwoPage => " Book",
+            ViewMode::Slideshow => " Slideshow",
+            ViewMode::SlideshowWithNotes => " Present+Notes",
         };
 
         Self::glass_menu_button(ui, self.menu_glass(), view_label, |ui| {
@@ -333,7 +333,7 @@ impl Lapis {
             if ui
                 .selectable_label(
                     self.view_mode == ViewMode::SinglePage,
-                    self.app_state.shortcuts.view_single.hint("󰈙  Single Page"),
+                    self.app_state.shortcuts.view_single.hint("  Single Page"),
                 )
                 .clicked()
             {
@@ -346,7 +346,7 @@ impl Lapis {
                     self.app_state
                         .shortcuts
                         .view_continuous
-                        .hint("󰡏  Continuous Scroll"),
+                        .hint("  Continuous Scroll"),
                 )
                 .clicked()
             {
@@ -358,12 +358,12 @@ impl Lapis {
                 self.app_state
                     .shortcuts
                     .view_twopage
-                    .hint("󰂻  Book (2,3 Cover)")
+                    .hint("  Book (2,3 Cover)")
             } else {
                 self.app_state
                     .shortcuts
                     .view_twopage
-                    .hint("󰂺  Book (1,2 Pair)")
+                    .hint("  Book (1,2 Pair)")
             };
 
             if ui
@@ -385,7 +385,7 @@ impl Lapis {
             if ui
                 .selectable_label(
                     self.view_mode == ViewMode::Slideshow,
-                    self.app_state.shortcuts.view_slideshow.hint("󰐨  Slideshow"),
+                    self.app_state.shortcuts.view_slideshow.hint("  Slideshow"),
                 )
                 .clicked()
             {
@@ -398,7 +398,7 @@ impl Lapis {
                     self.app_state
                         .shortcuts
                         .view_slideshow_notes
-                        .hint("󰠮  Slideshow + Notes"),
+                        .hint("  Slideshow + Notes"),
                 )
                 .clicked()
             {
@@ -425,9 +425,9 @@ impl Lapis {
             .add(
                 crate::theme::selected_button(
                     if labeled {
-                        format!("{}  Split view", "󰯌")
+                        format!("{}  Split view", "")
                     } else {
-                        "󰯌".to_string()
+                        "".to_string()
                     },
                     self.split_view_enabled,
                     ui.visuals(),
@@ -456,7 +456,7 @@ impl Lapis {
         } else {
             sq_btn
         };
-        let dark_icon = if self.pdf_dark_mode { "󰖔" } else { "󰖙" };
+        let dark_icon = if self.pdf_dark_mode { "" } else { "" };
         if ui
             .add(
                 crate::theme::selected_button(
@@ -502,9 +502,9 @@ impl Lapis {
             .add(
                 crate::theme::selected_button(
                     if labeled {
-                        format!("{} Search in notes", "")
+                        format!("{} Search in notes", "")
                     } else {
-                        " ".to_string()
+                        "".to_string()
                     },
                     self.show_search,
                     ui.visuals(),
@@ -570,9 +570,9 @@ impl Lapis {
         let resp = ui.add(
             crate::theme::selected_button(
                 if labeled {
-                    format!("{}  Flashcards", "󰘸")
+                    format!("{}  Flashcards", "")
                 } else {
-                    "󰘸 ".to_string()
+                    "".to_string()
                 },
                 self.show_flashcards_modal,
                 ui.visuals(),
@@ -619,7 +619,7 @@ impl Lapis {
             sq_btn
         };
         let response = ui
-            .add(egui::Button::new(if labeled { "  New Page" } else { "" }).min_size(btn_size))
+            .add(egui::Button::new(if labeled { "  New Page" } else { "" }).min_size(btn_size))
             .on_hover_text(
                 "Click: add a page with the default style · Right-click: choose page style",
             );
@@ -701,7 +701,7 @@ impl Lapis {
             .user_bookmarks
             .iter()
             .any(|b| b.page == self.current_page);
-        let bm_icon = if is_bookmarked { "󰃀" } else { "󰃃" };
+        let bm_icon = if is_bookmarked { "" } else { "" };
         let bm_id = ui.make_persistent_id("bookmark_dropdown_open");
         let mut bm_open = ui.data_mut(|d| *d.get_temp_mut_or_default::<bool>(bm_id));
 
@@ -774,7 +774,7 @@ impl Lapis {
                             ui.set_width(220.0);
                             ui.label(
                                 egui::RichText::new(format!(
-                                    "󰃀  Bookmark Page {}",
+                                    "  Bookmark Page {}",
                                     self.current_page
                                 ))
                                 .strong()
@@ -799,14 +799,14 @@ impl Lapis {
                             ui.add_space(6.0);
                             ui.horizontal(|ui| {
                                 if ui
-                                    .add_sized([100.0, 26.0], egui::Button::new("󰄬  Save"))
+                                    .add_sized([100.0, 26.0], egui::Button::new("  Save"))
                                     .clicked()
                                     || enter_pressed
                                 {
                                     let name = self.bookmark_input.clone();
                                     self.add_or_update_bookmark(self.current_page, name);
                                     self.toast_message = Some((
-                                        format!("󰃀 Bookmark saved for page {}", self.current_page),
+                                        format!(" Bookmark saved for page {}", self.current_page),
                                         std::time::Instant::now(),
                                     ));
                                     close_bm = true;
@@ -814,7 +814,7 @@ impl Lapis {
 
                                 if is_bookmarked
                                     && ui
-                                        .add_sized([90.0, 26.0], egui::Button::new("󰆴  Remove"))
+                                        .add_sized([90.0, 26.0], egui::Button::new("  Remove"))
                                         .clicked()
                                 {
                                     self.remove_bookmark(self.current_page);
@@ -968,7 +968,7 @@ impl Lapis {
                 painter.text(
                     undo_pos,
                     egui::Align2::CENTER_CENTER,
-                    "󰕌",
+                    "",
                     egui::FontId::proportional(16.0),
                     if can_undo { fg } else { fg_dim },
                 );
@@ -984,10 +984,10 @@ impl Lapis {
                 if shape_pick {
                     // Choose a shape instead of a color.
                     let kinds = [
-                        (ShapeKind::Rect, "󰝣", "Rectangle"),
-                        (ShapeKind::Circle, "󰝥", "Circle"),
-                        (ShapeKind::Line, "󰕞", "Line"),
-                        (ShapeKind::Arrow, "󰁔", "Arrow"),
+                        (ShapeKind::Rect, "", "Rectangle"),
+                        (ShapeKind::Circle, "", "Circle"),
+                        (ShapeKind::Line, "", "Line"),
+                        (ShapeKind::Arrow, "", "Arrow"),
                     ];
                     for (i, (sk, icon, lbl)) in kinds.iter().enumerate() {
                         let angle =
@@ -1087,10 +1087,10 @@ impl Lapis {
                     // The shape icon reflects the current selection.
                     let icon = if tool == AnnotationTool::Shape {
                         match self.shape_kind {
-                            ShapeKind::Rect => "󰝣",
-                            ShapeKind::Circle => "󰝥",
-                            ShapeKind::Line => "󰕞",
-                            ShapeKind::Arrow => "󰁔",
+                            ShapeKind::Rect => "",
+                            ShapeKind::Circle => "",
+                            ShapeKind::Line => "",
+                            ShapeKind::Arrow => "",
                         }
                     } else {
                         icon
@@ -1180,7 +1180,7 @@ impl Lapis {
                     painter.text(
                         paste_pos,
                         egui::Align2::CENTER_CENTER,
-                        "󰆒 ",
+                        "",
                         egui::FontId::proportional(12.0),
                         rgb(self.theme.fg_primary),
                     );

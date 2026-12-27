@@ -2127,6 +2127,7 @@ dependencies = [
  "egui_commonmark",
  "egui_commonmark_backend",
  "egui_extras",
+ "epaint_default_fonts",
  "flate2",
  "hound",
  "image",
@@ -2141,6 +2142,7 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "skrifa",
  "spellbook",
  "winresource",
 ]

@@ -20,6 +20,9 @@ egui = { version = "0.37", features = ["monochrome_emoji_fonts"] }
 # `better_syntax_highlighting` enables syntect (pure Rust regex engine) for fenced code blocks.
 egui_commonmark = { version = "0.26", features = ["better_syntax_highlighting"] }
 egui_commonmark_backend = "0.26"
+# Font validation, and egui's bundled Hack for PDF export (same versions as egui uses).
+skrifa = "0.44"
+epaint_default_fonts = "0.37"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 lopdf = "0.45"

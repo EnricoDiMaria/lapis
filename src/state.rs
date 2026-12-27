@@ -393,8 +393,12 @@ pub enum ToolsLayoutMode {
 pub struct AppSettings {
     /// Font size in the Notes Editor & Preview (default: 14.0 pt)
     pub note_font_size: f32,
-    /// Optional path to a user-loaded .ttf / .otf font file
+    /// The user's interface font (.ttf / .otf). The name predates the separate notes font.
     pub custom_font_path: Option<PathBuf>,
+    /// The user's font for the notes editor and preview.
+    pub notes_font_path: Option<PathBuf>,
+    /// Size of the interface text; 1.0 is egui's own size.
+    pub ui_font_scale: f32,
     /// Installed Hunspell dictionary pairs (stored by .aff path), or legacy .txt lists
     pub extra_dictionaries: Vec<PathBuf>,
     pub spellcheck_enabled: bool,
@@ -460,6 +464,8 @@ impl Default for AppSettings {
         Self {
             note_font_size: 14.0,
             custom_font_path: None,
+            notes_font_path: None,
+            ui_font_scale: crate::fonts::DEFAULT_UI_SCALE,
             extra_dictionaries: Vec::new(),
             spellcheck_enabled: true,
             english_dictionary_enabled: true,
@@ -498,6 +504,15 @@ impl Default for AppSettings {
 impl AppSettings {
     pub fn annotation_bar_edge(&self) -> TopbarPosition {
         self.annotation_bar_position.unwrap_or(self.topbar_position)
+    }
+}
+
+/// One custom font used to serve the interface and the notes: a file saved then keeps it in both.
+fn split_fonts(saved: &[u8], settings: &mut AppSettings) {
+    let has_notes_font = serde_json::from_slice::<Value>(saved)
+        .is_ok_and(|v| v["settings"].get("notes_font_path").is_some());
+    if !has_notes_font {
+        settings.notes_font_path = settings.custom_font_path.clone();
     }
 }
 
@@ -640,6 +655,7 @@ impl AppState {
                     Ok(mut state) => {
                         state.shortcuts.migrate_layout();
                         state.shortcuts.yield_new_bindings();
+                        split_fonts(content.as_bytes(), &mut state.settings);
                         state.synced = serde_json::to_value(&state).ok();
                         state.recent_files.retain(|entry| {
                             entry.path.exists() && !crate::tutorial::is_practice_copy(&entry.path)
@@ -901,6 +917,20 @@ mod ink_settings_tests {
         let saved = serde_json::to_string(&chosen).unwrap();
         let back: AppSettings = serde_json::from_str(&saved).unwrap();
         assert!(back.radial_hidden.is_empty(), "showing everything is remembered");
+    }
+
+    #[test]
+    fn a_single_custom_font_from_before_is_kept_for_both() {
+        let mut settings = AppSettings {
+            custom_font_path: Some("mine.ttf".into()),
+            ..AppSettings::default()
+        };
+        split_fonts(br#"{"settings":{"custom_font_path":"mine.ttf"}}"#, &mut settings);
+        assert_eq!(settings.notes_font_path, Some("mine.ttf".into()));
+        // Once chosen separately, "use Literata" stays.
+        settings.notes_font_path = None;
+        split_fonts(br#"{"settings":{"notes_font_path":null}}"#, &mut settings);
+        assert_eq!(settings.notes_font_path, None);
     }
 
     #[test]

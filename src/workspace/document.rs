@@ -519,7 +519,7 @@ impl Lapis {
                 self.finish_audio_page_change(
                     notes::PageChange::Insert(new_page_num),
                     original_pages,
-                    "󰄬 Blank page added",
+                    " Blank page added",
                 );
             }
             Err(e) => {
@@ -528,7 +528,7 @@ impl Lapis {
                     self.pending_signed_page_op = Some(SignedPageOp::Insert { after_page, style });
                 } else {
                     self.toast_message = Some((
-                        format!("󰅚 Insert page error: {}", e),
+                        format!(" Insert page error: {}", e),
                         std::time::Instant::now(),
                     ));
                 }
@@ -584,7 +584,7 @@ impl Lapis {
             || page_to_del > self.total_pages
         {
             self.toast_message = Some((
-                "󰅚 Cannot delete this page.".to_string(),
+                " Cannot delete this page.".to_string(),
                 std::time::Instant::now(),
             ));
             return;
@@ -672,7 +672,7 @@ impl Lapis {
                 self.finish_audio_page_change(
                     notes::PageChange::Delete(page_to_del),
                     original_pages,
-                    format!("󰆴 Deleted page {page_to_del}"),
+                    format!(" Deleted page {page_to_del}"),
                 );
             }
             Err(e) => {
@@ -681,7 +681,7 @@ impl Lapis {
                     self.pending_signed_page_op = Some(SignedPageOp::Delete { page: page_to_del });
                 } else {
                     self.toast_message = Some((
-                        format!("󰅚 Delete page failed: {e}"),
+                        format!(" Delete page failed: {e}"),
                         std::time::Instant::now(),
                     ));
                 }
@@ -765,7 +765,7 @@ impl Lapis {
                 self.finish_audio_page_change(
                     change,
                     original_pages,
-                    format!("󰄬 Moved page {from_page} to position {to_page}"),
+                    format!(" Moved page {from_page} to position {to_page}"),
                 );
             }
             Err(e) => {
@@ -777,7 +777,7 @@ impl Lapis {
                     });
                 } else {
                     self.toast_message = Some((
-                        format!("󰅚 Page reorder failed: {e}"),
+                        format!(" Page reorder failed: {e}"),
                         std::time::Instant::now(),
                     ));
                 }
@@ -865,13 +865,13 @@ impl Lapis {
         match notes::export_original_pdf(&self.pdf_path, &dest) {
             Ok(()) => {
                 self.toast_message = Some((
-                    format!("󰇚 Original PDF saved to {}", dest.display()),
+                    format!(" Original PDF saved to {}", dest.display()),
                     std::time::Instant::now(),
                 ));
             }
             Err(e) => {
                 self.toast_message = Some((
-                    format!("󰅚 Failed to save original PDF: {}", e),
+                    format!(" Failed to save original PDF: {}", e),
                     std::time::Instant::now(),
                 ));
             }

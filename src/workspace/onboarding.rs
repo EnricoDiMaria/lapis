@@ -26,7 +26,7 @@ impl Lapis {
                     ui.painter().text(
                         icon.center(),
                         egui::Align2::CENTER_CENTER,
-                        "󰂺",
+                        "",
                         egui::FontId::proportional(22.0),
                         rgb(self.theme.fg_primary),
                     );
@@ -71,7 +71,7 @@ impl Lapis {
     }
 
     pub(super) fn render_tutorial_button(&mut self, ui: &mut egui::Ui) {
-        let label = egui::RichText::new("󰂺  Tutorial")
+        let label = egui::RichText::new("  Tutorial")
             .size(12.0)
             .color(rgb(self.theme.fg_primary));
         let button = egui::Button::new(label)

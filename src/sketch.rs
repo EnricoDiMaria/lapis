@@ -63,15 +63,15 @@ pub enum SketchTool {
 
 impl SketchTool {
     const ALL: [(SketchTool, &'static str, &'static str); 9] = [
-        (SketchTool::Hand, "󰹆 ", "Move the canvas (hand)"),
-        (SketchTool::Select, "󰒅", "Select and move"),
-        (SketchTool::Pen, "󱦹", "Pen"),
-        (SketchTool::Eraser, "󰇾 ", "Eraser"),
-        (SketchTool::Line, "󰕞 ", "Line"),
-        (SketchTool::Arrow, "󰁔", "Arrow"),
-        (SketchTool::Rect, "󰝣 ", "Rectangle"),
-        (SketchTool::Circle, "󰝥 ", "Circle"),
-        (SketchTool::Text, "󰊄", "Text"),
+        (SketchTool::Hand, "", "Move the canvas (hand)"),
+        (SketchTool::Select, "", "Select and move"),
+        (SketchTool::Pen, "", "Pen"),
+        (SketchTool::Eraser, "", "Eraser"),
+        (SketchTool::Line, "", "Line"),
+        (SketchTool::Arrow, "", "Arrow"),
+        (SketchTool::Rect, "", "Rectangle"),
+        (SketchTool::Circle, "", "Circle"),
+        (SketchTool::Text, "", "Text"),
     ];
 
     fn shape_kind(self) -> Option<AnnotationKind> {
@@ -537,17 +537,17 @@ fn toolbar(
             ui.add_space(4.0);
         }
 
-        if icon_button(ui, "󰕌", false, st.can_undo(page), "Undo Sketch [Ctrl+Z]").clicked() {
+        if icon_button(ui, "", false, st.can_undo(page), "Undo Sketch [Ctrl+Z]").clicked() {
             action = Some(Action::Undo);
         }
-        if icon_button(ui, "󰑎", false, st.can_redo(page), "Redo Sketch [Ctrl+Y]").clicked() {
+        if icon_button(ui, "", false, st.can_redo(page), "Redo Sketch [Ctrl+Y]").clicked() {
             action = Some(Action::Redo);
         }
 
         // Stays open while adjusting (paper, zoom); closes on a click outside.
         let menu_config = egui::containers::menu::MenuConfig::new()
             .close_behavior(egui::containers::PopupCloseBehavior::CloseOnClickOutside);
-        egui::containers::menu::MenuButton::new(egui::RichText::new("󰇘").size(13.0))
+        egui::containers::menu::MenuButton::new(egui::RichText::new("").size(13.0))
             .config(menu_config)
             .ui(ui, |ui| {
                 ui.label(egui::RichText::new("Background").weak());
@@ -582,7 +582,7 @@ fn toolbar(
 
                 ui.separator();
                 if ui
-                    .add_enabled(has_strokes, egui::Button::new("󰆴  Clear sketch"))
+                    .add_enabled(has_strokes, egui::Button::new("  Clear sketch"))
                     .clicked()
                 {
                     action = Some(Action::Clear);
@@ -615,7 +615,7 @@ fn ann_color(ann: &PageAnnotation) -> Color32 {
 }
 
 fn text_font(ann: &PageAnnotation, zoom: f32) -> FontId {
-    FontId::proportional((ann.font_size * zoom).max(2.0))
+    FontId::new((ann.font_size * zoom).max(2.0), crate::fonts::canvas())
 }
 
 fn text_wrap_width(ann: &PageAnnotation, zoom: f32) -> f32 {
@@ -850,11 +850,11 @@ fn paint_cursor(
         SketchTool::Select => return,
         SketchTool::Pen => (AnnotationTool::Draw, ""),
         SketchTool::Eraser => (AnnotationTool::Eraser, ""),
-        SketchTool::Line => (AnnotationTool::Shape, "󰕞"),
-        SketchTool::Arrow => (AnnotationTool::Shape, "󰁔"),
-        SketchTool::Rect => (AnnotationTool::Shape, "󰝣"),
-        SketchTool::Circle => (AnnotationTool::Shape, "󰝥"),
-        SketchTool::Text => (AnnotationTool::TextBox, "󰊄"),
+        SketchTool::Line => (AnnotationTool::Shape, ""),
+        SketchTool::Arrow => (AnnotationTool::Shape, ""),
+        SketchTool::Rect => (AnnotationTool::Shape, ""),
+        SketchTool::Circle => (AnnotationTool::Shape, ""),
+        SketchTool::Text => (AnnotationTool::TextBox, ""),
     };
     let Some(pos) = pointer else {
         return;

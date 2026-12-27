@@ -185,7 +185,7 @@ impl Lapis {
             source: self.pdf_path.clone(),
         });
         self.clipboard.set_text(CLIPBOARD_MARKER);
-        self.toast_message = Some(("󰆏 Copied".into(), std::time::Instant::now()));
+        self.toast_message = Some((" Copied".into(), std::time::Instant::now()));
     }
 
     fn paste_annotations(&mut self, sketch: bool, at: Option<(f32, f32)>) {

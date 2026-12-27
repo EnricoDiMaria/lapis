@@ -4,8 +4,9 @@ use super::*;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 
-const FONT: &[u8] = include_bytes!("../../assets/JetBrainsMonoNerdFont-Regular.ttf");
-const FONT_NAME: &str = "JetBrainsMonoNerdFont-Regular";
+// Monospaced like the Courier it stands in for, with the same advance, and already bundled by egui.
+const FONT: &[u8] = epaint_default_fonts::HACK_REGULAR;
+const FONT_NAME: &str = "Hack-Regular";
 
 pub(super) struct UnicodeNoteFont {
     pub(super) id: Option<ObjectId>,

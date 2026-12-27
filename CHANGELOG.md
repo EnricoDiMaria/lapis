@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Interface text size** setting, 90 % to 140 %.
 - **Choose what the radial menu shows** in Settings. Tape, Snip and Laser are now hidden from it by default.
 - **Highlight and underline follow the page's text**, across lines, and are saved as standard PDF markup annotations. Pages without text are drawn freely, and Settings > Drawing can restore freehand drawing for either tool.
 - **Screen or page sizing** for the pen, eraser and line tools. The pen and eraser now keep their size on screen at any zoom by default; marks are stored in page units.
@@ -33,6 +34,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The interface text is 10 % larger by default.
+- **New fonts:** Inter for the interface, Literata for notes and Phosphor icons, with Noto Sans Math and Noto Sans Symbols 2 as fallbacks. They replace the JetBrains Mono Nerd Font. Code uses Hack, and PDF export embeds Hack for characters outside the standard set.
+- The interface font and the notes font are set separately.
 - The first click or pen tap on a canvas that was not in use (open menu, text field, refocused window, or the other canvas) now only dismisses and focuses; it no longer draws.
 - The split-view pane now behaves like the main page view: its page is rendered for the size it is shown at (so zooming the pane stays sharp), the previous page stays on screen while the next one loads, you can only draw or select on a page that is fully rendered, and the pen drags the page and turns it, like the wheel, at its edges.
 - New text boxes are placed with the middle of their left edge where you click (on PDF pages and in the sketch), so the line you type starts at the pointer. A dragged rectangle starts exactly where you pressed.
@@ -43,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Icons are centred in their buttons: the bundled icon font recorded wrong side bearings.
+- Icons in buttons and labels are centred again: the fractional spaces that compensated for the old icon font are gone.
+- A file that is not a valid font can no longer be loaded as a custom font and stop the app from starting.
 - Fit Width (`W`) and Fit Page (`F`) no longer jump to the top of the page. The reading position is kept, also after switching to Fit Page and back.
 - Resizing a text box with the Select tool scales its font size with it.
 - Dragging a text box by its move handle no longer highlights the handle's icon.

@@ -86,17 +86,17 @@ fn default_textbox_size() -> f32 {
 /// The tools the radial menu can offer, in ring order. Settings hides them by the name of the
 /// tool.
 pub(crate) const RADIAL_TOOLS: [(AnnotationTool, &str, &str); 11] = [
-    (AnnotationTool::Cursor, "󰇀", "Cursor"),
-    (AnnotationTool::Select, "󰒅", "Select"),
-    (AnnotationTool::Highlight, " ", "Highlight"),
-    (AnnotationTool::Underline, "󰊇", "Underline"),
-    (AnnotationTool::Draw, "󱦹", "Pen"),
-    (AnnotationTool::Shape, "󰠱 ", "Shapes"),
-    (AnnotationTool::TextBox, "󰊄", "Text"),
-    (AnnotationTool::Tape, "󰝤 ", "Tape"),
-    (AnnotationTool::Snip, "󰆞 ", "Snip"),
-    (AnnotationTool::Laser, "󰐾 ", "Laser"),
-    (AnnotationTool::Eraser, "󰇾 ", "Eraser"),
+    (AnnotationTool::Cursor, "", "Cursor"),
+    (AnnotationTool::Select, "", "Select"),
+    (AnnotationTool::Highlight, "", "Highlight"),
+    (AnnotationTool::Underline, "", "Underline"),
+    (AnnotationTool::Draw, "", "Pen"),
+    (AnnotationTool::Shape, "", "Shapes"),
+    (AnnotationTool::TextBox, "", "Text"),
+    (AnnotationTool::Tape, "", "Tape"),
+    (AnnotationTool::Snip, "", "Snip"),
+    (AnnotationTool::Laser, "", "Laser"),
+    (AnnotationTool::Eraser, "", "Eraser"),
 ];
 /// The same for the menu's paste button.
 pub(crate) const RADIAL_PASTE: &str = "Paste";

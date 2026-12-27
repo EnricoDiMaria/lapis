@@ -179,7 +179,7 @@ impl Lapis {
                 eprintln!("Lapis: failed to checkpoint document locally: {err}");
                 if self.checkpoint_failed_at.is_none() {
                     self.toast_message = Some((
-                        format!("󰀪 Local backup failed: {err}"),
+                        format!(" Local backup failed: {err}"),
                         std::time::Instant::now(),
                     ));
                 }
@@ -202,7 +202,7 @@ impl Lapis {
             }
             Err(err) => {
                 self.toast_message = Some((
-                    format!("󰅚 Page change cancelled: local backup failed ({err})"),
+                    format!(" Page change cancelled: local backup failed ({err})"),
                     std::time::Instant::now(),
                 ));
                 false
@@ -352,17 +352,17 @@ impl Lapis {
         }
         match after {
             AfterPdfSave::Stay => {
-                self.toast_message = Some(("󰄬 Saved".into(), std::time::Instant::now()));
+                self.toast_message = Some((" Saved".into(), std::time::Instant::now()));
             }
             AfterPdfSave::Home => {
                 let tutorial = self.tutorial_session.is_some();
                 self.close_pdf();
                 self.toast_message =
-                    (!tutorial).then(|| ("󰄬 Saved".into(), std::time::Instant::now()));
+                    (!tutorial).then(|| (" Saved".into(), std::time::Instant::now()));
             }
             AfterPdfSave::Open(path) => {
                 if self.tutorial_session.is_none() {
-                    self.toast_message = Some(("󰄬 Saved".into(), std::time::Instant::now()));
+                    self.toast_message = Some((" Saved".into(), std::time::Instant::now()));
                 }
                 return self.open_pdf(path, ctx);
             }
@@ -421,7 +421,7 @@ impl Lapis {
                         Completion::Done { newer_edits } => {
                             if self.complete_pdf_save(job.after, &ctx) && newer_edits {
                                 self.toast_message = Some((
-                                    "󰄬 PDF saved; newer edits are local".into(),
+                                    " PDF saved; newer edits are local".into(),
                                     std::time::Instant::now(),
                                 ));
                             }
@@ -502,7 +502,7 @@ impl Lapis {
                         self.save_session_state();
                         if self.complete_pdf_save(failure.after, &ctx) {
                             self.toast_message = Some((
-                                "󰀪 PDF not saved; local backup kept".into(),
+                                " PDF not saved; local backup kept".into(),
                                 std::time::Instant::now(),
                             ));
                         }

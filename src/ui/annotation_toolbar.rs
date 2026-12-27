@@ -4,24 +4,24 @@ use super::super::*;
 use state::{RailMetrics, SubBarMetrics};
 
 const TOOLS: &[(AnnotationTool, &str, &str)] = &[
-    (AnnotationTool::Cursor, "󰇀", "Cursor / Select PDF Text"),
-    (AnnotationTool::Select, "󰒅", "Select and Move Drawings"),
-    (AnnotationTool::Highlight, "", "Highlighter"),
-    (AnnotationTool::Underline, "󰊇", "Underline"),
-    (AnnotationTool::Draw, "󱦹", "Pen"),
-    (AnnotationTool::Shape, "󰠱", "Shapes"),
-    (AnnotationTool::TextBox, "󰊄", "Text Box"),
-    (AnnotationTool::Tape, "󰝤", "Occlusion Tape"),
-    (AnnotationTool::Snip, "󰆞", "Snip Region to Notes"),
-    (AnnotationTool::Laser, "󰐾", "Laser Pointer"),
-    (AnnotationTool::Eraser, "󰇾", "Eraser"),
+    (AnnotationTool::Cursor, "", "Cursor / Select PDF Text"),
+    (AnnotationTool::Select, "", "Select and Move Drawings"),
+    (AnnotationTool::Highlight, "", "Highlighter"),
+    (AnnotationTool::Underline, "", "Underline"),
+    (AnnotationTool::Draw, "", "Pen"),
+    (AnnotationTool::Shape, "", "Shapes"),
+    (AnnotationTool::TextBox, "", "Text Box"),
+    (AnnotationTool::Tape, "", "Occlusion Tape"),
+    (AnnotationTool::Snip, "", "Snip Region to Notes"),
+    (AnnotationTool::Laser, "", "Laser Pointer"),
+    (AnnotationTool::Eraser, "", "Eraser"),
 ];
 
 const SHAPES: &[(ShapeKind, &str, &str)] = &[
-    (ShapeKind::Rect, "󰝣", "Rectangle"),
-    (ShapeKind::Circle, "󰝥", "Circle"),
-    (ShapeKind::Line, "󰕞", "Line"),
-    (ShapeKind::Arrow, "󰁔", "Arrow"),
+    (ShapeKind::Rect, "", "Rectangle"),
+    (ShapeKind::Circle, "", "Circle"),
+    (ShapeKind::Line, "", "Line"),
+    (ShapeKind::Arrow, "", "Arrow"),
 ];
 
 const SHAPE_BUTTON_WIDTH: f32 = 72.0;
@@ -281,7 +281,7 @@ impl Lapis {
         thickness: bool,
     ) {
         let response = ui
-            .add_sized(size, egui::Button::new("󰇘"))
+            .add_sized(size, egui::Button::new(""))
             .on_hover_text("Annotation options");
         egui::Popup::menu(&response)
             .align(align)
@@ -411,7 +411,7 @@ impl Lapis {
         if ui
             .add_enabled(
                 self.can_undo_annotation(page),
-                egui::Button::new("󰕌").min_size(size),
+                egui::Button::new("").min_size(size),
             )
             .on_hover_text("Undo PDF Annotation [Ctrl+Z]")
             .clicked()
@@ -422,7 +422,7 @@ impl Lapis {
         if ui
             .add_enabled(
                 self.can_redo_annotation(page),
-                egui::Button::new("󰑎").min_size(size),
+                egui::Button::new("").min_size(size),
             )
             .on_hover_text("Redo PDF Annotation [Ctrl+Y]")
             .clicked()

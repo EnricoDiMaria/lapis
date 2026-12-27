@@ -12,6 +12,7 @@ mod doc_store;
 mod docid;
 mod export;
 mod flashcards;
+mod fonts;
 mod markdown;
 mod media;
 mod notes;

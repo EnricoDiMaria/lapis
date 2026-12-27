@@ -2,90 +2,90 @@
 
 use super::super::*;
 
-pub(in crate::workspace) const COMMAND_PALETTE_LABEL: &str = "󰘳  Command Palette…";
+pub(in crate::workspace) const COMMAND_PALETTE_LABEL: &str = "  Command Palette…";
 const INPUT_ID: &str = "lapis_command_palette_input";
 
 const COMMANDS: &[(&str, &str, &str)] = &[
     (
         "toggle_split",
-        "󰯌  Toggle Split-View (Side-by-Side PDF)",
+        "  Toggle Split-View (Side-by-Side PDF)",
         "View",
     ),
     (
         "mode_continuous",
-        "󰍜  Switch to Continuous Scroll Mode",
+        "  Switch to Continuous Scroll Mode",
         "View",
     ),
-    ("mode_single", "󰈙  Switch to Single Page Mode", "View"),
-    ("mode_book", "󰂺  Switch to Book View (Two Pages)", "View"),
+    ("mode_single", "  Switch to Single Page Mode", "View"),
+    ("mode_book", "  Switch to Book View (Two Pages)", "View"),
     (
         "mode_toggle_cont_single",
-        "󰍜  Toggle Continuous / Single Page",
+        "  Toggle Continuous / Single Page",
         "View",
     ),
     (
         "mode_slideshow",
-        "󰐨  Enter Presentation / Slideshow Mode",
+        "  Enter Presentation / Slideshow Mode",
         "View",
     ),
-    ("toggle_fullscreen", "󰊓  Toggle Fullscreen", "View"),
+    ("toggle_fullscreen", "  Toggle Fullscreen", "View"),
     (
         "toggle_sketch",
-        "󰠱  Toggle Sketch (page scratchpad)",
+        "  Toggle Sketch (page scratchpad)",
         "View",
     ),
-    ("toggle_topbar", "󰁝  Toggle Topbar Auto-hide", "View"),
-    ("fit_page", "󰊓  Fit PDF and Notes Layout", "View"),
-    ("fit_pdf_page", "󰊓  Fit Page", "View"),
+    ("toggle_topbar", "  Toggle Topbar Auto-hide", "View"),
+    ("fit_page", "  Fit PDF and Notes Layout", "View"),
+    ("fit_pdf_page", "  Fit Page", "View"),
     (
         "toggle_topbar_position",
-        "󰁝  Move Topbar to Bottom / Top",
+        "  Move Topbar to Bottom / Top",
         "View",
     ),
-    ("toggle_dark", "󰔎  Toggle PDF Smart Dark Mode", "Appearance"),
+    ("toggle_dark", "  Toggle PDF Smart Dark Mode", "Appearance"),
     (
         "insert_blank",
-        "󰐕  Insert Blank Ruled Page After Current Page",
+        "  Insert Blank Ruled Page After Current Page",
         "Document",
     ),
-    ("delete_page", "󰆴  Delete Current Page from PDF", "Document"),
+    ("delete_page", "  Delete Current Page from PDF", "Document"),
     (
         "download_orig",
-        "󰇚  Download / Save Original Unmodified PDF...",
+        "  Download / Save Original Unmodified PDF...",
         "Document",
     ),
-    ("global_search", "󰍉  Search notes, pages & audio", "Search"),
+    ("global_search", "  Search notes, pages & audio", "Search"),
     (
         "flashcards",
-        "󰘸  Open Active Recall Flashcards Deck",
+        "  Open Active Recall Flashcards Deck",
         "Study",
     ),
     (
         "export_anki",
-        "󰈇  Export Notes Flashcards to Anki (.tsv)",
+        "  Export Notes Flashcards to Anki (.tsv)",
         "Study",
     ),
-    ("tool_cursor", "󰇀  Tool: Cursor / Text Selection", "Tools"),
+    ("tool_cursor", "  Tool: Cursor / Text Selection", "Tools"),
     (
         "tool_pen",
-        "󰏫  Tool: Freehand Pen (Chaikin Smoothed)",
+        "  Tool: Freehand Pen (Chaikin Smoothed)",
         "Tools",
     ),
-    ("tool_highlight", "  Tool: Highlighter", "Tools"),
+    ("tool_highlight", "  Tool: Highlighter", "Tools"),
     (
         "tool_tape",
-        "󰝤  Tool: Occlusion Tape (Active Recall)",
+        "  Tool: Occlusion Tape (Active Recall)",
         "Tools",
     ),
-    ("tool_laser", "󰐾  Tool: Laser Pointer", "Tools"),
+    ("tool_laser", "  Tool: Laser Pointer", "Tools"),
     (
         "tool_snip",
-        "󰆞  Tool: Snip Region to Markdown Notes",
+        "  Tool: Snip Region to Markdown Notes",
         "Tools",
     ),
-    ("tool_eraser", "󰇾  Tool: Eraser", "Tools"),
-    ("undo", "󰕌  Undo PDF Annotation", "Edit"),
-    ("redo", "󰑎  Redo PDF Annotation", "Edit"),
+    ("tool_eraser", "  Tool: Eraser", "Tools"),
+    ("undo", "  Undo PDF Annotation", "Edit"),
+    ("redo", "  Redo PDF Annotation", "Edit"),
 ];
 
 struct CommandMatch {
@@ -129,7 +129,7 @@ impl Lapis {
         {
             filtered.push(CommandMatch {
                 id: "__jump_page__",
-                label: format!("󰁔  Jump to Page {page}"),
+                label: format!("  Jump to Page {page}"),
                 category: "Navigation",
                 page: Some(page),
                 enabled: true,

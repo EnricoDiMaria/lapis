@@ -5511,7 +5511,7 @@ pub(crate) mod tests {
 
     #[test]
     fn header_multibyte_does_not_panic() {
-        assert_eq!(parse_slide_header("### 󰗊 Lecture Transcript"), None);
+        assert_eq!(parse_slide_header("###  Lecture Transcript"), None);
         assert_eq!(parse_slide_header("è un esempio"), None);
     }
 
