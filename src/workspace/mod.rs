@@ -1407,7 +1407,7 @@ impl Lapis {
             ctx,
             settings.custom_font_path.as_deref(),
             settings.notes_font_path.as_deref(),
-            settings.ui_font_scale,
+            settings.ui_font_scale * settings.ui_density.glyph_scale(),
         );
     }
     fn rebuild_spellchecker(&mut self) {

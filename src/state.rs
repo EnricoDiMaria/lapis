@@ -225,6 +225,8 @@ fn default_split_zoom() -> f32 {
 /// How tightly the whole interface is packed: bars, panels, spacing and text.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
 pub enum UiDensity {
+    /// Larger than Standard.
+    Enlarged,
     #[default]
     Standard,
     Compact,
@@ -244,6 +246,7 @@ impl<'de> Deserialize<'de> for UiDensity {
             Repr::Flag(true) => Self::Compact,
             Repr::Flag(false) => Self::Standard,
             Repr::Name(name) => match name.as_str() {
+                "Enlarged" => Self::Enlarged,
                 "Compact" => Self::Compact,
                 "Ultra" => Self::Ultra,
                 _ => Self::Standard,
@@ -307,23 +310,36 @@ pub struct GlobalMetrics {
     pub font_scale: f32,
 }
 
+/// How much larger than Standard the Enlarged interface is.
+const ENLARGED: f32 = 1.18;
+
 impl UiDensity {
     /// Factor for fixed sizes in panels (button heights, margins).
     pub fn scale(self) -> f32 {
         match self {
+            Self::Enlarged => ENLARGED,
             Self::Standard => 1.0,
             Self::Compact => 0.88,
             Self::Ultra => 0.78,
         }
     }
 
+    /// Extra size of every interface glyph. The other tiers shrink egui's text styles; this one
+    /// scales the fonts, so that text and icons with fixed sizes grow too.
+    pub fn glyph_scale(self) -> f32 {
+        if self == Self::Enlarged { ENLARGED } else { 1.0 }
+    }
+
     pub fn global(self) -> GlobalMetrics {
         let (item_spacing, pad, interact_y, window_margin, menu_margin) = match self {
+            Self::Enlarged => ([6.0, 5.0], [8.0, 4.0], 22.0, 8, 8),
             Self::Standard => ([5.0, 4.0], [6.0, 3.0], 18.0, 6, 6),
             Self::Compact => ([4.0, 3.0], [5.0, 2.0], 17.0, 5, 4),
             Self::Ultra => ([3.0, 2.0], [4.0, 1.0], 15.0, 4, 3),
         };
         let (indent, icon_width, icon_inner, font_scale) = match self {
+            // Text grows through `glyph_scale` instead.
+            Self::Enlarged => (21.0, 17.0, 9.5, 1.0),
             Self::Standard => (18.0, 14.0, 8.0, 1.0),
             Self::Compact => (15.0, 13.0, 7.0, 0.93),
             Self::Ultra => (12.0, 12.0, 6.5, 0.86),
@@ -343,6 +359,7 @@ impl UiDensity {
 
     pub fn bar(self) -> BarMetrics {
         let (row_h, margin_y, pad_y, dot_radius, dot_inset) = match self {
+            Self::Enlarged => (32.0, 4, 4.0, 4.0, 2.0),
             Self::Standard => (27.0, 3, 3.0, 3.5, 2.0),
             Self::Compact => (22.0, 2, 1.0, 3.0, 2.5),
             Self::Ultra => (20.0, 1, 0.0, 2.5, 2.5),
@@ -352,6 +369,10 @@ impl UiDensity {
 
     pub fn sub_bar(self) -> SubBarMetrics {
         match self {
+            Self::Enlarged => SubBarMetrics {
+                height: 44.0, margin_y: 5, spacing: 5.0, pad_y: 4.0, btn: [34.0, 32.0], icon: 14.5,
+                swatch_box: 24.0, swatch_fill: 9.0, swatch_ring: 11.0, shape_btn_h: 28.0,
+            },
             Self::Standard => SubBarMetrics {
                 height: 36.0, margin_y: 4, spacing: 4.0, pad_y: 3.0, btn: [28.0, 26.0], icon: 14.5,
                 swatch_box: 20.0, swatch_fill: 7.5, swatch_ring: 9.0, shape_btn_h: 24.0,
@@ -369,6 +390,9 @@ impl UiDensity {
 
     pub fn rail(self) -> RailMetrics {
         match self {
+            Self::Enlarged => RailMetrics {
+                width: 52.0, margin: [6, 9], spacing: 6.0, pad_y: 4.0, btn: [38.0, 36.0], icon: 15.5,
+            },
             Self::Standard => RailMetrics {
                 width: 44.0, margin: [5, 8], spacing: 5.0, pad_y: 3.0, btn: [32.0, 30.0], icon: 15.5,
             },
@@ -766,6 +790,13 @@ mod ui_density_tests {
     #[test]
     fn denser_levels_are_strictly_smaller() {
         use UiDensity::*;
+        assert!(Enlarged.bar().row_h > Standard.bar().row_h);
+        assert!(Enlarged.sub_bar().height > Standard.sub_bar().height);
+        assert!(Enlarged.rail().btn[1] > Standard.rail().btn[1]);
+        assert!(Enlarged.scale() > Standard.scale());
+        assert!(Enlarged.glyph_scale() > Standard.glyph_scale());
+        let saved = serde_json::to_string(&Enlarged).unwrap();
+        assert_eq!(serde_json::from_str::<UiDensity>(&saved).unwrap(), Enlarged);
         assert!(Standard.bar().row_h > Compact.bar().row_h);
         assert!(Compact.bar().row_h > Ultra.bar().row_h);
         assert!(Standard.sub_bar().height > Compact.sub_bar().height);
@@ -778,7 +809,7 @@ mod ui_density_tests {
         assert!(Standard.global().font_scale > Compact.global().font_scale);
         assert!(Compact.global().font_scale > Ultra.global().font_scale);
         // Each button fits inside its bar after the margins.
-        for d in [Standard, Compact, Ultra] {
+        for d in [Enlarged, Standard, Compact, Ultra] {
             let s = d.sub_bar();
             assert!(s.btn[1] + 2.0 * f32::from(s.margin_y) <= s.height);
         }

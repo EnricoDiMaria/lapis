@@ -1529,6 +1529,38 @@ mod touch_pan_page_view_tests {
     }
 
     #[test]
+    fn the_enlarged_interface_leaves_the_page_size_and_icons_centred() {
+        use crate::state::UiDensity;
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(the_enlarged_interface_leaves_the_page_size_and_icons_centred);
+        let mut view = View::new(&root, 3);
+        view.app.show_tools_rail = true;
+        view.app.show_notes = true;
+        view.app.zoom_mode = ZoomMode::Custom;
+        view.app.zoom_scale = 1.25;
+        view.settle();
+        // Wait for the worker to report the page's real proportions.
+        for _ in 0..40 {
+            view.draw(vec![]);
+        }
+        view.settle();
+        let page = (view.app.last_layout.0, view.app.last_layout.1);
+
+        view.app.app_state.settings.ui_density = UiDensity::Enlarged;
+        let ctx = view.ctx.clone();
+        view.app.apply_fonts(&ctx);
+        for mode in [NoteMode::Edit, NoteMode::Sketch] {
+            view.app.note_mode = mode;
+            view.settle();
+            let off = off_center_icons(&view);
+            assert!(off.is_empty(), "{}", off.join("\n"));
+        }
+        assert_eq!(view.app.zoom_scale, 1.25);
+        let now = (view.app.last_layout.0, view.app.last_layout.1);
+        assert_eq!(now, page, "the page keeps its size");
+    }
+
+    #[test]
     fn only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off() {
         use crate::test_support::isolated_dir;
         let root = isolated_dir!(only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off);

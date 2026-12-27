@@ -741,6 +741,7 @@ impl Lapis {
                                                                 ui,
                                                                 &mut density,
                                                                 &[
+                                                                    (state::UiDensity::Enlarged, "Enlarged"),
                                                                     (state::UiDensity::Standard, "Standard"),
                                                                     (state::UiDensity::Compact, "Compact"),
                                                                     (state::UiDensity::Ultra, "Ultra-compact"),
@@ -748,6 +749,8 @@ impl Lapis {
                                                                 110.0,
                                                             ) {
                                                                 self.app_state.settings.ui_density = density;
+                                                                // Enlarged also scales the fonts.
+                                                                self.apply_fonts(ui.ctx());
                                                                 settings_dirty = true;
                                                             }
                                                         });

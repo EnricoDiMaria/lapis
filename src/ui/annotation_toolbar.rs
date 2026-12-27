@@ -40,14 +40,17 @@ impl BarLayout {
         let button = metrics.btn[0] + metrics.spacing;
         let core = (TOOLS.len() + 2) as f32 * button - metrics.spacing;
         let colors = ANNOTATION_PALETTE.len() as f32 * (metrics.swatch_box + metrics.spacing);
-        let shapes = SHAPES.len() as f32 * (SHAPE_BUTTON_WIDTH + metrics.spacing);
+        // The fixed-width controls grow with a larger interface (28 pt is Standard's button).
+        let grow = (metrics.btn[0] / 28.0).max(1.0);
+        let shapes = SHAPES.len() as f32 * (SHAPE_BUTTON_WIDTH * grow + metrics.spacing);
+        let stroke_controls = STROKE_CONTROLS_WIDTH * grow;
         let has_thickness = uses_stroke_width(tool);
         let inline_colors = width >= core + colors + if has_thickness { button } else { 0.0 };
         let inline_thickness =
-            has_thickness && inline_colors && width >= core + colors + STROKE_CONTROLS_WIDTH;
+            has_thickness && inline_colors && width >= core + colors + stroke_controls;
         let inline_shapes = tool == AnnotationTool::Shape
             && inline_thickness
-            && width >= core + colors + STROKE_CONTROLS_WIDTH + shapes;
+            && width >= core + colors + stroke_controls + shapes;
         let visible_tools = if width >= core + button {
             TOOLS.len()
         } else {

@@ -4342,6 +4342,8 @@ mod topbar_layout_tests {
             assert!(topbar_stage(510.0, density) >= 3);
             assert_eq!(topbar_stage(1400.0, density), 0);
         }
+        assert_eq!(topbar_stage(300.0, UiDensity::Enlarged), 5);
+        assert_eq!(topbar_stage(1400.0, UiDensity::Enlarged), 0);
     }
 
     #[test]
@@ -4357,8 +4359,14 @@ mod topbar_layout_tests {
             Some(pdf),
         );
         let mut frame = eframe::Frame::_new_kittest();
-        for density in [UiDensity::Standard, UiDensity::Compact, UiDensity::Ultra] {
+        for density in [
+            UiDensity::Enlarged,
+            UiDensity::Standard,
+            UiDensity::Compact,
+            UiDensity::Ultra,
+        ] {
             app.app_state.settings.ui_density = density;
+            app.apply_fonts(&ctx);
             for width in [1400.0, 560.0, 300.0, 720.0, 420.0, 1050.0] {
                 let rect = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(width, 400.0));
                 let mut out = ctx.run_ui(

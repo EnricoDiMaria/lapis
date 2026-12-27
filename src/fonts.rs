@@ -53,7 +53,8 @@ fn definitions(
     ui_scale: f32,
 ) -> FontDefinitions {
     let ui_scale = if ui_scale.is_finite() {
-        ui_scale.clamp(UI_SCALES[0], UI_SCALES[5])
+        // The text size setting, times what the Enlarged density adds.
+        ui_scale.clamp(UI_SCALES[0], UI_SCALES[5] * 1.2)
     } else {
         DEFAULT_UI_SCALE
     };

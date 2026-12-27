@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Enlarged** interface density, above Standard, for larger toolbars, panels, icons, menus and text.
 - **Interface text size** setting, 90 % to 140 %.
 - **Choose what the radial menu shows** in Settings. Tape, Snip and Laser are now hidden from it by default.
 - **Highlight and underline follow the page's text**, across lines, and are saved as standard PDF markup annotations. Pages without text are drawn freely, and Settings > Drawing can restore freehand drawing for either tool.

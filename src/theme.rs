@@ -652,7 +652,11 @@ impl SuiteTheme {
     pub fn apply_density(&self, ctx: &egui::Context, density: crate::state::UiDensity) {
         let m = density.global();
         let mut style = (*ctx.style_of(egui::Theme::Dark)).clone();
-        if density != crate::state::UiDensity::Standard {
+        if density == crate::state::UiDensity::Enlarged {
+            style.spacing.item_spacing = egui::vec2(m.item_spacing[0], m.item_spacing[1]);
+            style.spacing.button_padding =
+                egui::vec2(self.button_padding[0], self.button_padding[1]) * density.scale();
+        } else if density != crate::state::UiDensity::Standard {
             style.spacing.item_spacing = egui::vec2(m.item_spacing[0], m.item_spacing[1]);
             style.spacing.button_padding = egui::vec2(
                 self.button_padding[0].min(m.pad[0]),
