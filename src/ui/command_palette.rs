@@ -315,7 +315,7 @@ impl Lapis {
             }
             "insert_blank" => self.insert_blank_page_after(
                 self.current_page,
-                self.app_state.settings.default_page_style,
+                self.blank_page_style(),
                 ctx,
             ),
             "delete_page" => self.request_delete_page(self.current_page, ctx),

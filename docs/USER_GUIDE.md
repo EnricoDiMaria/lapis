@@ -388,9 +388,11 @@ Use the **New Page** toolbar button to insert a page after the current page.
   <img src="images/07-custom-pages.png" alt="Custom study page styles" width="80%">
 </p>
 
-A normal click inserts a page using the configured default style.
+A normal click inserts a page using this file’s style. Right-click the button to pick another one: that choice becomes the file’s own default for the pages you add later, including after reopening it. It is saved with the PDF, like hidden pages and bookmarks.
 
-Right-click the button to choose a different style:
+Files where you have not picked a style use the default in **Settings**. There, **Use the global style here** makes the open file follow it again.
+
+The styles are:
 
 | Style | Description |
 |---|---|

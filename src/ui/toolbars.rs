@@ -621,7 +621,7 @@ impl Lapis {
         let response = ui
             .add(egui::Button::new(if labeled { "  New Page" } else { "" }).min_size(btn_size))
             .on_hover_text(
-                "Click: add a page with the default style · Right-click: choose page style",
+                "Click: add a page with this file's style · Right-click: choose page style",
             );
 
         let mut chosen_style = None;
@@ -650,7 +650,7 @@ impl Lapis {
                         "Completely empty page",
                     ),
                 ] {
-                    let selected = self.app_state.settings.default_page_style == style;
+                    let selected = self.blank_page_style() == style;
                     let row_label = if selected {
                         format!("●  {label}")
                     } else {
@@ -667,15 +667,17 @@ impl Lapis {
                     let row = row.on_hover_text(description);
                     if row.clicked() {
                         chosen_style = Some(style);
+                        // An explicit pick becomes this file's default.
+                        self.doc_overrides.blank_style = Some(style);
                         ui.close();
                     }
                 }
                 ui.separator();
-                ui.small("Current default is marked with a dot.");
+                ui.small("The dot marks this file's default.");
             });
 
         if response.clicked() {
-            chosen_style = Some(self.app_state.settings.default_page_style);
+            chosen_style = Some(self.blank_page_style());
         }
         if let Some(style) = chosen_style {
             if labeled {

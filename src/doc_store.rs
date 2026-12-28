@@ -22,6 +22,8 @@ pub struct DocOverrides {
     pub eraser_px: Option<f32>,
     /// Spellcheck switched off for this document.
     pub spellcheck_off: bool,
+    /// The template last picked for new blank pages in this file.
+    pub blank_style: Option<crate::notes::BlankPageStyle>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

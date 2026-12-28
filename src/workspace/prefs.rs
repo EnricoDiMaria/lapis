@@ -44,6 +44,14 @@ impl Lapis {
             self.app_state.settings.spellcheck_enabled && !self.doc_overrides.spellcheck_off;
     }
 
+    /// The template of the next blank page: the one last picked in this file, else the global
+    /// default.
+    pub(super) fn blank_page_style(&self) -> notes::BlankPageStyle {
+        self.doc_overrides
+            .blank_style
+            .unwrap_or(self.app_state.settings.default_page_style)
+    }
+
     /// Restores the global tool choices at startup.
     pub(super) fn restore_tool_prefs(&mut self) {
         let tools = self.app_state.tools;
@@ -254,6 +262,28 @@ mod tests {
         app.choose_tool(AnnotationTool::Draw);
         assert_eq!(app.annotation_tool, AnnotationTool::Draw);
         assert_eq!(app.sketch.tool, SketchTool::Arrow);
+    }
+
+    #[test]
+    fn the_picked_blank_page_style_stays_with_its_file() {
+        use crate::notes::BlankPageStyle::{Grid, Ruled};
+        let root = isolated_dir!(the_picked_blank_page_style_stays_with_its_file);
+        let ctx = egui::Context::default();
+        let mut app = app(&ctx);
+        let (a, b) = (root.join("a.pdf"), root.join("b.pdf"));
+        pdf(&a, "style-a");
+        pdf(&b, "style-b");
+        app.app_state.settings.default_page_style = Ruled;
+
+        assert!(app.open_pdf(a.clone(), &ctx));
+        assert_eq!(app.blank_page_style(), Ruled);
+        app.doc_overrides.blank_style = Some(Grid);
+        app.insert_blank_page_after(1, Grid, &ctx);
+
+        assert!(app.open_pdf(b, &ctx));
+        assert_eq!(app.blank_page_style(), Ruled, "another file is not affected");
+        assert!(app.open_pdf(a, &ctx));
+        assert_eq!(app.blank_page_style(), Grid);
     }
 
     /// What Save and closing do, without the background worker.

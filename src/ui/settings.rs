@@ -672,6 +672,14 @@ impl Lapis {
                                                                 self.app_state.settings.default_page_style = page_style;
                                                                 settings_dirty = true;
                                                             }
+                                                            if let Some(style) = self.doc_overrides.blank_style {
+                                                                ui.horizontal_wrapped(|ui| {
+                                                                    ui.weak(format!("This document uses {style:?}."));
+                                                                    if ui.button("Use the global style here").clicked() {
+                                                                        self.doc_overrides.blank_style = None;
+                                                                    }
+                                                                });
+                                                            }
 
                                                             settings_subheading(ui, "Slideshow + Notes");
                                                             ui.weak("What the Notes panel does on pages without annotations.");
