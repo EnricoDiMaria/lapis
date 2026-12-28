@@ -275,16 +275,13 @@ With the Cursor tool, dragging the PDF page with a pen or finger shows a grabbin
 
 If fingers on your tablet scroll the opposite way from your laptop touchpad, turn on **Settings > Page scrolling > Reverse finger scrolling**. It applies to finger drags on the PDF page and Split View, not to the pen. Leave it off on a touchscreen, where the page should follow your finger.
 
-### First press on a canvas
+### Focus follows the pointer
 
-With a drawing tool, the first click or pen tap only gets you back to work, and draws nothing, when:
+The first click or pen tap on the page or the sketch acts at once: you never have to click first to "activate" an area. Tool shortcuts act on whichever of the two the pointer was last over.
 
-- a menu, popup or the radial menu is open (the press closes it);
-- you were typing in a text field, such as the note editor;
-- the Lapis window has just regained focus;
-- you were using the other canvas (page or sketch), or have not used the sketch yet.
+The one exception is an open menu, popup or radial menu: with a drawing tool, the first press on a canvas only closes it.
 
-The next press draws normally. The Cursor, Select, Hand and Laser tools always respond to the first press.
+The **notes editor** takes the keyboard when you click in it, not when you hover over it. While you are typing, moving the pointer elsewhere and scrolling the PDF with the wheel do not interrupt you, and the notes stay on the page you are writing about. Click outside the editor to release the keyboard; the notes then move to the page you are viewing, unless they are locked.
 
 ### Highlight and underline on text
 
@@ -465,7 +462,7 @@ Hold **Spacebar** and move the pointer to draw in the Sketch canvas without clic
 - `Ctrl + Plus`, `Ctrl + Minus` and `Ctrl + 0` zoom the sketch.
 - The radial menu and the command palette choose sketch tools too.
 
-Click the PDF page or a tool on the PDF annotation bar to send shortcuts back to the page. Drawing tools show the same pointers as on the page.
+Move the pointer over the PDF page, or click a tool on the PDF annotation bar, to send shortcuts back to the page. Drawing tools show the same pointers as on the page.
 
 **Toolbar:**
 
@@ -473,7 +470,7 @@ Click the PDF page or a tool on the PDF annotation bar to send shortcuts back to
   whole strokes; the text tool creates a box where you click (click it again to edit it).
 - **Colors and sizes:** six colors and four sizes, which also set the text size. In a very narrow panel they
   collapse into a single button.
-- **Undo / Redo:** the Sketch toolbar uses the sketch page's history, including when the notes panel is locked to a different page. Outside a text editor, `Ctrl + Z` and `Ctrl + Y` use Sketch history after you interact with that sketch.
+- **Undo / Redo:** the Sketch toolbar uses the sketch page's history, including when the notes panel is locked to a different page. Outside a text editor, `Ctrl + Z` and `Ctrl + Y` use Sketch history after you point at or use that sketch.
 - **Menu (`…`):** the background (blank, ruled, grid, dotted) for this page, zoom and *Clear sketch*
   (which can be undone).
 

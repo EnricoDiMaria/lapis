@@ -143,9 +143,7 @@ pub struct SketchState {
     /// Pointer position over the canvas, in sketch units: where Ctrl+V pastes.
     pub(crate) pointer_at: Option<(f32, f32)>,
     pub(crate) can_paste: bool,
-    /// The app sets these: a first press on an unfocused canvas, or while something else is
-    /// open (`busy`), only focuses the sketch.
-    pub(crate) focus_click: bool,
+    /// Set by the app while a menu is open: a press then only closes it.
     pub(crate) busy: bool,
     /// The press in progress draws nothing.
     swallowing: bool,
@@ -183,7 +181,6 @@ impl Default for SketchState {
             selection: Default::default(),
             pointer_at: None,
             can_paste: false,
-            focus_click: false,
             busy: false,
             swallowing: false,
             dismiss_popups: false,
@@ -1014,11 +1011,11 @@ fn swallow_press(ui: &egui::Ui, st: &mut SketchState, page: u32, resp: &egui::Re
         st.swallowing = false;
     }
     let draws = !matches!(st.tool, SketchTool::Hand | SketchTool::Select);
-    if pressed
-        && draws
-        && resp.contains_pointer()
-        && (st.busy || (st.focus_click && st.focused_page.is_none()))
-    {
+    // Tool shortcuts follow the pointer onto the sketch.
+    if resp.contains_pointer() {
+        st.focused_page = Some(page);
+    }
+    if pressed && draws && resp.contains_pointer() && st.busy {
         st.swallowing = true;
         st.dismiss_popups = true;
         st.focused_page = Some(page);
@@ -2172,15 +2169,13 @@ mod tests {
     }
 
     #[test]
-    fn the_first_press_on_an_unfocused_sketch_draws_nothing() {
+    fn the_first_press_draws_unless_it_only_closes_a_menu() {
         let mut h = Harness::new(400.0, 600.0);
-        h.st.focus_click = true;
+        // Nothing was focused before: the stroke is drawn at once.
         h.drag((100.0, 200.0), (200.0, 200.0));
-        assert!(h.sketches.get(&1).is_none_or(|s| s.strokes.is_empty()));
-        h.drag((100.0, 300.0), (200.0, 300.0));
         assert_eq!(h.strokes().len(), 1);
+        assert!(h.st.is_in_use(), "shortcuts now act on the sketch");
 
-        // With a menu open, the press is swallowed even though the sketch had focus.
         h.st.busy = true;
         h.drag((100.0, 400.0), (200.0, 400.0));
         assert_eq!(h.strokes().len(), 1);

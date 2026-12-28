@@ -331,6 +331,7 @@ impl Lapis {
         self.is_rendering = true;
         self.note_page = start_page;
         self.lock_note_page = false;
+        self.note_hold = false;
         self.audio_dock_open = false;
         self.audio_dock_height = 0.0;
 

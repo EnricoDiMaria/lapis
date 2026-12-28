@@ -378,7 +378,6 @@ impl Lapis {
                         let ink_before = self.ink();
                         self.sketch.auto_pan = self.app_state.settings.sketch_auto_pan;
                         self.sketch.can_paste = self.annotation_clipboard.is_some();
-                        self.sketch.focus_click = true;
                         self.sketch.selection.accent = theme::rgb(self.theme.accent);
                         self.sketch.busy = self.click_guard.busy;
                         let mut ink = ink_before;

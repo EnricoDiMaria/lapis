@@ -40,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The interface text is 10 % larger by default.
 - **New fonts:** Inter for the interface, Literata for notes and Phosphor icons, with Noto Sans Math and Noto Sans Symbols 2 as fallbacks. They replace the JetBrains Mono Nerd Font. Code uses Hack, and PDF export embeds Hack for characters outside the standard set.
 - The interface font and the notes font are set separately.
-- The first click or pen tap on a canvas that was not in use (open menu, text field, refocused window, or the other canvas) now only dismisses and focuses; it no longer draws.
+- Focus follows the pointer: the first click or pen tap on the page or sketch acts at once, and tool shortcuts go to the one last pointed at. A press that closes an open menu still draws nothing.
 - The split-view pane now behaves like the main page view: its page is rendered for the size it is shown at (so zooming the pane stays sharp), the previous page stays on screen while the next one loads, you can only draw or select on a page that is fully rendered, and the pen drags the page and turns it, like the wheel, at its edges.
 - New text boxes are placed with the middle of their left edge where you click (on PDF pages and in the sketch), so the line you type starts at the pointer. A dragged rectangle starts exactly where you pressed.
 - The stroke thickness sliders are logarithmic and go from 0.5 to 18, so the default (2.5) sits a little below the middle instead of at the thin end.
@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Scrolling the PDF while typing in the notes no longer takes the keyboard away or switches to another page's note.
 - The placeholders of page text boxes and of the notes editor use the same font size as the text you type.
 - Icons are centred in their buttons: the bundled icon font recorded wrong side bearings.
 - Icons in buttons and labels are centred again: the fractional spaces that compensated for the old icon font are gone.

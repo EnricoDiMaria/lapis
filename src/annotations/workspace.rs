@@ -3418,6 +3418,18 @@ mod tests {
     }
 
     #[test]
+    fn the_first_press_on_the_page_draws_after_using_the_sketch() {
+        let root = isolated_dir!(the_first_press_on_the_page_draws_after_using_the_sketch);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        h.app.show_notes = true;
+        h.app.note_mode = NoteMode::Sketch;
+        h.app.sketch.seed_undo_for_test(1);
+        h.drag(&[(100.0, 100.0), (200.0, 150.0), (300.0, 200.0)]);
+        assert_eq!(h.page().len(), 1);
+        assert!(!h.app.sketch.is_in_use(), "shortcuts are back on the page");
+    }
+
+    #[test]
     fn the_first_press_on_a_page_under_a_menu_draws_nothing() {
         let root = isolated_dir!(the_first_press_on_a_page_under_a_menu_draws_nothing);
         for tool in [AnnotationTool::Draw, AnnotationTool::Shape, AnnotationTool::TextBox] {

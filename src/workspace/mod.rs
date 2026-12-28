@@ -368,6 +368,8 @@ pub(crate) struct Lapis {
     align_to: u32,
     note_page: u32,
     lock_note_page: bool,
+    /// The notes editor is being typed in, so it stays on its page.
+    note_hold: bool,
     show_audio_trimmer: bool,
     trim_start_ms: u64,
     trim_end_ms: u64,
@@ -618,6 +620,7 @@ impl Lapis {
             align_to: 1,
             note_page: 1,
             lock_note_page: true,
+            note_hold: false,
             show_audio_trimmer: false,
             trim_start_ms: 0,
             trim_end_ms: 0,

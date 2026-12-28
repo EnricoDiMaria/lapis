@@ -1623,6 +1623,59 @@ mod touch_pan_page_view_tests {
     }
 
     #[test]
+    fn typing_in_the_notes_survives_hovering_and_scrolling_the_pdf() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(typing_in_the_notes_survives_hovering_and_scrolling_the_pdf);
+        let mut view = View::new(&root, 4);
+        view.app.show_notes = true;
+        view.app.note_mode = NoteMode::Edit;
+        view.app.set_view_mode(ViewMode::Continuous);
+        view.app.zoom_mode = ZoomMode::Custom;
+        view.app.zoom_scale = 1.5;
+        for _ in 0..40 {
+            view.draw(vec![]);
+        }
+        view.app.focus_note_editor = true;
+        view.settle();
+        let editor = view.app.note_editor_id();
+        let focused = |view: &View| view.ctx.memory(|m| m.has_focus(editor));
+        assert!(focused(&view));
+
+        // Over the PDF: the wheel scrolls it, the keyboard stays with the notes.
+        let (x, y) = view.center();
+        view.draw(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
+        for _ in 0..6 {
+            view.draw(vec![egui::Event::MouseWheel {
+                source: egui::MouseWheelSource::Unknown,
+                unit: egui::MouseWheelUnit::Point,
+                delta: egui::vec2(0.0, -400.0),
+                phase: egui::TouchPhase::Move,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        view.settle();
+        assert!(view.app.pdf_scroll_offset.y > 500.0, "the PDF scrolled");
+        assert!(view.app.current_page > 1);
+        assert!(focused(&view), "still typing");
+        assert_eq!(view.app.note_page, 1, "on the same page's note");
+        view.draw(vec![egui::Event::Text("kept".into())]);
+        assert_eq!(view.app.notes.get(&1).map(String::as_str), Some("kept"));
+
+        // A click on the PDF releases the keyboard, and the notes catch up.
+        for pressed in [true, false] {
+            view.draw(vec![egui::Event::PointerButton {
+                pos: egui::pos2(x, y),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        }
+        view.settle();
+        assert!(!focused(&view));
+        assert_eq!(view.app.note_page, view.app.current_page);
+    }
+
+    #[test]
     fn only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off() {
         use crate::test_support::isolated_dir;
         let root = isolated_dir!(only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off);

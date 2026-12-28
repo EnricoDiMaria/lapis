@@ -319,7 +319,7 @@ impl Lapis {
             self.audio_index.save(&self.pdf_path);
         }
         self.target_page = page;
-        if !self.lock_note_page {
+        if self.notes_follow_page() {
             self.note_page = page;
             self.current_note = self.notes.get(&page).cloned().unwrap_or_default();
         }
