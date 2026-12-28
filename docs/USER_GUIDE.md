@@ -283,6 +283,8 @@ The one exception is an open menu, popup or radial menu: with a drawing tool, th
 
 The **notes editor** takes the keyboard when you click in it, not when you hover over it. While you are typing, moving the pointer elsewhere and scrolling the PDF with the wheel do not interrupt you, and the notes stay on the page you are writing about. Click outside the editor to release the keyboard; the notes then move to the page you are viewing, unless they are locked.
 
+When you drag a text selection to the top or bottom edge of the notes, or past it, the notes scroll and the selection grows with them. The farther out the pointer is, the faster they move; bring it back inside or release the button to stop.
+
 ### Highlight and underline on text
 
 On a page with selectable text, drag over the words with **Highlight** or **Underline**. The mark follows the text, over as many lines as you select on that page, and is saved as standard PDF highlight and underline annotations that other viewers understand. One drag is one undo step; each line is a separate mark, so the eraser and the Select tool work line by line.

@@ -3,6 +3,39 @@
 use super::super::*;
 use crate::workspace::pdf_text::append_highlighted;
 
+/// A selection dragged this close to the top or bottom of the notes view, or past it, scrolls.
+const AUTOSCROLL_EDGE: f32 = 14.0;
+/// Scroll speed per point beyond that line, in points per second, and its ceiling.
+const AUTOSCROLL_GAIN: f32 = 14.0;
+const AUTOSCROLL_MAX: f32 = 2400.0;
+
+/// Scrolls the notes while a selection is dragged at or beyond an edge of the view. The editor
+/// extends the selection by itself, from the pointer's place in the moving text.
+fn autoscroll_selection(ui: &egui::Ui, editor: &egui::Response) {
+    if !editor.dragged_by(egui::PointerButton::Primary) {
+        return;
+    }
+    let view = ui.clip_rect();
+    // `egui` would otherwise jump to the cursor at its own pace. A later request for what is
+    // already visible replaces that one, so only the speed below moves the text.
+    // Both requests must be instant: an animated one would keep moving after the pointer is back.
+    let instant = egui::style::ScrollAnimation::none();
+    ui.scroll_to_rect_animation(view.shrink(4.0), None, instant);
+    let (pointer, dt) = ui.input(|i| (i.pointer.latest_pos(), i.stable_dt.min(0.1)));
+    let Some(pointer) = pointer else {
+        return;
+    };
+    // Positive below the view, negative above it.
+    let beyond = (pointer.y - (view.bottom() - AUTOSCROLL_EDGE)).max(0.0)
+        - (view.top() + AUTOSCROLL_EDGE - pointer.y).max(0.0);
+    if beyond == 0.0 {
+        return;
+    }
+    let speed = (beyond * AUTOSCROLL_GAIN).clamp(-AUTOSCROLL_MAX, AUTOSCROLL_MAX);
+    ui.scroll_with_delta_animation(egui::vec2(0.0, -speed * dt), instant);
+    ui.ctx().request_repaint();
+}
+
 impl Lapis {
     pub(in crate::workspace) fn render_notes_panel_contents(
         &mut self,
@@ -654,6 +687,7 @@ impl Lapis {
                                 );
 
                             let output = text_edit.show(ui);
+                            autoscroll_selection(ui, &output.response);
                             if right_press && output.response.hovered() {
                                 // Store on mouse *press*: `secondary_clicked` fires on release,
                                 // after TextEdit may already have collapsed its selection.

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Dragging a text selection past the top or bottom of the notes editor scrolls it, faster the farther out you go.
 - **Blank page style per file:** the style you pick for a new page becomes that file's default, saved with the PDF.
 - Slideshow and Slideshow with Notes hide the pointer after 1.5 seconds without use, and show it again on movement.
 - **Enlarged** interface density, above Standard, for larger toolbars, panels, icons, menus and text.

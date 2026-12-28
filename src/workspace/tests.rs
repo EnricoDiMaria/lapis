@@ -1676,6 +1676,68 @@ mod touch_pan_page_view_tests {
     }
 
     #[test]
+    fn a_selection_dragged_past_the_notes_view_scrolls_it() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(a_selection_dragged_past_the_notes_view_scrolls_it);
+        let mut view = View::new(&root, 2);
+        view.app.show_notes = true;
+        view.app.note_mode = NoteMode::Edit;
+        view.app.current_note = (0..200).map(|i| format!("line {i}\n")).collect();
+        view.app.notes.insert(1, view.app.current_note.clone());
+        for _ in 0..40 {
+            view.draw(vec![]);
+        }
+        view.settle();
+        let id = view.app.note_editor_id();
+        let editor = |view: &View| view.ctx.read_response(id).expect("the editor");
+        let top = |view: &View| editor(view).rect.top();
+        let selected = |view: &View| {
+            egui::TextEdit::load_state(&view.ctx, id)
+                .and_then(|state| state.cursor.char_range())
+                .map_or(0, |r| r.primary.index.0.abs_diff(r.secondary.index.0))
+        };
+        let visible = editor(&view).interact_rect;
+        let x = visible.left() + 30.0;
+        let button = |view: &mut View, pos, pressed| {
+            view.draw(vec![egui::Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            }]);
+        };
+        // Holds the pointer at `y` and returns how far the text moved up.
+        let hold = |view: &mut View, y: f32| {
+            view.draw(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
+            // Positions are read back a frame after they are laid out.
+            for _ in 0..3 {
+                view.draw(vec![]);
+            }
+            let before = top(view);
+            for _ in 0..10 {
+                view.draw(vec![]);
+            }
+            before - top(view)
+        };
+
+        let start = egui::pos2(x, visible.top() + 20.0);
+        view.draw(vec![egui::Event::PointerMoved(start)]);
+        button(&mut view, start, true);
+        assert_eq!(hold(&mut view, visible.center().y), 0.0, "inside: still");
+        let short = selected(&view);
+
+        let near = hold(&mut view, visible.bottom() + 5.0);
+        let far = hold(&mut view, visible.bottom() + 80.0);
+        assert!(near > 0.0 && far > near * 2.0, "faster farther out: {near} {far}");
+        assert!(selected(&view) > short + 200, "the selection grew: {}", selected(&view));
+
+        assert!(hold(&mut view, visible.center().y).abs() < 1.0, "back inside: stops");
+        assert!(hold(&mut view, visible.top() - 40.0) < 0.0, "above: scrolls back");
+        button(&mut view, egui::pos2(x, visible.bottom() + 80.0), false);
+        assert_eq!(hold(&mut view, visible.bottom() + 80.0), 0.0, "released: still");
+    }
+
+    #[test]
     fn only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off() {
         use crate::test_support::isolated_dir;
         let root = isolated_dir!(only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off);
