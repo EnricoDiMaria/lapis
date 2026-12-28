@@ -999,7 +999,8 @@ impl Lapis {
                             .desired_rows(1)
                             .lock_focus(true)
                             .layouter(&mut layouter)
-                            .hint_text("Type here...");
+                            // Without a font of its own the placeholder would use the interface size.
+                            .hint_text(egui::RichText::new("Type here...").font(g.font_id.clone()));
 
                         let out = te.show(&mut child);
                         // Use the editor's current wrapped layout.
@@ -3613,6 +3614,33 @@ mod tests {
         h.drag(&drag);
         assert_eq!(h.page().len(), 3);
         assert!((h.page()[2].points[1].0 - 0.5).abs() < 1e-4);
+    }
+
+    #[test]
+    fn the_text_box_placeholder_has_the_boxs_font_size_at_any_zoom() {
+        let root = isolated_dir!(the_text_box_placeholder_has_the_boxs_font_size_at_any_zoom);
+        let mut h = PageHarness::new(&root, AnnotationTool::TextBox);
+        h.app.textbox_font_size = 30.0;
+        h.drag(&[(100.0, 200.0), (300.0, 280.0), (500.0, 360.0)]);
+        h.frame(vec![]);
+        let sizes = |h: &PageHarness| -> Vec<f32> {
+            h.shapes
+                .iter()
+                .filter_map(|c| match &c.shape {
+                    egui::Shape::Text(t) if t.galley.text() == "Type here..." => {
+                        Some(t.galley.job.sections[0].format.font_id.size)
+                    }
+                    _ => None,
+                })
+                .collect()
+        };
+        let model = h.page()[0].font_size;
+        for zoom in [1.0, 2.0] {
+            h.show_page_at(800.0 * zoom, 600.0 * zoom);
+            h.frame(vec![]);
+            let expected = textbox_screen_font_size(model, 600.0 * zoom / 800.0);
+            assert_eq!(sizes(&h), [expected], "zoom {zoom}");
+        }
     }
 
     struct PageHarness {

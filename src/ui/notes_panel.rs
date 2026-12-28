@@ -649,7 +649,10 @@ impl Lapis {
                                 .layouter(&mut layouter)
                                 .font(egui::FontId::new(note_font_sz, crate::fonts::notes()))
                                 .lock_focus(true)
-                                .hint_text("Write your Markdown & $LaTeX$ notes here...");
+                                .hint_text(
+                                    egui::RichText::new("Write your Markdown & $LaTeX$ notes here...")
+                                        .font(egui::FontId::new(note_font_sz, crate::fonts::notes())),
+                                );
 
                             let output = text_edit.show(ui);
                             if right_press && output.response.hovered() {

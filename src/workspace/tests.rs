@@ -1432,6 +1432,10 @@ mod touch_pan_page_view_tests {
             view.app.set_view_mode(mode);
             view.app.zoom_mode = ZoomMode::Custom;
             view.app.zoom_scale = 2.0;
+            // The worker reports the page's real proportions a moment after opening.
+            for _ in 0..40 {
+                view.draw(vec![]);
+            }
             view.settle();
             // Scroll part of the way down the first page.
             let (x, y) = view.center();
@@ -1588,6 +1592,34 @@ mod touch_pan_page_view_tests {
             move_to(&mut view, x + 40.0);
             assert_ne!(view.cursor, egui::CursorIcon::None, "{mode:?}: moved again");
         }
+    }
+
+    /// Font sizes of the drawn text that starts with `start`.
+    fn drawn_sizes(view: &View, start: &str) -> Vec<f32> {
+        fn walk(shape: &egui::Shape, start: &str, out: &mut Vec<f32>) {
+            match shape {
+                egui::Shape::Vec(list) => list.iter().for_each(|s| walk(s, start, out)),
+                egui::Shape::Text(text) if text.galley.text().starts_with(start) => {
+                    out.extend(text.galley.job.sections.iter().map(|s| s.format.font_id.size));
+                }
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        view.shapes.iter().for_each(|c| walk(&c.shape, start, &mut out));
+        out
+    }
+
+    #[test]
+    fn the_notes_placeholder_has_the_editors_font_size() {
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(the_notes_placeholder_has_the_editors_font_size);
+        let mut view = View::new(&root, 3);
+        view.app.show_notes = true;
+        view.app.note_mode = NoteMode::Edit;
+        view.app.app_state.settings.note_font_size = 23.0;
+        view.settle();
+        assert_eq!(drawn_sizes(&view, "Write your Markdown"), [23.0]);
     }
 
     #[test]

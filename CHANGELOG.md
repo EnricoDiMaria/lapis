@@ -50,6 +50,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The placeholders of page text boxes and of the notes editor use the same font size as the text you type.
 - Icons are centred in their buttons: the bundled icon font recorded wrong side bearings.
 - Icons in buttons and labels are centred again: the fractional spaces that compensated for the old icon font are gone.
 - A file that is not a valid font can no longer be loaded as a custom font and stop the app from starting.
