@@ -147,6 +147,8 @@ pub struct SketchState {
     pub(crate) busy: bool,
     /// The press in progress draws nothing.
     swallowing: bool,
+    /// The held drawing key drew a stroke that a tool change ended: wait for its release.
+    hold_blocked: bool,
     /// Asks the app to close its menus.
     pub(crate) dismiss_popups: bool,
     /// Stored widths of a pen stroke and of a shape made in this frame's view.
@@ -183,6 +185,7 @@ impl Default for SketchState {
             can_paste: false,
             busy: false,
             swallowing: false,
+            hold_blocked: false,
             dismiss_popups: false,
         }
     }
@@ -224,9 +227,12 @@ impl SketchState {
         self.focused_page.is_some()
     }
 
-    /// Tool change from a shortcut or menu: like the toolbar, drops a half-drawn shape.
+    /// Tool change from the toolbar, a shortcut or a menu. A stroke being drawn is left alone:
+    /// if the new tool cannot continue it, the canvas saves it (`finish_on_tool_change`).
     pub(crate) fn set_tool(&mut self, tool: SketchTool) {
-        self.active = None;
+        if tool == self.tool {
+            return;
+        }
         self.tool = tool;
         if tool != SketchTool::Select {
             self.selection.clear();
@@ -488,8 +494,7 @@ fn toolbar(
 
         for (tool, icon, tip) in SketchTool::ALL {
             if icon_button(ui, icon, st.tool == tool, true, tip).clicked() {
-                // Switching tool drops a half-drawn shape; an open text box commits by itself
-                // when it loses the focus.
+                // An open text box commits by itself when it loses the focus.
                 st.set_tool(tool);
                 st.focused_page = Some(page);
             }
@@ -1193,6 +1198,7 @@ fn canvas_area(
             paint_cursor(ui, st, page, sketches, origin, &painter, pointer, ink);
         }
 
+        changed |= finish_on_tool_change(ui, st, page, sketches, draw_hold, ink);
         let inert;
         let input = if swallow_press(ui, st, page, &resp) {
             inert = ui.interact(resp.rect, resp.id.with("swallowed"), Sense::hover());
@@ -1239,7 +1245,10 @@ fn handle_input(
     // None. Start at the hovered pointer position instead of requiring a drag.
     // Ignore the hold key while editing a text box inside the sketch itself:
     // the Markdown editor may retain keyboard focus after switching tabs.
-    let space_down = ui.input(|i| draw_hold.is_held(i))
+    let held = ui.input(|i| draw_hold.is_held(i));
+    st.hold_blocked &= held;
+    let space_down = held
+        && !st.hold_blocked
         && st.edit.is_none()
         && (resp.hovered() || st.active.is_some());
     let space_start = space_down && st.active.is_none();
@@ -1325,9 +1334,8 @@ fn handle_input(
                 }
             }
             if resp.drag_stopped_by(primary) || space_stop {
-                if let Some(mut stroke) = st.active.take() {
-                    annotations::pen::finish_stroke(&mut stroke, (zoom, zoom), ink);
-                    changed |= commit_stroke(st, page, sketches, stroke);
+                if let Some(stroke) = st.active.take() {
+                    changed |= complete_stroke(st, page, sketches, stroke, zoom, ink);
                 }
             } else if resp.clicked_by(primary)
                 && let Some(p) = pos
@@ -1357,11 +1365,7 @@ fn handle_input(
             if (resp.drag_stopped_by(primary) || space_stop)
                 && let Some(shape) = st.active.take()
             {
-                let (a, b) = (shape.points[0], *shape.points.last().unwrap());
-                let size_px = ((b.0 - a.0) * zoom).hypot((b.1 - a.1) * zoom);
-                if size_px >= 3.0 {
-                    changed |= commit_stroke(st, page, sketches, shape);
-                }
+                changed |= complete_stroke(st, page, sketches, shape, zoom, ink);
             }
         }
         SketchTool::Eraser => {
@@ -1507,6 +1511,55 @@ fn new_annotation(
         widths: Vec::new(),
         native_source: None,
     }
+}
+
+/// Saves a finished pen stroke or shape as one undo step.
+fn complete_stroke(
+    st: &mut SketchState,
+    page: u32,
+    sketches: &mut HashMap<u32, SketchPage>,
+    mut stroke: PageAnnotation,
+    zoom: f32,
+    ink: &annotations::ink::InkPrefs,
+) -> bool {
+    if stroke.kind == AnnotationKind::Freehand {
+        annotations::pen::finish_stroke(&mut stroke, (zoom, zoom), ink);
+    } else {
+        // A shape of no size is a stray press.
+        let (Some(&a), Some(&b)) = (stroke.points.first(), stroke.points.last()) else {
+            return false;
+        };
+        if ((b.0 - a.0) * zoom).hypot((b.1 - a.1) * zoom) < 3.0 {
+            return false;
+        }
+    }
+    commit_stroke(st, page, sketches, stroke)
+}
+
+/// A shortcut can change the tool in the middle of a stroke. What is drawn so far is saved, and
+/// the rest of the gesture does nothing, so that an eraser cannot take it straight back.
+fn finish_on_tool_change(
+    ui: &egui::Ui,
+    st: &mut SketchState,
+    page: u32,
+    sketches: &mut HashMap<u32, SketchPage>,
+    draw_hold: &crate::shortcuts::ShortcutBinding,
+    ink: &annotations::ink::InkPrefs,
+) -> bool {
+    let interrupted = st.active.as_ref().is_some_and(|stroke| match st.tool {
+        SketchTool::Pen => stroke.kind != AnnotationKind::Freehand,
+        tool => tool.shape_kind() != Some(stroke.kind),
+    });
+    if !interrupted {
+        return false;
+    }
+    let Some(stroke) = st.active.take() else {
+        return false;
+    };
+    st.swallowing = ui.input(|i| i.pointer.primary_down() || i.pointer.primary_released());
+    st.hold_blocked = ui.input(|i| draw_hold.is_held(i));
+    let zoom = st.zoom;
+    complete_stroke(st, page, sketches, stroke, zoom, ink)
 }
 
 fn commit_stroke(
@@ -2199,6 +2252,42 @@ mod tests {
         h.drag((208.0, 268.0), (308.0, 328.0));
         assert!(width(&h) > before * 1.7, "{before} -> {}", width(&h));
         assert_eq!(h.strokes().len(), 1);
+    }
+
+    #[test]
+    fn picking_the_pen_again_does_not_interrupt_the_stroke() {
+        let mut h = Harness::new(400.0, 600.0);
+        h.moved(100.0, 200.0);
+        h.button(100.0, 200.0, true);
+        h.moved(150.0, 200.0);
+        h.st.set_tool(SketchTool::Pen);
+        h.moved(220.0, 200.0);
+        h.button(220.0, 200.0, false);
+        assert_eq!(h.strokes().len(), 1);
+        let points = &h.strokes()[0].points;
+        let (first, last) = (points[0].0, points.last().unwrap().0);
+        assert!((last - first - 120.0).abs() < 1.0, "the whole path: {first}..{last}");
+    }
+
+    #[test]
+    fn another_tool_mid_stroke_saves_it_and_ends_the_gesture() {
+        for tool in [SketchTool::Line, SketchTool::Eraser, SketchTool::Select] {
+            let mut h = Harness::new(400.0, 600.0);
+            h.moved(100.0, 200.0);
+            h.button(100.0, 200.0, true);
+            h.moved(150.0, 200.0);
+            h.moved(200.0, 200.0);
+            h.st.set_tool(tool);
+            // Still held, and moving back over what was drawn.
+            h.moved(150.0, 200.0);
+            h.moved(300.0, 260.0);
+            h.button(300.0, 260.0, false);
+            assert_eq!(h.strokes().len(), 1, "{tool:?}");
+            let points = &h.strokes()[0].points;
+            assert!((points.last().unwrap().0 - points[0].0 - 100.0).abs() < 1.0, "{tool:?}");
+            assert!(h.st.undo(1, &mut h.sketches));
+            assert!(h.strokes().is_empty(), "{tool:?}: one undo step");
+        }
     }
 
     #[test]

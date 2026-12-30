@@ -1608,6 +1608,73 @@ impl Lapis {
         );
     }
 
+    /// Saves the stroke being drawn on this page as one undo step.
+    fn complete_active_stroke(&mut self, page: u32, slide_rect: egui::Rect) {
+        let Some(mut stroke) = self.active_stroke.take() else {
+            return;
+        };
+        if stroke.kind == annotations::AnnotationKind::Freehand {
+            annotations::pen::finish_stroke(
+                &mut stroke,
+                (slide_rect.width(), slide_rect.height()),
+                &self.ink(),
+            );
+        }
+        self.push_undo_snapshot(page);
+        self.commit_annotation_color(stroke.kind, stroke.color);
+        self.annotations.entry(page).or_default().push(stroke);
+        self.save_study_edit();
+    }
+
+    /// The kind of mark the current tool draws by dragging.
+    fn drawing_kind(&self) -> Option<annotations::AnnotationKind> {
+        use annotations::AnnotationKind as Kind;
+        Some(match self.annotation_tool {
+            AnnotationTool::Draw => Kind::Freehand,
+            AnnotationTool::Highlight => Kind::Highlight,
+            AnnotationTool::Underline => Kind::Underline,
+            AnnotationTool::Tape => Kind::Tape,
+            AnnotationTool::Shape => match self.shape_kind {
+                ShapeKind::Rect => Kind::Rect,
+                ShapeKind::Circle => Kind::Circle,
+                ShapeKind::Line => Kind::Line,
+                ShapeKind::Arrow => Kind::Arrow,
+            },
+            _ => return None,
+        })
+    }
+
+    /// Ends a stroke or text mark that the newly chosen tool cannot continue. The rest of the
+    /// press does nothing, so that an eraser cannot take the mark straight back.
+    fn finish_on_tool_change(&mut self, ui: &egui::Ui, page: u32, resp: &egui::Response) {
+        let tool_kind = self.drawing_kind();
+        let drawing_here = resp.is_pointer_button_down_on()
+            || resp.dragged()
+            || resp.drag_stopped()
+            || (self.trackpad_drawing_active && resp.contains_pointer());
+        let stroke_over = drawing_here
+            && self
+                .active_stroke
+                .as_ref()
+                .is_some_and(|s| Some(s.kind) != tool_kind);
+        let text_over = self.markup_drag.as_ref().is_some_and(|(p, _, marks)| {
+            *p == page && marks.first().is_some_and(|m| Some(m.kind) != tool_kind)
+        });
+        if !stroke_over && !text_over {
+            return;
+        }
+        if stroke_over {
+            self.complete_active_stroke(page, resp.rect);
+        }
+        if text_over && let Some((_, _, marks)) = self.markup_drag.take() {
+            self.push_undo_snapshot(page);
+            self.annotations.entry(page).or_default().extend(marks);
+            self.save_study_edit();
+        }
+        self.click_guard.swallowing =
+            ui.input(|i| i.pointer.primary_down() || i.pointer.primary_released());
+    }
+
     /// One frame of a highlight or underline that follows the text.
     #[allow(clippy::too_many_arguments)]
     fn follow_text(
@@ -1669,6 +1736,8 @@ impl Lapis {
         // is visible may count as "the pointer is on the page": the rest of `slide_rect` lies
         // beneath the sketch and would take its shortcuts.
         let visible_rect = slide_rect.intersect(ui.clip_rect());
+        // A shortcut can change the tool in the middle of a gesture: save what is drawn.
+        self.finish_on_tool_change(ui, page_num, img_resp);
         // Decided before the text boxes, which can also react to the press.
         let swallowed = self.swallow_page_press(ui, visible_rect);
         let inert;
@@ -2149,18 +2218,8 @@ impl Lapis {
                             }
                         }
                     }
-                } else if stopped && let Some(mut stroke) = self.active_stroke.take() {
-                    if stroke.kind == annotations::AnnotationKind::Freehand {
-                        annotations::pen::finish_stroke(
-                            &mut stroke,
-                            (slide_rect.width(), slide_rect.height()),
-                            &ink_prefs,
-                        );
-                    }
-                    self.push_undo_snapshot(page_num);
-                    self.commit_annotation_color(stroke.kind, stroke.color);
-                    self.annotations.entry(page_num).or_default().push(stroke);
-                    self.save_study_edit();
+                } else if stopped {
+                    self.complete_active_stroke(page_num, slide_rect);
                 }
             }
         }
@@ -3657,6 +3716,35 @@ mod tests {
             h.frame(vec![]);
             let expected = textbox_screen_font_size(model, 600.0 * zoom / 800.0);
             assert_eq!(sizes(&h), [expected], "zoom {zoom}");
+        }
+    }
+
+    #[test]
+    fn a_tool_change_mid_stroke_keeps_the_mark_on_the_page() {
+        for (same, tool) in [(true, AnnotationTool::Draw), (false, AnnotationTool::Eraser), (false, AnnotationTool::Shape)] {
+            let root = isolated_dir!(a_tool_change_mid_stroke_keeps_the_mark_on_the_page);
+            let dir = root.join(format!("{tool:?}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            let mut h = PageHarness::new(&dir, AnnotationTool::Draw);
+            let at = |x| egui::pos2(x, 200.0);
+            let button = |x, pressed| egui::Event::PointerButton {
+                pos: at(x),
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            h.frame(vec![egui::Event::PointerMoved(at(100.0))]);
+            h.frame(vec![button(100.0, true)]);
+            h.frame(vec![egui::Event::PointerMoved(at(200.0))]);
+            h.frame(vec![egui::Event::PointerMoved(at(300.0))]);
+            h.app.annotation_tool = tool;
+            h.frame(vec![egui::Event::PointerMoved(at(400.0))]);
+            h.frame(vec![button(400.0, false)]);
+            h.frame(vec![]);
+            assert_eq!(h.page().len(), 1, "{tool:?}");
+            let end = h.page()[0].points.last().unwrap().0 * 800.0;
+            let expected = if same { 400.0 } else { 300.0 };
+            assert!((end - expected).abs() < 1.0, "{tool:?}: {end}");
         }
     }
 

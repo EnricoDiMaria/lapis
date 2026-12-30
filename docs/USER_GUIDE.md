@@ -291,6 +291,10 @@ On a page with selectable text, drag over the words with **Highlight** or **Unde
 
 The tools draw freely, as a box or a straight line, when the page has no text layer (a scan without OCR), when you start the drag away from any text (more than about a line's height), or when you turn off **Highlighter follows the text** or **Underline follows the text** in **Settings > Drawing**.
 
+### Changing tool while drawing
+
+Choosing the tool you are already using does nothing to the stroke in progress. Choosing another one saves what you have drawn as one undo step; lift the pen or button before using the new tool.
+
 ### Draw / Pen
 
 Create freehand annotations directly over the PDF.
