@@ -118,6 +118,12 @@ chmod +x install.sh
 ./install.sh /path/to/lapis-linux-x86_64.tar.gz
 ```
 
+### Window decorations
+
+On Wayland desktops without server-side decorations, such as GNOME, Lapis draws an Adwaita-style title bar. It reads your GNOME settings through `dbus-send`, `gsettings` and `fc-match`, and uses defaults if they are unavailable.
+
+Wayland desktops take the window icon from `lapis.desktop`, which `install.sh` creates. A binary run without it, for example right after `cargo build`, may show a generic icon.
+
 ## Windows
 
 Lapis runs natively on **Windows 10 and 11 (x86_64)**.

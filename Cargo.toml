@@ -45,6 +45,8 @@ spellbook = "0.3"
 
 [target.'cfg(all(unix, not(target_os = "macos")))'.dependencies]
 arboard = { version = "3", features = ["wayland-data-control"] }
+# GNOME Wayland draws no server-side title bar. Without this, winit falls back to a bare frame.
+winit = { version = "0.30.13", default-features = false, features = ["wayland-csd-adwaita"] }
 
 [build-dependencies]
 winresource = "0.1"

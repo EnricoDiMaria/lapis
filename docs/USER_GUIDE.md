@@ -833,6 +833,10 @@ Open **Advanced Settings** to configure the application. It has eight sections, 
 
 ### Appearance
 
+On Linux, the title bar is light or dark to match the theme you pick. Desktops such as KDE draw it themselves. GNOME on Wayland does not, so Lapis draws an Adwaita-style bar that follows GNOME's title bar font and window button layout. The bar keeps the standard Adwaita colors, not the palette colors.
+
+If the title bar or taskbar shows a generic Wayland icon, install Lapis with `install.sh` so your desktop can find its icon.
+
 Select one source at the top: **Presets**, **Catppuccin**, or **Custom**. These are alternatives; switching replaces the active palette, and only the selected source’s controls are shown.
 
 Under **Presets**, choose a built-in palette from the **Dark** or **Light** group. Each entry shows its own accent and background colors. Under **Catppuccin**, choose **Latte**, **Frappe**, **Macchiato**, or **Mocha**, then one of its 14 accents. The accent colors match [the official Catppuccin palette](https://catppuccin.com/palette/).

@@ -643,6 +643,15 @@ impl SuiteTheme {
 
         ctx.set_style_of(egui::Theme::Dark, style.clone());
         ctx.set_style_of(egui::Theme::Light, style);
+
+        // Match the Linux title bar to the app theme rather than the desktop preference.
+        if cfg!(all(unix, not(target_os = "macos"))) {
+            ctx.set_theme(if is_light {
+                egui::Theme::Light
+            } else {
+                egui::Theme::Dark
+            });
+        }
     }
 }
 
@@ -971,6 +980,20 @@ impl SuiteTheme {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn title_bar_theme_follows_the_palette() {
+        let ctx = egui::Context::default();
+        for theme in SuiteTheme::dark_presets() {
+            theme.apply(&ctx);
+            assert_eq!(ctx.theme(), egui::Theme::Dark, "{}", theme.name);
+        }
+        for theme in SuiteTheme::light_presets() {
+            theme.apply(&ctx);
+            assert_eq!(ctx.theme(), egui::Theme::Light, "{}", theme.name);
+        }
+    }
 
     #[test]
     fn palettes_keep_text_readable_in_widget_states() {

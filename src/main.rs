@@ -65,7 +65,9 @@ fn main() -> eframe::Result<()> {
         .with_drag_and_drop(true)
         .with_inner_size([1200.0, 720.0])
         .with_min_inner_size([560.0, 400.0])
-        .with_title("Lapis");
+        .with_title("Lapis")
+        // Must match lapis.desktop, or Wayland desktops show a generic window icon.
+        .with_app_id("lapis");
     if let Some(icon) = load_icon() {
         viewport = viewport.with_icon(icon);
     }
