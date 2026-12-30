@@ -475,6 +475,9 @@ impl Lapis {
                         return;
                     }
 
+                    if self.note_mode == NoteMode::Edit {
+                        self.switch_note_editor(ui.ctx());
+                    }
                     let text_edit_id = self.note_editor_id();
                     let scroll_id = ui.make_persistent_id("notes_scroll");
                     let anim_scroll_id = ui.make_persistent_id("notes_anim_scroll_target");

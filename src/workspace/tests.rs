@@ -1623,9 +1623,9 @@ mod touch_pan_page_view_tests {
     }
 
     #[test]
-    fn typing_in_the_notes_survives_hovering_and_scrolling_the_pdf() {
+    fn the_notes_editor_follows_the_page_while_typing_unless_locked() {
         use crate::test_support::isolated_dir;
-        let root = isolated_dir!(typing_in_the_notes_survives_hovering_and_scrolling_the_pdf);
+        let root = isolated_dir!(the_notes_editor_follows_the_page_while_typing_unless_locked);
         let mut view = View::new(&root, 4);
         view.app.show_notes = true;
         view.app.note_mode = NoteMode::Edit;
@@ -1637,42 +1637,56 @@ mod touch_pan_page_view_tests {
         }
         view.app.focus_note_editor = true;
         view.settle();
-        let editor = view.app.note_editor_id();
-        let focused = |view: &View| view.ctx.memory(|m| m.has_focus(editor));
-        assert!(focused(&view));
+        let focused = |view: &View| {
+            let editor = view.app.note_editor_id();
+            view.ctx.memory(|m| m.has_focus(editor))
+        };
+        let note = |view: &View, page| view.app.notes.get(&page).cloned().unwrap_or_default();
+        let type_text = |view: &mut View, text: &str| {
+            view.draw(vec![egui::Event::Text(text.into())]);
+        };
+        type_text(&mut view, "first");
+        assert_eq!(note(&view, 1), "first");
 
-        // Over the PDF: the wheel scrolls it, the keyboard stays with the notes.
         let (x, y) = view.center();
-        view.draw(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
-        for _ in 0..6 {
-            view.draw(vec![egui::Event::MouseWheel {
-                source: egui::MouseWheelSource::Unknown,
-                unit: egui::MouseWheelUnit::Point,
-                delta: egui::vec2(0.0, -400.0),
-                phase: egui::TouchPhase::Move,
-                modifiers: egui::Modifiers::NONE,
-            }]);
-        }
-        view.settle();
-        assert!(view.app.pdf_scroll_offset.y > 500.0, "the PDF scrolled");
-        assert!(view.app.current_page > 1);
-        assert!(focused(&view), "still typing");
-        assert_eq!(view.app.note_page, 1, "on the same page's note");
-        view.draw(vec![egui::Event::Text("kept".into())]);
-        assert_eq!(view.app.notes.get(&1).map(String::as_str), Some("kept"));
+        let scroll = |view: &mut View| {
+            view.draw(vec![egui::Event::PointerMoved(egui::pos2(x, y))]);
+            for _ in 0..3 {
+                view.draw(vec![egui::Event::MouseWheel {
+                    source: egui::MouseWheelSource::Unknown,
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, -400.0),
+                    phase: egui::TouchPhase::Move,
+                    modifiers: egui::Modifiers::NONE,
+                }]);
+            }
+            view.settle();
+        };
+        scroll(&mut view);
+        let page = view.app.current_page;
+        assert!(page > 1, "the PDF scrolled");
+        assert_eq!(view.app.note_page, page, "the notes followed");
+        assert!(focused(&view), "and kept the keyboard");
 
-        // A click on the PDF releases the keyboard, and the notes catch up.
-        for pressed in [true, false] {
-            view.draw(vec![egui::Event::PointerButton {
-                pos: egui::pos2(x, y),
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: egui::Modifiers::NONE,
-            }]);
-        }
-        view.settle();
-        assert!(!focused(&view));
-        assert_eq!(view.app.note_page, view.app.current_page);
+        // Undo on a page not yet typed in must not bring over the other page's text.
+        let undo = egui::Event::Key {
+            key: egui::Key::Z,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::COMMAND,
+        };
+        view.draw(vec![undo]);
+        assert_eq!((note(&view, 1), note(&view, page)), ("first".into(), String::new()));
+        type_text(&mut view, "second");
+        assert_eq!((note(&view, 1), note(&view, page)), ("first".into(), "second".into()));
+
+        view.app.lock_note_page = true;
+        scroll(&mut view);
+        assert!(view.app.current_page > page);
+        assert_eq!(view.app.note_page, page, "locked notes stay");
+        type_text(&mut view, " more");
+        assert_eq!(note(&view, page), "second more");
     }
 
     #[test]

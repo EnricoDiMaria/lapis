@@ -53,7 +53,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Inline code and other text in the notes no longer overlap the lines above and below. The notes preview uses real bold and italic faces, and list bullets sit level with their text.
-- Scrolling the PDF while typing in the notes no longer takes the keyboard away or switches to another page's note.
+- The notes follow the PDF page even while you are typing, unless locked. The editor keeps the keyboard, and the caret and undo history start fresh for each page.
 - The placeholders of page text boxes and of the notes editor use the same font size as the text you type.
 - Icons are centred in their buttons: the bundled icon font recorded wrong side bearings.
 - Icons in buttons and labels are centred again: the fractional spaces that compensated for the old icon font are gone.

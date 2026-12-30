@@ -281,7 +281,7 @@ The first click or pen tap on the page or the sketch acts at once: you never hav
 
 The one exception is an open menu, popup or radial menu: with a drawing tool, the first press on a canvas only closes it.
 
-The **notes editor** takes the keyboard when you click in it, not when you hover over it. While you are typing, moving the pointer elsewhere and scrolling the PDF with the wheel do not interrupt you, and the notes stay on the page you are writing about. Click outside the editor to release the keyboard; the notes then move to the page you are viewing, unless they are locked.
+The **notes editor** takes the keyboard when you click in it, not when you hover over it. Moving the pointer elsewhere does not interrupt you. When the PDF changes page, by scrolling or any page control, the notes follow, even while you are typing: you carry on at the end of the new page’s note, and `Ctrl + Z` there cannot bring back text from the previous page. **Lock** the notes to keep one note open while you move through the PDF.
 
 When you drag a text selection to the top or bottom edge of the notes, or past it, the notes scroll and the selection grows with them. The farther out the pointer is, the faster they move; bring it back inside or release the button to stop.
 

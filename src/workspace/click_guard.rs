@@ -1,6 +1,5 @@
 //! Focus follows the pointer: the first press on a canvas always acts, unless it only closes an
-//! open menu. The notes editor is the exception: it takes the keyboard with a click and keeps it
-//! until a click elsewhere.
+//! open menu.
 use super::*;
 
 #[derive(Default)]
@@ -70,29 +69,5 @@ impl Lapis {
             self.sketch.clear_focus();
         }
         self.click_guard.swallowing
-    }
-
-    /// While the notes editor has the keyboard it stays on its page, so that scrolling the PDF
-    /// does not take the text away from under the cursor. It catches up after a click elsewhere.
-    pub(super) fn update_note_hold(&mut self, ctx: &egui::Context) {
-        let id = self.note_editor_id();
-        if ctx.memory(|m| m.has_focus(id)) {
-            self.note_hold = true;
-        } else if self.note_hold && !ctx.input(|i| i.pointer.any_down()) {
-            self.note_hold = false;
-            if !self.lock_note_page && self.note_page != self.current_page {
-                self.note_page = self.current_page;
-                self.current_note = self
-                    .notes
-                    .get(&self.note_page)
-                    .cloned()
-                    .unwrap_or_default();
-            }
-        }
-    }
-
-    /// Whether the notes move along when the PDF page changes.
-    pub(super) fn notes_follow_page(&self) -> bool {
-        !self.lock_note_page && !self.note_hold
     }
 }

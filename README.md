@@ -53,7 +53,7 @@ Each PDF page can have its own notes, annotations, audio references, transcript 
 - **Your radial menu** — Pick which tools the right-click menu shows.
 - **Page templates per file** — Each PDF remembers the blank page style you last picked for it.
 - **Keeps your place** — Switching between Fit Width and Fit Page does not jump back to the top.
-- **No extra clicks** — The first press on a page or sketch acts at once, and typing in the notes survives scrolling the PDF.
+- **No extra clicks** — The first press on a page or sketch acts at once, and the notes follow the page while you type, unless you lock them.
 - **Ergonomic Drawing** — Hold Spacebar and move the pointer to draw on the PDF or Sketch canvas without clicking. The Sketch canvas makes room after you pause near its edge (optional). On laptops, you may need to turn off your OS’s “Disable touchpad while typing” setting.
 - **Custom Study Pages** — Insert ruled, dotted, grid, or blank pages into your document.
 - **Markdown & LaTeX Notes** — Edit and preview formatted notes, including mathematical expressions.

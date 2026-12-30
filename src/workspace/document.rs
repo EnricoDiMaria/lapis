@@ -331,7 +331,8 @@ impl Lapis {
         self.is_rendering = true;
         self.note_page = start_page;
         self.lock_note_page = false;
-        self.note_hold = false;
+        // Another document never takes over the keyboard.
+        self.shown_editor = None;
         self.audio_dock_open = false;
         self.audio_dock_height = 0.0;
 

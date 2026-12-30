@@ -142,7 +142,6 @@ impl eframe::App for Lapis {
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         screenshots::translate_cut_and_copy(ui.ctx());
         self.begin_click_guard(ui.ctx());
-        self.update_note_hold(ui.ctx());
         self.update_idle_cursor(ui.ctx());
         if !ui.input(|i| i.pointer.primary_down() || !i.keys_down.is_empty()) {
             self.erase_gesture_page = None;
@@ -2030,7 +2029,11 @@ impl eframe::App for Lapis {
                 let slideshow_notes_hidden = self.app_state.settings.slideshow_empty_mode
                     == SlideshowEmptyMode::ExpandFull
                     && active_slide_note.is_empty()
-                    && self.notes_follow_page();
+                    && !self.lock_note_page
+                    // Hiding the panel would cut off someone typing in it.
+                    && !self
+                        .shown_editor
+                        .is_some_and(|id| ui.ctx().memory(|m| m.has_focus(id)));
 
                 if !slideshow_notes_hidden {
                     let available = ui.available_rect_before_wrap();
@@ -3777,7 +3780,7 @@ impl eframe::App for Lapis {
                 self.current_page = vis_p;
                 self.target_page = vis_p;
                 self.save_session_state();
-                if self.notes_follow_page() {
+                if !self.lock_note_page {
                     self.note_page = vis_p;
                     self.current_note = self.notes.get(&vis_p).cloned().unwrap_or_default();
                 }
@@ -3889,7 +3892,7 @@ impl eframe::App for Lapis {
                                         self.current_page = p;
                                         self.target_page = p;
                                         self.save_session_state();
-                                        if self.notes_follow_page() {
+                                        if !self.lock_note_page {
                                             self.note_page = p;
                                             self.current_note =
                                                 self.notes.get(&p).cloned().unwrap_or_default();

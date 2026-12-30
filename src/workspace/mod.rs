@@ -368,8 +368,8 @@ pub(crate) struct Lapis {
     align_to: u32,
     note_page: u32,
     lock_note_page: bool,
-    /// The notes editor is being typed in, so it stays on its page.
-    note_hold: bool,
+    /// The editor drawn last: each note page has its own, with its own caret and undo history.
+    shown_editor: Option<egui::Id>,
     show_audio_trimmer: bool,
     trim_start_ms: u64,
     trim_end_ms: u64,
@@ -620,7 +620,7 @@ impl Lapis {
             align_to: 1,
             note_page: 1,
             lock_note_page: true,
-            note_hold: false,
+            shown_editor: None,
             show_audio_trimmer: false,
             trim_start_ms: 0,
             trim_end_ms: 0,
@@ -898,6 +898,30 @@ impl Lapis {
             self.show_notes = true;
             self.note_mode = NoteMode::Sketch;
         }
+    }
+
+    /// Call before drawing the notes editor. When it now shows another page, that page's editor
+    /// starts with the caret at the end and no undo history, and takes over the keyboard if the
+    /// previous one had it.
+    fn switch_note_editor(&mut self, ctx: &egui::Context) {
+        let id = self.note_editor_id();
+        let Some(old) = self.shown_editor.replace(id) else {
+            return;
+        };
+        if old == id {
+            return;
+        }
+        let mut state = egui::text_edit::TextEditState::default();
+        let end = egui::text::CCursor::new(self.current_note.chars().count());
+        state
+            .cursor
+            .set_char_range(Some(egui::text::CCursorRange::one(end)));
+        state.store(ctx, id);
+        ctx.memory_mut(|m| {
+            if m.has_focus(old) {
+                m.request_focus(id);
+            }
+        });
     }
 
     fn note_editor_id(&self) -> egui::Id {
