@@ -52,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Shortcuts no longer stop working along the left side of the sketch. A zoomed PDF page reaching under the right panel counted as being under the pointer, so keys, and clicks, went to the hidden part of the page.
 - Inline code and other text in the notes no longer overlap the lines above and below. The notes preview uses real bold and italic faces, and list bullets sit level with their text.
 - The notes follow the PDF page even while you are typing, unless locked. The editor keeps the keyboard, and the caret and undo history start fresh for each page.
 - The placeholders of page text boxes and of the notes editor use the same font size as the text you type.

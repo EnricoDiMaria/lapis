@@ -1591,10 +1591,20 @@ impl Lapis {
 
     // Screenshots from the clipboard or files become image annotations or notes.
 
+    /// Whether `pos` is where the PDF is shown. Page rectangles extend past it when zoomed, and
+    /// slideshows have no side panels for them to reach under.
+    fn in_pdf_viewport(&self, pos: egui::Pos2) -> bool {
+        matches!(
+            self.view_mode,
+            ViewMode::Slideshow | ViewMode::SlideshowWithNotes
+        ) || self.canvas_rect.contains(pos)
+    }
+
     /// Return the page under `pos` and its normalized point.
     /// Fall back to the current page center.
     fn page_at_pos(&self, pos: Option<egui::Pos2>) -> (u32, (f32, f32)) {
         if let Some(p) = pos
+            && self.in_pdf_viewport(p)
             && let Some((page, r)) = self.last_slide_rects.iter().find(|(_, r)| r.contains(p))
         {
             let nx = ((p.x - r.left()) / r.width()).clamp(0.0, 1.0);
@@ -1620,7 +1630,9 @@ impl Lapis {
 
         // 2. Ctrl+V on the PDF.
         let over_canvas = pointer.is_some_and(|p| {
-            self.canvas_rect.contains(p) || self.last_slide_rects.iter().any(|(_, r)| r.contains(p))
+            self.canvas_rect.contains(p)
+                || (self.in_pdf_viewport(p)
+                    && self.last_slide_rects.iter().any(|(_, r)| r.contains(p)))
         });
 
         // Clear note focus when the PDF canvas is clicked.
@@ -1738,7 +1750,10 @@ impl Lapis {
                 return;
             }
             let over_page =
-                pointer.is_some_and(|p| self.last_slide_rects.iter().any(|(_, r)| r.contains(p)));
+                pointer.is_some_and(|p| {
+                    self.in_pdf_viewport(p)
+                        && self.last_slide_rects.iter().any(|(_, r)| r.contains(p))
+                });
             let target = if over_page {
                 let (page, center) = self.page_at_pos(pointer);
                 ShotTarget::Pdf { page, center }

@@ -1665,8 +1665,12 @@ impl Lapis {
         }
         // Screenshots are painted first so that text boxes (drawn right after) always end up on top.
         let image_has_cursor = self.image_annotations_ui(ui, page_num, slide_rect);
+        // A zoomed or scrolled page reaches beyond its viewport, under the side panels. Only what
+        // is visible may count as "the pointer is on the page": the rest of `slide_rect` lies
+        // beneath the sketch and would take its shortcuts.
+        let visible_rect = slide_rect.intersect(ui.clip_rect());
         // Decided before the text boxes, which can also react to the press.
-        let swallowed = self.swallow_page_press(ui, slide_rect);
+        let swallowed = self.swallow_page_press(ui, visible_rect);
         let inert;
         let img_resp = if swallowed {
             // A response that senses no press: nothing below can draw with it.
@@ -1724,13 +1728,13 @@ impl Lapis {
         }
 
         let pointer_in_slide = pointer_pos
-            .map(|p| slide_rect.contains(p) && pointer_on_pdf_layer)
+            .map(|p| visible_rect.contains(p) && pointer_on_pdf_layer)
             .unwrap_or(false);
-        if pointer_in_slide && pointer_pos.is_some_and(|p| ui.clip_rect().contains(p)) {
+        if pointer_in_slide {
             ui.ctx().data_mut(|d| {
                 d.insert_temp(
                     egui::Id::unique("annotation_cursor_target"),
-                    (img_resp.layer_id, slide_rect.intersect(ui.clip_rect())),
+                    (img_resp.layer_id, visible_rect),
                 )
             });
         }
@@ -1869,7 +1873,7 @@ impl Lapis {
 
                 if !image_has_cursor
                     && let Some(pos) = pointer_pos
-                    && slide_rect.contains(pos)
+                    && visible_rect.contains(pos)
                     && pointer_on_pdf_layer
                 {
                     let (nx, ny) = to_norm(pos);
@@ -2965,11 +2969,12 @@ impl Lapis {
         }
 
         // Clear selection when clicking outside all images.
+        let visible_rect = slide_rect.intersect(ui.clip_rect());
         let clicked_elsewhere = ui.input(|i| {
             i.pointer.primary_clicked()
                 && i.pointer
                     .interact_pos()
-                    .is_some_and(|p| slide_rect.contains(p))
+                    .is_some_and(|p| visible_rect.contains(p))
         });
         if cursor_tool
             && clicked_elsewhere

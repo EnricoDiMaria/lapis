@@ -277,7 +277,7 @@ If fingers on your tablet scroll the opposite way from your laptop touchpad, tur
 
 ### Focus follows the pointer
 
-The first click or pen tap on the page or the sketch acts at once: you never have to click first to "activate" an area. Tool shortcuts act on whichever of the two the pointer was last over.
+The first click or pen tap on the page or the sketch acts at once: you never have to click first to "activate" an area. Tool shortcuts act on whichever of the two the pointer was last over. Only the visible part of the page counts, even when a zoomed page continues behind the side panel.
 
 The one exception is an open menu, popup or radial menu: with a drawing tool, the first press on a canvas only closes it.
 

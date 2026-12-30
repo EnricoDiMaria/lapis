@@ -1752,6 +1752,62 @@ mod touch_pan_page_view_tests {
     }
 
     #[test]
+    fn a_zoomed_page_does_not_take_shortcuts_from_the_sketch_beside_it() {
+        use crate::sketch::SketchTool;
+        use crate::test_support::isolated_dir;
+        let root = isolated_dir!(a_zoomed_page_does_not_take_shortcuts_from_the_sketch_beside_it);
+        let mut view = View::new(&root, 2);
+        view.app.show_notes = true;
+        view.app.note_mode = NoteMode::Sketch;
+        view.app.set_view_mode(ViewMode::Continuous);
+        view.app.zoom_mode = ZoomMode::Custom;
+        view.app.zoom_scale = 2.5;
+        for _ in 0..40 {
+            view.draw(vec![]);
+        }
+        view.settle();
+        let pdf = view.app.canvas_rect;
+        let page = view.app.last_slide_rects[0].1;
+        assert!(page.right() > pdf.right() + 100.0, "the page reaches under the panel");
+
+        let key = |key| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        // Across the sketch, from its left side to its right.
+        for x in [pdf.right() + 30.0, pdf.right() + 80.0, 1180.0] {
+            view.app.sketch.set_tool(SketchTool::Pen);
+            view.app.annotation_tool = AnnotationTool::Cursor;
+            let at = egui::pos2(x, pdf.center().y + 100.0);
+            view.draw(vec![egui::Event::PointerMoved(at)]);
+            view.draw(vec![]);
+            view.draw(vec![key(egui::Key::E)]);
+            let mut release = key(egui::Key::E);
+            if let egui::Event::Key { pressed, .. } = &mut release {
+                *pressed = false;
+            }
+            view.draw(vec![release]);
+            assert_eq!(
+                (view.app.sketch.tool, view.app.annotation_tool),
+                (SketchTool::Eraser, AnnotationTool::Cursor),
+                "at x = {x}"
+            );
+        }
+        // Holding the drawing key there must not draw on the hidden part of the page either.
+        view.app.sketch.clear_focus();
+        view.app.annotation_tool = AnnotationTool::Draw;
+        let start = egui::pos2(pdf.right() + 40.0, page.center().y.min(pdf.bottom() - 40.0));
+        view.draw(vec![egui::Event::PointerMoved(start)]);
+        view.draw(vec![key(egui::Key::Space)]);
+        view.draw(vec![egui::Event::PointerMoved(start + egui::vec2(20.0, 20.0))]);
+        view.draw(vec![]);
+        assert!(!view.app.trackpad_drawing_active, "not over the visible page");
+    }
+
+    #[test]
     fn only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off() {
         use crate::test_support::isolated_dir;
         let root = isolated_dir!(only_a_pen_or_finger_drags_not_a_mouse_other_tools_or_the_setting_off);
