@@ -3,6 +3,45 @@
 use super::super::*;
 use crate::workspace::pdf_text::append_highlighted;
 
+/// Spaces the letters of an editor layout. `egui` leaves the extra space out before the first
+/// letter of each section, and the editor has a section per word, so it is added back there.
+fn space_letters(job: &mut egui::text::LayoutJob, spacing: f32) {
+    let text = job.text.clone();
+    for section in &mut job.sections {
+        section.format.extra_letter_spacing = spacing;
+        // Search highlights stay inside their own line.
+        section.format.expand_bg = 0.0;
+        let start = usize::from(section.byte_range.start);
+        let line_start = start == 0 || text.as_bytes().get(start - 1) == Some(&b'\n');
+        section.leading_space = if line_start { 0.0 } else { spacing };
+    }
+}
+
+#[cfg(test)]
+mod letter_spacing_tests {
+    use super::*;
+
+    #[test]
+    fn spacing_is_even_across_words() {
+        let ctx = egui::Context::default();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |_| {});
+        out.textures_delta.clear();
+        let width = |words: &[&str], spacing| {
+            let mut job = egui::text::LayoutJob::default();
+            for word in words {
+                job.append(word, 0.0, egui::TextFormat::default());
+            }
+            space_letters(&mut job, spacing);
+            ctx.fonts_mut(|f| f.layout_job(job)).size().x
+        };
+        // Ten characters have nine gaps, however they are cut into sections.
+        for words in [&["ab cd efgh"][..], &["ab", " ", "cd", " ", "efgh"]] {
+            let extra = width(words, 1.0) - width(words, 0.0);
+            assert!((extra - 9.0).abs() < 0.6, "{words:?}: {extra}");
+        }
+    }
+}
+
 /// A selection dragged this close to the top or bottom of the notes view, or past it, scrolls.
 const AUTOSCROLL_EDGE: f32 = 14.0;
 /// Scroll speed per point beyond that line, in points per second, and its ceiling.
@@ -552,6 +591,18 @@ impl Lapis {
                             // resizable panel becomes narrower.
                             let editor_width = ui.available_width().max(1.0);
 
+                            let letter_spacing = self.app_state.settings.notes_letter_spacing;
+                            // The placeholder is laid out like the text, so the caret fits both.
+                            let mut hint = egui::text::LayoutJob::single_section(
+                                "Write your Markdown & $LaTeX$ notes here...".to_owned(),
+                                egui::TextFormat {
+                                    font_id: egui::FontId::new(note_font_sz, crate::fonts::notes()),
+                                    color: ui.visuals().weak_text_color(),
+                                    ..Default::default()
+                                },
+                            );
+                            hint.wrap.max_width = editor_width;
+                            space_letters(&mut hint, letter_spacing);
                             let mut layouter =
                                 |ui: &egui::Ui, text: &dyn egui::TextBuffer, wrap_width: f32| {
                                     let s = text.as_str();
@@ -646,6 +697,7 @@ impl Lapis {
                                             hl_bg,
                                         );
                                     }
+                                    space_letters(&mut job, letter_spacing);
                                     ui.fonts_mut(|f| f.layout_job(job))
                                 };
 
@@ -681,10 +733,7 @@ impl Lapis {
                                 .layouter(&mut layouter)
                                 .font(egui::FontId::new(note_font_sz, crate::fonts::notes()))
                                 .lock_focus(true)
-                                .hint_text(
-                                    egui::RichText::new("Write your Markdown & $LaTeX$ notes here...")
-                                        .font(egui::FontId::new(note_font_sz, crate::fonts::notes())),
-                                );
+                                .hint_text(hint);
 
                             let output = text_edit.show(ui);
                             autoscroll_selection(ui, &output.response);
@@ -1069,12 +1118,25 @@ impl Lapis {
                                     );
                                     style.text_styles.insert(
                                         egui::TextStyle::Monospace,
-                                        egui::FontId::monospace(note_font_sz * 0.92),
+                                        egui::FontId::new(note_font_sz * 0.92, crate::fonts::notes_code()),
                                     );
                                     style.text_styles.insert(
                                         egui::TextStyle::Heading,
                                         egui::FontId::new(note_font_sz * 1.35, crate::fonts::notes()),
                                     );
+
+                                    // Rows start as tall as a line of notes, or list bullets,
+                                    // which are that tall, end up above their text.
+                                    let body = egui::FontId::new(note_font_sz, crate::fonts::notes());
+                                    let line = ui.fonts_mut(|f| f.row_height(&body));
+                                    ui.spacing_mut().interact_size.y = line;
+
+                                    // Read by the preview renderer for every piece of text.
+                                    let spacing = self.app_state.settings.notes_letter_spacing;
+                                    ui.data_mut(|d| {
+                                        let id = egui::Id::unique("notes_letter_spacing");
+                                        d.insert_temp(id, spacing);
+                                    });
 
                                     let rendered_md =
                                         flashcards::preprocess_notes_preview(&self.current_note);

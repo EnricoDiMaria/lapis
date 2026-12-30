@@ -823,6 +823,17 @@ impl Lapis {
                                                                 }
                                                             });
 
+                                                            ui.horizontal(|ui| {
+                                                                ui.label("Letter spacing:");
+                                                                let slider = egui::Slider::new(&mut self.app_state.settings.notes_letter_spacing, 0.0..=1.0)
+                                                                    .step_by(0.05)
+                                                                    .fixed_decimals(2)
+                                                                    .suffix(" px");
+                                                                if ui.add(slider).changed() {
+                                                                    settings_dirty = true;
+                                                                }
+                                                            });
+
                                                             settings_subheading(ui, "Interface text size");
                                                             let mut size_changed = false;
                                                             ui.horizontal_wrapped(|ui| {
@@ -845,7 +856,7 @@ impl Lapis {
                                                             let mut fonts_changed = false;
                                                             for (label, bundled, is_notes) in [
                                                                 ("Interface font", "Inter", false),
-                                                                ("Notes and editor font", "Literata", true),
+                                                                ("Notes and editor font", "Charter", true),
                                                             ] {
                                                                 let settings = &mut self.app_state.settings;
                                                                 let path = if is_notes {

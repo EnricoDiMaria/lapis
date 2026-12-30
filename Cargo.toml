@@ -65,3 +65,5 @@ formats = ["nsis"]
 
 [patch.crates-io]
 winit = { path = "patches/winit" }
+# Lapis change: real bold/italic faces and letter spacing for the notes preview.
+egui_commonmark_backend = { path = "patches/egui_commonmark_backend" }

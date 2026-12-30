@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Letter spacing** setting for the notes, from 0 to 1 px.
 - Dragging a text selection past the top or bottom of the notes editor scrolls it, faster the farther out you go.
 - **Blank page style per file:** the style you pick for a new page becomes that file's default, saved with the PDF.
 - Slideshow and Slideshow with Notes hide the pointer after 1.5 seconds without use, and show it again on movement.
@@ -39,7 +40,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Changed
 
 - The interface text is 10 % larger by default.
-- **New fonts:** Inter for the interface, Literata for notes and Phosphor icons, with Noto Sans Math and Noto Sans Symbols 2 as fallbacks. They replace the JetBrains Mono Nerd Font. Code uses Hack, and PDF export embeds Hack for characters outside the standard set.
+- **New fonts:** Inter for the interface, Charter for notes and Phosphor icons, with Noto Sans Math and Noto Sans Symbols 2 as fallbacks. They replace the JetBrains Mono Nerd Font. Code uses Hack, and PDF export embeds Hack for characters outside the standard set.
 - The interface font and the notes font are set separately.
 - Focus follows the pointer: the first click or pen tap on the page or sketch acts at once, and tool shortcuts go to the one last pointed at. A press that closes an open menu still draws nothing.
 - The split-view pane now behaves like the main page view: its page is rendered for the size it is shown at (so zooming the pane stays sharp), the previous page stays on screen while the next one loads, you can only draw or select on a page that is fully rendered, and the pen drags the page and turns it, like the wheel, at its edges.
@@ -51,6 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Inline code and other text in the notes no longer overlap the lines above and below. The notes preview uses real bold and italic faces, and list bullets sit level with their text.
 - Scrolling the PDF while typing in the notes no longer takes the keyboard away or switches to another page's note.
 - The placeholders of page text boxes and of the notes editor use the same font size as the text you type.
 - Icons are centred in their buttons: the bundled icon font recorded wrong side bearings.

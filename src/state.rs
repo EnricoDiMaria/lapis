@@ -417,6 +417,8 @@ pub enum ToolsLayoutMode {
 pub struct AppSettings {
     /// Font size in the Notes Editor & Preview (default: 14.0 pt)
     pub note_font_size: f32,
+    /// Extra space between the letters of the notes, in points.
+    pub notes_letter_spacing: f32,
     /// The user's interface font (.ttf / .otf). The name predates the separate notes font.
     pub custom_font_path: Option<PathBuf>,
     /// The user's font for the notes editor and preview.
@@ -487,6 +489,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             note_font_size: 14.0,
+            notes_letter_spacing: 0.0,
             custom_font_path: None,
             notes_font_path: None,
             ui_font_scale: crate::fonts::DEFAULT_UI_SCALE,
@@ -958,7 +961,7 @@ mod ink_settings_tests {
         };
         split_fonts(br#"{"settings":{"custom_font_path":"mine.ttf"}}"#, &mut settings);
         assert_eq!(settings.notes_font_path, Some("mine.ttf".into()));
-        // Once chosen separately, "use Literata" stays.
+        // Once chosen separately, "use the built-in font" stays.
         settings.notes_font_path = None;
         split_fonts(br#"{"settings":{"notes_font_path":null}}"#, &mut settings);
         assert_eq!(settings.notes_font_path, None);

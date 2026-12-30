@@ -485,7 +485,7 @@ kept and the tab (and the sketches in exports) come back when you turn it on aga
 
 ### Unicode and multilingual text
 
-The interface uses **Inter** and notes use **Literata**, with Noto Sans Math and Noto Sans Symbols 2 for math and symbols; code stays in a monospaced font. Edit and Preview use installed system fonts as fallbacks for missing characters, including non-Latin scripts, symbols and emoji. The built-in icons, your selected fonts and the bundled fonts keep priority. Install fonts for any missing script and restart Lapis. Emoji may appear monochrome; complex script shaping, bidirectional layout and combined emoji sequences are limited by the text renderer. This does not change PDF export fonts.
+The interface uses **Inter** and notes use **Bitstream Charter**, with real bold and italic in Preview, with Noto Sans Math and Noto Sans Symbols 2 for math and symbols; code stays in a monospaced font. Edit and Preview use installed system fonts as fallbacks for missing characters, including non-Latin scripts, symbols and emoji. The built-in icons, your selected fonts and the bundled fonts keep priority. Install fonts for any missing script and restart Lapis. Emoji may appear monochrome; complex script shaping, bidirectional layout and combined emoji sequences are limited by the text renderer. This does not change PDF export fonts.
 
 ### Mathematical notation
 
@@ -844,7 +844,7 @@ Under **Appearance → PDF & notes text**, use **Notes font size** to resize the
 
 **Interface text size** (90 % to 140 %, default 110 %) scales menus, buttons and panels. It does not change your documents, or the notes, which have their own size setting.
 
-Under **Fonts**, the **Interface font** and the **Notes and editor font** are chosen separately: **Load font (.ttf/.otf)…** picks a file and **Reset** returns to Inter or Literata. A file that is not a usable font is refused. A custom font chosen in an earlier version is kept for both. Keep the font file in place so Lapis can load it when you reopen the app.
+Under **Fonts**, the **Interface font** and the **Notes and editor font** are chosen separately: **Load font (.ttf/.otf)…** picks a file and **Reset** returns to Inter or Charter. **Letter spacing** (0 to 1 px, default 0) adds space between the letters of your notes, in the editor, its placeholder and the preview. A file that is not a usable font is refused. A custom font chosen in an earlier version is kept for both. Keep the font file in place so Lapis can load it when you reopen the app.
 
 Use **PDF Dark Mode** in the same section to change how the PDF page is drawn. Change the size of printed notes in **Export & PDF**.
 

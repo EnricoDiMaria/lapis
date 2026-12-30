@@ -1,8 +1,8 @@
 //! All font loading. Three families are used:
 //!
 //! * `Proportional` (interface): the icons, the user's interface font, Inter, the fallbacks.
-//! * [`notes()`] (notes editor and preview): the icons, the user's notes font, Literata, Inter,
-//!   the fallbacks.
+//! * [`notes()`] (notes editor and preview): the user's notes font, Charter, the icons, Inter, the
+//!   fallbacks. Bold and italic have families of their own.
 //! * `Monospace` (code): the icons, egui's Hack, the fallbacks.
 //!
 //! The icon font comes first because Inter and many user fonts have their own glyphs at the same
@@ -14,7 +14,16 @@ use std::sync::Arc;
 
 const ICONS: &[u8] = include_bytes!("../assets/fonts/PhosphorIcons-subset.ttf");
 const INTER: &[u8] = include_bytes!("../assets/fonts/Inter-Variable.ttf");
-const LITERATA: &[u8] = include_bytes!("../assets/fonts/Literata-Variable.ttf");
+// Bitstream Charter; its notice is in assets/fonts/charter/Copyright.
+const CHARTER: [(&str, &[u8]); 4] = [
+    ("notes", include_bytes!("../assets/fonts/charter/CharterBT-Roman.otf")),
+    ("notes-bold", include_bytes!("../assets/fonts/charter/CharterBT-Bold.otf")),
+    ("notes-italic", include_bytes!("../assets/fonts/charter/CharterBT-Italic.otf")),
+    ("notes-bold-italic", include_bytes!("../assets/fonts/charter/CharterBT-BoldItalic.otf")),
+];
+/// Extra space between lines of notes, in Charter's 1000 units per em. Its own 90 leave inline
+/// code boxes almost touching the lines around them.
+const NOTES_LINE_GAP: i16 = 260;
 const MATH: &[u8] = include_bytes!("../assets/fonts/NotoSansMath-Regular.ttf");
 const SYMBOLS: &[u8] = include_bytes!("../assets/fonts/NotoSansSymbols2-Regular.ttf");
 
@@ -31,6 +40,32 @@ pub fn canvas() -> FontFamily {
 /// The family of the notes editor and preview.
 pub fn notes() -> FontFamily {
     FontFamily::Name("notes".into())
+}
+
+/// The font of inline code and code blocks in the notes. Unlike `Monospace` it starts with the
+/// code font, because egui takes the line height from the first font of a family.
+pub fn notes_code() -> FontFamily {
+    FontFamily::Name("notes-code".into())
+}
+
+/// A copy of an OpenType font with another line gap. egui has no other setting for the space
+/// between lines of wrapped text.
+fn with_line_gap(font: &[u8], line_gap: i16) -> Vec<u8> {
+    let mut out = font.to_vec();
+    let word = |at: usize| -> Option<u32> {
+        Some(u32::from_be_bytes(font.get(at..at + 4)?.try_into().ok()?))
+    };
+    let tables = font.get(4..6).map_or(0, |n| u16::from_be_bytes([n[0], n[1]]));
+    // Table records of 16 bytes follow the 12-byte header: tag, checksum, offset, length.
+    for record in (0..usize::from(tables)).map(|i| 12 + i * 16) {
+        if font.get(record..record + 4) == Some(b"hhea".as_slice())
+            && let Some(offset) = word(record + 8)
+            && let Some(gap) = out.get_mut(offset as usize + 8..offset as usize + 10)
+        {
+            gap.copy_from_slice(&line_gap.to_be_bytes());
+        }
+    }
+    out
 }
 
 /// A user font, only if egui can read it: it panics on data it cannot parse.
@@ -65,7 +100,10 @@ fn definitions(
     };
     let icons = add("icons", FontData::from_static(ICONS));
     let inter = add("inter", FontData::from_static(INTER));
-    let literata = add("literata", FontData::from_static(LITERATA));
+    let charter = CHARTER.map(|(family, bytes)| {
+        let data = FontData::from_owned(with_line_gap(bytes, NOTES_LINE_GAP));
+        (family, add(&format!("charter-{family}"), data))
+    });
     let math = add("math", FontData::from_static(MATH));
     let symbols = add("symbols", FontData::from_static(SYMBOLS));
     let user_interface = interface
@@ -100,10 +138,19 @@ fn definitions(
         ],
         &fallback,
     );
-    let notes_chain = chain(
-        vec![Some(icons.clone()), user_notes, Some(literata), Some(inter)],
-        &fallback,
-    );
+    // The text font comes first: it sets the line height. Charter has no private-use glyphs, so
+    // the icons after it are still found. It has no Greek, euro or math: Inter and Noto do.
+    let notes_chains = charter.map(|(family, face)| {
+        let first = vec![
+            user_notes.clone(),
+            Some(face),
+            Some(icons.clone()),
+            Some(inter.clone()),
+        ];
+        (family, chain(first, &fallback))
+    });
+    let code_first = vec![monospace.first().cloned(), Some(icons.clone())];
+    let notes_code_chain = chain(code_first, &fallback);
     let mut code_chain = vec![Some(icons)];
     code_chain.extend(monospace.first().cloned().map(Some));
     let code_chain = chain(code_chain, &fallback);
@@ -127,7 +174,10 @@ fn definitions(
         .insert(FontFamily::Proportional, interface_chain);
     fonts.families.insert(canvas(), canvas_chain);
     fonts.families.insert(FontFamily::Monospace, code_chain);
-    fonts.families.insert(notes(), notes_chain);
+    for (family, chain) in notes_chains {
+        fonts.families.insert(FontFamily::Name(family.into()), chain);
+    }
+    fonts.families.insert(notes_code(), notes_code_chain);
     fonts
 }
 
@@ -193,7 +243,14 @@ mod tests {
                 icon as u32
             );
         }
-        for family in [FontFamily::Proportional, canvas(), notes(), FontFamily::Monospace] {
+        for family in [
+            FontFamily::Proportional,
+            canvas(),
+            notes(),
+            notes_code(),
+            FontFamily::Name("notes-bold-italic".into()),
+            FontFamily::Monospace,
+        ] {
             let font = FontId::new(14.0, family.clone());
             for c in "Aé αβγΩ Жд ∑∫√≤ →⇒ ★✓".chars() {
                 assert!(
@@ -259,6 +316,19 @@ mod tests {
             };
             assert_eq!(bearing, bounds.x_min, "U+{code:04X}");
         }
+    }
+
+    /// Lines of notes must hold the text's descenders and inline code without touching.
+    #[test]
+    fn notes_lines_leave_room_around_text_and_code() {
+        let ctx = loaded(definitions(None, None, 1.0));
+        let row = |family: FontFamily, size| {
+            ctx.fonts_mut(|f| f.row_height(&FontId::new(size, family)))
+        };
+        let size = 20.0;
+        // Charter's glyphs span 1.2 em; code is set at 0.92 of the text size.
+        assert!(row(notes(), size) >= size * 1.4, "{}", row(notes(), size));
+        assert!(row(notes(), size) - row(notes_code(), size * 0.92) >= 4.0);
     }
 
     #[test]
