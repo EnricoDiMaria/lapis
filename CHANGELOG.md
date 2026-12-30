@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Hold to snap:** rest at the end of a pen stroke, on the page or in the sketch, to turn it into a straight line, rectangle, circle, ellipse or triangle. A snapped line can still be aimed before you release. Can be turned off in Settings.
 - **Letter spacing** setting for the notes, from 0 to 1 px.
 - Dragging a text selection past the top or bottom of the notes editor scrolls it, faster the farther out you go.
 - **Blank page style per file:** the style you pick for a new page becomes that file's default, saved with the PDF.

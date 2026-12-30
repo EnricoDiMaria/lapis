@@ -400,6 +400,12 @@ impl Lapis {
                                                                     });
                                                                 }
                                                                 if ui
+                                                                    .checkbox(&mut ink.hold_to_snap, "Hold still to snap lines and shapes")
+                                                                    .changed()
+                                                                {
+                                                                    settings_dirty = true;
+                                                                }
+                                                                if ui
                                                                     .checkbox(&mut ink.erase_whole_strokes, "Eraser removes whole strokes")
                                                                     .changed()
                                                                 {

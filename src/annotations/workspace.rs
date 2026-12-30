@@ -1610,10 +1610,12 @@ impl Lapis {
 
     /// Saves the stroke being drawn on this page as one undo step.
     fn complete_active_stroke(&mut self, page: u32, slide_rect: egui::Rect) {
+        let snapped = self.stroke_hold.take().is_some_and(|h| h.snapped());
         let Some(mut stroke) = self.active_stroke.take() else {
             return;
         };
-        if stroke.kind == annotations::AnnotationKind::Freehand {
+        // Smoothing would round the corners of a snapped outline.
+        if stroke.kind == annotations::AnnotationKind::Freehand && !snapped {
             annotations::pen::finish_stroke(
                 &mut stroke,
                 (slide_rect.width(), slide_rect.height()),
@@ -1652,7 +1654,11 @@ impl Lapis {
             || resp.dragged()
             || resp.drag_stopped()
             || (self.trackpad_drawing_active && resp.contains_pointer());
+        // A pen stroke that snapped to a line or shape is still the pen's.
+        let pen_shape = self.annotation_tool == AnnotationTool::Draw
+            && self.stroke_hold.as_ref().is_some_and(|h| h.snapped());
         let stroke_over = drawing_here
+            && !pen_shape
             && self
                 .active_stroke
                 .as_ref()
@@ -2200,11 +2206,31 @@ impl Lapis {
                             let trace = if hold_just_started { Vec::new() } else { trace };
                             annotations::pen::seed_stroke(&mut stroke, &trace, pt, &ink_prefs);
                         }
+                        self.stroke_hold = (kind == annotations::AnnotationKind::Freehand
+                            && ink_prefs.hold_to_snap)
+                            .then(|| {
+                                let now = ui.input(|i| i.time);
+                                annotations::snap::Hold::new(pos, now)
+                            });
                         self.active_stroke = Some(stroke);
                     }
                 } else if active_move {
                     if let (Some(pos), Some(stroke)) = (pointer_pos, &mut self.active_stroke) {
                         let pt = to_norm(pos);
+                        if let Some(hold) = &mut self.stroke_hold {
+                            if !hold.snapped() {
+                                for sample in &pen_samples {
+                                    annotations::pen::extend_stroke(stroke, *sample, &ink_prefs);
+                                }
+                            }
+                            let map = annotations::selection::Mapping {
+                                origin: slide_rect.min,
+                                scale: slide_rect.size(),
+                                px_per_pt: page_scale,
+                                max: egui::vec2(1.0, 1.0),
+                            };
+                            hold.update(ui.ctx(), pos, stroke, map);
+                        } else {
                         match stroke.kind {
                             annotations::AnnotationKind::Freehand => {
                                 for sample in &pen_samples {
@@ -2216,6 +2242,7 @@ impl Lapis {
                                     *stroke.points.last_mut().unwrap() = pt;
                                 }
                             }
+                        }
                         }
                     }
                 } else if stopped {
@@ -3746,6 +3773,39 @@ mod tests {
             let expected = if same { 400.0 } else { 300.0 };
             assert!((end - expected).abs() < 1.0, "{tool:?}: {end}");
         }
+    }
+
+    #[test]
+    fn resting_snaps_a_pen_stroke_on_the_page_into_a_line() {
+        let root = isolated_dir!(resting_snaps_a_pen_stroke_on_the_page_into_a_line);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        let button = |pos, pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let start = egui::pos2(100.0, 200.0);
+        h.frame(vec![egui::Event::PointerMoved(start)]);
+        h.frame(vec![button(start, true)]);
+        for i in 1..=12 {
+            let p = start + egui::vec2(25.0, 0.6) * i as f32;
+            h.frame(vec![egui::Event::PointerMoved(p)]);
+        }
+        for _ in 0..80 {
+            h.frame(vec![]);
+        }
+        let end = egui::pos2(420.0, 320.0);
+        h.frame(vec![egui::Event::PointerMoved(end)]);
+        h.frame(vec![button(end, false)]);
+        h.frame(vec![]);
+        let marks = h.page();
+        assert_eq!(marks.len(), 1);
+        assert_eq!(marks[0].kind, annotations::AnnotationKind::Line);
+        let tip = marks[0].points[1];
+        assert!((tip.0 * 800.0 - 420.0).abs() < 1.0 && (tip.1 * 600.0 - 320.0).abs() < 1.0);
+        h.app.undo_annotation(1);
+        assert!(h.page().is_empty());
     }
 
     struct PageHarness {

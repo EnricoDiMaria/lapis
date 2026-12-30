@@ -295,6 +295,15 @@ The tools draw freely, as a box or a straight line, when the page has no text la
 
 Choosing the tool you are already using does nothing to the stroke in progress. Choosing another one saves what you have drawn as one undo step; lift the pen or button before using the new tool.
 
+### Hold to snap
+
+While drawing with the pen or mouse, on a page or in the sketch, keep the pointer still for half a second before releasing:
+
+- A nearly straight stroke becomes a **line**. Keep holding and move to aim its end. It settles on horizontal, vertical or 45° when close; hold `Shift` to force those angles.
+- A closed or nearly closed stroke becomes a **rectangle or square**, **circle or ellipse**, or **triangle**, fitted to what you drew.
+
+A stroke that is not clearly one of these, or is very small, stays as drawn. A snapped shape is one undo step and can be selected, moved and erased like any other. Turn this off with **Hold still to snap lines and shapes** in **Settings > Drawing**.
+
 ### Draw / Pen
 
 Create freehand annotations directly over the PDF.

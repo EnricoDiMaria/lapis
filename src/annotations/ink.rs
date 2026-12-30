@@ -39,6 +39,8 @@ pub struct InkPrefs {
     pub sizing: SizingPrefs,
     /// The eraser removes whole strokes instead of only the part it passes over.
     pub erase_whole_strokes: bool,
+    /// Resting at the end of a pen stroke turns it into a clean line or shape.
+    pub hold_to_snap: bool,
 }
 
 impl Default for InkPrefs {
@@ -50,6 +52,7 @@ impl Default for InkPrefs {
             pressure_sensitivity: DEFAULT_PRESSURE_SENSITIVITY,
             sizing: SizingPrefs::default(),
             erase_whole_strokes: false,
+            hold_to_snap: true,
         }
     }
 }

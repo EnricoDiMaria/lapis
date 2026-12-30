@@ -147,6 +147,8 @@ pub struct SketchState {
     pub(crate) busy: bool,
     /// The press in progress draws nothing.
     swallowing: bool,
+    /// Watches the pen stroke for hold-to-snap.
+    hold: Option<annotations::snap::Hold>,
     /// The held drawing key drew a stroke that a tool change ended: wait for its release.
     hold_blocked: bool,
     /// Asks the app to close its menus.
@@ -186,6 +188,7 @@ impl Default for SketchState {
             busy: false,
             swallowing: false,
             hold_blocked: false,
+            hold: None,
             dismiss_popups: false,
         }
     }
@@ -1327,10 +1330,24 @@ fn handle_input(
                     let mut stroke = new_annotation(st, AnnotationKind::Freehand, Vec::new());
                     annotations::pen::seed_stroke(&mut stroke, &trace, pt, ink);
                     st.active = Some(stroke);
+                    st.hold = ink
+                        .hold_to_snap
+                        .then(|| annotations::snap::Hold::new(p, ui.input(|i| i.time)));
                 }
             } else if drawing && let Some(active) = st.active.as_mut() {
-                for sample in &pen_samples {
-                    annotations::pen::extend_stroke(active, *sample, ink);
+                if !st.hold.as_ref().is_some_and(|h| h.snapped()) {
+                    for sample in &pen_samples {
+                        annotations::pen::extend_stroke(active, *sample, ink);
+                    }
+                }
+                if let (Some(hold), Some(p)) = (&mut st.hold, pos) {
+                    let map = annotations::selection::Mapping {
+                        origin,
+                        scale: Vec2::splat(zoom),
+                        px_per_pt: zoom,
+                        max: Vec2::INFINITY,
+                    };
+                    hold.update(ui.ctx(), p, active, map);
                 }
             }
             if resp.drag_stopped_by(primary) || space_stop {
@@ -1522,8 +1539,12 @@ fn complete_stroke(
     zoom: f32,
     ink: &annotations::ink::InkPrefs,
 ) -> bool {
+    let snapped = st.hold.take().is_some_and(|h| h.snapped());
     if stroke.kind == AnnotationKind::Freehand {
-        annotations::pen::finish_stroke(&mut stroke, (zoom, zoom), ink);
+        // Smoothing would round the corners of a snapped outline.
+        if !snapped {
+            annotations::pen::finish_stroke(&mut stroke, (zoom, zoom), ink);
+        }
     } else {
         // A shape of no size is a stray press.
         let (Some(&a), Some(&b)) = (stroke.points.first(), stroke.points.last()) else {
@@ -1546,8 +1567,10 @@ fn finish_on_tool_change(
     draw_hold: &crate::shortcuts::ShortcutBinding,
     ink: &annotations::ink::InkPrefs,
 ) -> bool {
+    // A pen stroke that snapped to a line or shape is still the pen's.
+    let snapped = st.hold.as_ref().is_some_and(|h| h.snapped());
     let interrupted = st.active.as_ref().is_some_and(|stroke| match st.tool {
-        SketchTool::Pen => stroke.kind != AnnotationKind::Freehand,
+        SketchTool::Pen => stroke.kind != AnnotationKind::Freehand && !snapped,
         tool => tool.shape_kind() != Some(stroke.kind),
     });
     if !interrupted {
@@ -2287,6 +2310,64 @@ mod tests {
             assert!((points.last().unwrap().0 - points[0].0 - 100.0).abs() < 1.0, "{tool:?}");
             assert!(h.st.undo(1, &mut h.sketches));
             assert!(h.strokes().is_empty(), "{tool:?}: one undo step");
+        }
+    }
+
+    /// Draws through `path` with the button held, then rests there long enough to snap.
+    fn draw_and_rest(h: &mut Harness, path: &[(f32, f32)]) {
+        h.moved(path[0].0, path[0].1);
+        h.button(path[0].0, path[0].1, true);
+        for w in path.windows(2) {
+            for i in 1..=12 {
+                let t = i as f32 / 12.0;
+                h.moved(
+                    w[0].0 + (w[1].0 - w[0].0) * t,
+                    w[0].1 + (w[1].1 - w[0].1) * t,
+                );
+            }
+        }
+        wait(h, 0.8);
+    }
+
+    #[test]
+    fn resting_snaps_a_line_that_can_still_be_aimed() {
+        let mut h = Harness::new(500.0, 600.0);
+        draw_and_rest(&mut h, &[(100.0, 200.0), (250.0, 204.0)]);
+        // Picking the pen again must not end the line.
+        h.st.set_tool(SketchTool::Pen);
+        h.moved(300.0, 320.0);
+        h.button(300.0, 320.0, false);
+        let strokes = h.strokes();
+        assert_eq!(strokes.len(), 1);
+        assert_eq!(strokes[0].kind, AnnotationKind::Line);
+        let (a, b) = (strokes[0].points[0], strokes[0].points[1]);
+        assert!(((b.0 - a.0) - 200.0).abs() < 2.0 && ((b.1 - a.1) - 120.0).abs() < 2.0, "{a:?} {b:?}");
+        assert!(h.st.undo(1, &mut h.sketches));
+        assert!(h.strokes().is_empty(), "one undo step");
+    }
+
+    #[test]
+    fn resting_snaps_a_rectangle_unless_the_setting_is_off() {
+        let path = [
+            (100.0, 150.0),
+            (300.0, 153.0),
+            (297.0, 250.0),
+            (101.0, 247.0),
+            (102.0, 154.0),
+        ];
+        for enabled in [true, false] {
+            let mut h = Harness::new(500.0, 600.0);
+            h.ink.hold_to_snap = enabled;
+            draw_and_rest(&mut h, &path);
+            h.button(102.0, 154.0, false);
+            let strokes = h.strokes();
+            assert_eq!(strokes.len(), 1);
+            let expected = if enabled {
+                AnnotationKind::Rect
+            } else {
+                AnnotationKind::Freehand
+            };
+            assert_eq!(strokes[0].kind, expected);
         }
     }
 

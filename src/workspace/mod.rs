@@ -294,6 +294,8 @@ pub(crate) struct Lapis {
     record_dirty: bool,
     /// Page whose undo step the current eraser sweep already recorded.
     erase_gesture_page: Option<u32>,
+    /// Watches the pen stroke on the page for hold-to-snap.
+    stroke_hold: Option<annotations::snap::Hold>,
     /// A highlight or underline following the text: page, anchor caret and the marks so far.
     markup_drag: Option<(u32, usize, Vec<annotations::PageAnnotation>)>,
     click_guard: click_guard::ClickGuard,
@@ -557,6 +559,7 @@ impl Lapis {
             saved_record: None,
             record_dirty: false,
             erase_gesture_page: None,
+            stroke_hold: None,
             markup_drag: None,
             click_guard: Default::default(),
             idle_cursor: Default::default(),

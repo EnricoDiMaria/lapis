@@ -5,6 +5,7 @@ pub(crate) mod markup;
 pub mod pen;
 pub mod sizing;
 pub(crate) mod selection;
+pub(crate) mod snap;
 
 use crate::shortcuts::ShortcutsConfig;
 use serde::{Deserialize, Serialize};
