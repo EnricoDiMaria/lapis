@@ -972,6 +972,34 @@ fn auto_pan(
     ui.ctx().request_repaint();
 }
 
+/// While a selection box or transform is dragged at or beyond an edge of the canvas, scrolls it.
+/// The drag is anchored to the canvas, so the selection stays under the pointer.
+fn scroll_with_selection(ui: &egui::Ui, st: &mut SketchState, origin: Pos2, content: Vec2) {
+    if !st.selection.is_dragging() {
+        return;
+    }
+    let view = ui.clip_rect();
+    let (pointer, down, dt) = ui.input(|i| {
+        (
+            i.pointer.latest_pos(),
+            i.pointer.primary_down(),
+            i.stable_dt.min(0.1),
+        )
+    });
+    let Some(pointer) = pointer.filter(|_| down) else {
+        return;
+    };
+    let speed = annotations::selection::edge_scroll_speed(view, pointer);
+    let offset = view.min - origin;
+    let max = (content - view.size()).max(Vec2::ZERO);
+    // Never pulls back an offset that is already past the end.
+    let next = (offset + speed * dt).clamp(Vec2::ZERO, max.max(offset));
+    if next != offset {
+        st.pending_scroll = Some(next);
+        ui.ctx().request_repaint();
+    }
+}
+
 fn select_input(
     ui: &egui::Ui,
     st: &mut SketchState,
@@ -1189,6 +1217,7 @@ fn canvas_area(
             .map(|p| to_unit(origin, zoom, p));
         if st.tool == SketchTool::Select {
             changed |= select_input(ui, st, page, sketches, &resp, origin, &painter);
+            scroll_with_selection(ui, st, origin, content);
         }
 
         // The hand tool, or a middle-button drag, moves the canvas.
@@ -2369,6 +2398,65 @@ mod tests {
             };
             assert_eq!(strokes[0].kind, expected);
         }
+    }
+
+    #[test]
+    fn a_selection_dragged_to_the_edge_scrolls_the_canvas_and_follows_the_pointer() {
+        let mut h = Harness::new(400.0, 500.0);
+        h.drag((100.0, 200.0), (160.0, 240.0));
+        h.st.set_tool(SketchTool::Select);
+        let before = h.strokes()[0].points[0];
+        h.moved(130.0, 220.0);
+        h.button(130.0, 220.0, true);
+        h.moved(200.0, 300.0);
+        wait(&mut h, 0.3);
+        assert_eq!(h.st.scroll_offset, Vec2::ZERO, "still inside the view");
+
+        h.moved(200.0, 540.0);
+        wait(&mut h, 0.5);
+        let scrolled = h.st.scroll_offset.y;
+        assert!(scrolled > 100.0, "{scrolled}");
+        // The stroke moved by the pointer's path plus what was scrolled.
+        h.moved(200.0, 300.0);
+        wait(&mut h, 0.3);
+        let resting = h.st.scroll_offset.y;
+        let moved = h.strokes()[0].points[0];
+        assert!((moved.1 - before.1 - (80.0 + resting)).abs() < 1.0, "{moved:?} {resting}");
+        assert!((moved.0 - before.0 - 70.0).abs() < 1.0, "{moved:?}");
+        wait(&mut h, 0.5);
+        assert_eq!(h.st.scroll_offset.y, resting, "back inside: stops");
+
+        h.button(200.0, 300.0, false);
+        assert!(h.st.undo(1, &mut h.sketches));
+        assert_eq!(h.strokes()[0].points[0], before, "one undo step");
+    }
+
+    #[test]
+    fn resizing_and_box_selecting_scroll_the_canvas_too() {
+        let mut h = Harness::new(400.0, 500.0);
+        h.drag((100.0, 200.0), (200.0, 300.0));
+        h.st.set_tool(SketchTool::Select);
+        h.drag((150.0, 250.0), (150.0, 250.0));
+        h.button(150.0, 250.0, true);
+        h.button(150.0, 250.0, false);
+        // The bottom-right handle, dragged past the bottom edge and held there.
+        h.moved(208.0, 308.0);
+        h.button(208.0, 308.0, true);
+        h.moved(300.0, 400.0);
+        h.moved(300.0, 540.0);
+        wait(&mut h, 0.3);
+        let height = |h: &Harness| {
+            let p = &h.strokes()[0].points;
+            p.last().unwrap().1 - p[0].1
+        };
+        let (first_scroll, first_height) = (h.st.scroll_offset.y, height(&h));
+        wait(&mut h, 0.3);
+        assert!(h.st.scroll_offset.y > first_scroll && first_scroll > 0.0);
+        assert!(height(&h) > first_height, "the shape keeps up with the scroll");
+        h.button(300.0, 540.0, false);
+        let after = h.st.scroll_offset;
+        wait(&mut h, 0.3);
+        assert_eq!(h.st.scroll_offset, after, "released: stops");
     }
 
     #[test]

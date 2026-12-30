@@ -42,12 +42,6 @@ mod letter_spacing_tests {
     }
 }
 
-/// A selection dragged this close to the top or bottom of the notes view, or past it, scrolls.
-const AUTOSCROLL_EDGE: f32 = 14.0;
-/// Scroll speed per point beyond that line, in points per second, and its ceiling.
-const AUTOSCROLL_GAIN: f32 = 14.0;
-const AUTOSCROLL_MAX: f32 = 2400.0;
-
 /// Scrolls the notes while a selection is dragged at or beyond an edge of the view. The editor
 /// extends the selection by itself, from the pointer's place in the moving text.
 fn autoscroll_selection(ui: &egui::Ui, editor: &egui::Response) {
@@ -64,13 +58,11 @@ fn autoscroll_selection(ui: &egui::Ui, editor: &egui::Response) {
     let Some(pointer) = pointer else {
         return;
     };
-    // Positive below the view, negative above it.
-    let beyond = (pointer.y - (view.bottom() - AUTOSCROLL_EDGE)).max(0.0)
-        - (view.top() + AUTOSCROLL_EDGE - pointer.y).max(0.0);
-    if beyond == 0.0 {
+    // The notes only scroll up and down.
+    let speed = crate::annotations::selection::edge_scroll_speed(view, pointer).y;
+    if speed == 0.0 {
         return;
     }
-    let speed = (beyond * AUTOSCROLL_GAIN).clamp(-AUTOSCROLL_MAX, AUTOSCROLL_MAX);
     ui.scroll_with_delta_animation(egui::vec2(0.0, -speed * dt), instant);
     ui.ctx().request_repaint();
 }

@@ -19,6 +19,26 @@ const ROTATE_OFFSET_PX: f32 = 24.0;
 /// Rotation steps unless Shift is held.
 const ROTATE_SNAP_DEG: f32 = 15.0;
 
+/// A drag this close to an edge of a view, or past it, scrolls it.
+const AUTOSCROLL_EDGE: f32 = 14.0;
+/// Scroll speed per point beyond that line, in points per second, and its ceiling.
+const AUTOSCROLL_GAIN: f32 = 14.0;
+const AUTOSCROLL_MAX: f32 = 2400.0;
+
+/// How fast to scroll `view` while the pointer drags something: zero well inside it, growing with
+/// the distance to each edge and beyond. The notes editor and the sketch share it.
+pub(crate) fn edge_scroll_speed(view: Rect, pointer: Pos2) -> Vec2 {
+    let axis = |at: f32, low: f32, high: f32| {
+        let beyond =
+            (at - (high - AUTOSCROLL_EDGE)).max(0.0) - (low + AUTOSCROLL_EDGE - at).max(0.0);
+        (beyond * AUTOSCROLL_GAIN).clamp(-AUTOSCROLL_MAX, AUTOSCROLL_MAX)
+    };
+    vec2(
+        axis(pointer.x, view.left(), view.right()),
+        axis(pointer.y, view.top(), view.bottom()),
+    )
+}
+
 /// How stored points of a surface appear on screen.
 #[derive(Clone, Copy)]
 pub(crate) struct Mapping {
@@ -117,10 +137,13 @@ enum Edit {
 }
 
 enum Drag {
-    Marquee(Pos2),
+    /// The start corner, and the surface's origin then: screen positions move with the surface.
+    Marquee(Pos2, Pos2),
     Edit {
         kind: Edit,
         start: Pos2,
+        /// The surface's origin on screen when the drag began.
+        origin: Pos2,
         /// Screen box of the selected geometry when the drag began.
         geo: Rect,
         /// The whole list before the move, for undo.
@@ -367,6 +390,11 @@ impl Selector {
         self.items.is_empty()
     }
 
+    /// Whether a box is being drawn or the selection moved, resized or rotated.
+    pub fn is_dragging(&self) -> bool {
+        self.drag.is_some()
+    }
+
     pub fn clear(&mut self) {
         self.items.clear();
         self.drag = None;
@@ -523,12 +551,13 @@ impl Selector {
                 Some(geo) if on_item => Drag::Edit {
                     kind: handle.unwrap_or(Edit::Move),
                     start,
+                    origin: map.origin,
                     geo,
                     before: list.to_vec(),
                     indices,
                     changed: false,
                 },
-                _ => Drag::Marquee(start),
+                _ => Drag::Marquee(start, map.origin),
             });
         }
 
@@ -542,6 +571,7 @@ impl Selector {
             Some(Drag::Edit {
                 kind,
                 start,
+                origin,
                 geo,
                 before,
                 indices,
@@ -551,8 +581,16 @@ impl Selector {
                     && indices.iter().all(|&i| i < list.len() && i < before.len())
                 {
                     let originals: Vec<_> = indices.iter().map(|&i| before[i].clone()).collect();
-                    if let Some(result) =
-                        transformed(&originals, *kind, *geo, (*start, now), shift, map)
+                    // Where the drag began, after any scrolling since.
+                    let scrolled = map.origin - *origin;
+                    if let Some(result) = transformed(
+                        &originals,
+                        *kind,
+                        geo.translate(scrolled),
+                        (*start + scrolled, now),
+                        shift,
+                        map,
+                    )
                     {
                         *changed = result != originals;
                         for (&i, ann) in indices.iter().zip(&result) {
@@ -569,8 +607,9 @@ impl Selector {
                     return changed.then_some(before);
                 }
             }
-            Some(Drag::Marquee(start)) if finished => {
-                let area = Rect::from_two_pos(*start, now.unwrap_or(*start));
+            Some(Drag::Marquee(start, origin)) if finished => {
+                let start = *start + (map.origin - *origin);
+                let area = Rect::from_two_pos(start, now.unwrap_or(start));
                 for a in list.iter() {
                     if screen_bounds(a, map, text_rect).is_some_and(|r| area.contains(r.center()))
                         && !self.items.contains(a)
@@ -580,7 +619,7 @@ impl Selector {
                 }
                 self.drag = None;
             }
-            Some(Drag::Marquee(_)) | None => {}
+            Some(Drag::Marquee(..)) | None => {}
         }
         None
     }
@@ -653,8 +692,8 @@ impl Selector {
         if here && let Some(Drag::Edit { kind, .. }) = &self.drag {
             shape = Some(*kind);
         }
-        if let (true, Some(Drag::Marquee(start)), Some(p)) = (here, &self.drag, hover) {
-            let marquee = Rect::from_two_pos(*start, p);
+        if let (true, Some(Drag::Marquee(start, origin)), Some(p)) = (here, &self.drag, hover) {
+            let marquee = Rect::from_two_pos(*start + (map.origin - *origin), p);
             painter.rect_filled(marquee, 0.0, accent.gamma_multiply(0.12));
             painter.rect_stroke(marquee, 0.0, Stroke::new(1.0, accent), StrokeKind::Middle);
         }
