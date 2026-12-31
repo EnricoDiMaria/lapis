@@ -143,9 +143,7 @@ impl Lapis {
         self.pending_annotation_color.unwrap_or_else(|| {
             self.annotation_tool
                 .color_slot()
-                .map_or(self.last_annotation_color, |slot| {
-                    self.app_state.annotation_colors[slot]
-                })
+                .map_or(self.last_annotation_color, |slot| self.slot_color(slot))
         })
     }
 
@@ -155,10 +153,10 @@ impl Lapis {
         color: [u8; 3],
     ) {
         if let Some(slot) = annotation_kind_color_slot(kind)
-            && self.app_state.annotation_colors[slot] != color
+            && self.has_pdf()
+            && self.slot_color(slot) != color
         {
-            self.app_state.annotation_colors[slot] = color;
-            self.app_state.save();
+            self.doc_overrides.colors[slot] = Some(color);
         }
     }
 

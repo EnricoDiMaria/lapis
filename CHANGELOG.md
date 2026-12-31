@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Default tool settings** in Settings > Drawing: colors per tool, shape, text style, and sketch color, thickness and paper.
 - **Read-only PDFs:** encrypted, write-protected and locked files are detected on open and marked **Read-only** in the top bar. Lapis leaves them unchanged and keeps your work in the local backup. **Save as copy** makes an editable, unencrypted copy.
 - **The window is remembered:** Lapis reopens maximized, or windowed with its previous size and position. Fullscreen is not restored. On Wayland the position is chosen by the desktop.
 - The sketch scrolls while you move, resize, rotate or box-select at or past an edge of the canvas, like a text selection in the notes.
@@ -56,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Colors, shapes, text style and sketch settings picked while working belong to that file only. They no longer change the global defaults or carry over to other files.
 - **PDFs stripped by another editor:** notes are reattached after `docs.json` is lost, and Lapis offers to restore them if the file was also renamed or moved (**Restore notes from backup** in the file menu). Annotations the other editor kept are no longer duplicated.
 - Encrypted or write-protected PDFs no longer produce a save error on every attempt.
 - **KDE (Wayland) window icon:** the title bar shows the Lapis icon instead of the generic Wayland logo. Needs the `lapis.desktop` entry that `install.sh` creates.

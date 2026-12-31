@@ -218,6 +218,10 @@ impl Lapis {
             .unwrap_or_default();
         self.saved_record = None;
         self.record_dirty = false;
+        // Reloading the open file keeps the tool in hand.
+        if !same_doc {
+            self.reset_session_tools();
+        }
         self.apply_effective_prefs();
         // The recent list is the fallback for state saved by earlier versions.
         let saved_entry = record
@@ -404,6 +408,7 @@ impl Lapis {
         self.doc_overrides = DocOverrides::default();
         self.saved_record = None;
         self.record_dirty = false;
+        self.reset_session_tools();
         self.apply_effective_prefs();
         // Release the per-document lock, otherwise the file stays marked as open
         // (other windows get "already open" and the storage cleanup stays disabled).

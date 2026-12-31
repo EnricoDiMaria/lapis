@@ -24,6 +24,15 @@ pub struct DocOverrides {
     pub spellcheck_off: bool,
     /// The template last picked for new blank pages in this file.
     pub blank_style: Option<crate::notes::BlankPageStyle>,
+    /// Tool colours picked in this file, in the order of `AnnotationTool::color_slot`.
+    pub colors: [Option<[u8; 3]>; 6],
+    pub shape_kind: Option<crate::annotations::ShapeKind>,
+    pub text_size: Option<f32>,
+    pub text_bold: Option<bool>,
+    pub text_italic: Option<bool>,
+    pub sketch_color: Option<[u8; 3]>,
+    pub sketch_size: Option<u8>,
+    pub sketch_paper: Option<crate::notes::BlankPageStyle>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

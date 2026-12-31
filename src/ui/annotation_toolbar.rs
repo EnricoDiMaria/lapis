@@ -329,7 +329,7 @@ impl Lapis {
             }
             response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, name));
             if response.on_hover_text(name).clicked() {
-                self.pending_annotation_color = Some(color);
+                self.pick_color(color);
             }
         }
     }

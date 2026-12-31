@@ -34,7 +34,7 @@ const GROW: f32 = 400.0;
 const COMPACT_TOOLBAR_W: f32 = 150.0;
 
 /// Colors readable on the (always light) paper.
-const PALETTE: [[u8; 3]; 5] = [
+pub(crate) const PALETTE: [[u8; 3]; 5] = [
     [17, 24, 39],
     [220, 38, 38],
     [37, 99, 235],

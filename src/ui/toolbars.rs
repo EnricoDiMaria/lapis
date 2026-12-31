@@ -1062,7 +1062,7 @@ impl Lapis {
                             if self.sketch_focused() {
                                 self.sketch.color = col;
                             } else {
-                                self.pending_annotation_color = Some(col);
+                                self.pick_color(col);
                             }
                             close_menu = left_clicked;
                         }

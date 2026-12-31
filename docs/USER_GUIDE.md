@@ -341,6 +341,12 @@ While drawing with the pen or mouse, on a page or in the sketch, keep the pointe
 
 A stroke that is not clearly one of these, or is very small, stays as drawn. A snapped shape is one undo step and can be selected, moved and erased like any other. Turn this off with **Hold still to snap lines and shapes** in **Settings > Drawing**.
 
+### Tool settings per file
+
+Colors, pen and eraser size, shape, text size and style, and the sketch’s color, thickness and paper that you pick while working are remembered for that file only, and saved with it like your hidden pages. A file without its own choices starts from the defaults. Opening another file also puts the Cursor tool in hand on the page and the pen in the sketch.
+
+Only **Settings > Drawing** changes the defaults. **Use the defaults in this document** there drops the open file’s own colors, shape, text style and sketch settings; pen and eraser sizes have their own button.
+
 ### Draw / Pen
 
 Create freehand annotations directly over the PDF.

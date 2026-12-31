@@ -543,7 +543,8 @@ fn split_fonts(saved: &[u8], settings: &mut AppSettings) {
     }
 }
 
-/// Tool choices kept between sessions, shared by all documents.
+/// Global defaults of the tools, changed only in Settings; documents override them. The view
+/// switches at the end are remembered as they are used.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ToolPrefs {
@@ -553,6 +554,10 @@ pub struct ToolPrefs {
     pub textbox_font_size: f32,
     pub textbox_bold: bool,
     pub textbox_italic: bool,
+    /// Sketch colour, thickness step (0 to 3) and paper of files that have none of their own.
+    pub sketch_color: [u8; 3],
+    pub sketch_size: u8,
+    pub sketch_paper: crate::notes::BlankPageStyle,
     pub book_cover_mode: bool,
     pub flashcard_sync_slide: bool,
     /// The sidebar shows the outline rather than the thumbnails.
@@ -567,6 +572,9 @@ impl Default for ToolPrefs {
             textbox_font_size: 12.0,
             textbox_bold: false,
             textbox_italic: false,
+            sketch_color: crate::sketch::PALETTE[0],
+            sketch_size: 1,
+            sketch_paper: crate::notes::BlankPageStyle::Blank,
             book_cover_mode: true,
             flashcard_sync_slide: false,
             sidebar_outline: false,

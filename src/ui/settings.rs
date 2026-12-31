@@ -379,6 +379,7 @@ impl Lapis {
                                                                     settings_dirty = true;
                                                                 }
                                                             });
+                                                            self.tool_defaults_ui(ui, &mut settings_dirty);
                                                             {
                                                                 use crate::annotations::sizing::SizingMode;
                                                                 let ink = &mut self.app_state.settings.ink;
