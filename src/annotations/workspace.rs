@@ -397,16 +397,6 @@ impl Lapis {
                         egui::Stroke::new(thickness, egui::Color32::from_white_alpha(180)),
                         egui::StrokeKind::Inside,
                     );
-
-                    if rect.width() > 45.0 * scale && rect.height() > 16.0 * scale {
-                        painter.text(
-                            rect.center(),
-                            egui::Align2::CENTER_CENTER,
-                            " Peek",
-                            egui::FontId::new((11.5 * scale).max(2.0), crate::fonts::canvas()),
-                            egui::Color32::from_black_alpha(190),
-                        );
-                    }
                 }
             }
 
@@ -1744,8 +1734,9 @@ impl Lapis {
         self.finish_on_tool_change(ui, page_num, img_resp);
         // Decided before the text boxes, which can also react to the press.
         let swallowed = self.swallow_page_press(ui, visible_rect);
+        self.handle_tape_buttons(ui, page_num, slide_rect, visible_rect);
         let inert;
-        let img_resp = if swallowed {
+        let img_resp = if swallowed || self.click_guard.swallowing {
             // A response that senses no press: nothing below can draw with it.
             inert = ui.interact(slide_rect, img_resp.id.with("swallowed"), egui::Sense::hover());
             &inert
@@ -2282,41 +2273,12 @@ impl Lapis {
             self.save_study_edit();
         }
 
-        // Click on Occlusion Tapes to peek / reveal them
-        if img_resp.clicked()
-            && !matches!(
-                self.annotation_tool,
-                AnnotationTool::Eraser | AnnotationTool::Select
-            )
-            && let Some(pos) = pointer_pos
-        {
-            let (nx, ny) = to_norm(pos);
-            if let Some(list) = self.annotations.get(&page_num) {
-                for (idx, ann) in list.iter().enumerate() {
-                    if ann.kind == annotations::AnnotationKind::Tape && ann.points.len() >= 2 {
-                        let (x1, y1) = ann.points[0];
-                        let (x2, y2) = *ann.points.last().unwrap();
-                        if nx >= x1.min(x2)
-                            && nx <= x1.max(x2)
-                            && ny >= y1.min(y2)
-                            && ny <= y1.max(y2)
-                        {
-                            let key = (page_num, idx);
-                            if !self.revealed_tapes.remove(&key) {
-                                self.revealed_tapes.insert(key);
-                            }
-                            return;
-                        }
-                    }
-                }
-            }
-        }
         // Paint saved annotations + active stroke + Snip rect + Laser trail + Text selection
         let painter = ui.painter_at(slide_rect);
         if let Some(page_anns) = self.annotations.get(&page_num) {
-            for (idx, ann) in page_anns.iter().enumerate() {
+            for ann in page_anns {
                 if ann.kind == annotations::AnnotationKind::Tape
-                    && self.revealed_tapes.contains(&(page_num, idx))
+                    && self.revealed_tapes.contains(&crate::workspace::tapes::key(page_num, ann))
                 {
                     if ann.points.len() >= 2 {
                         let p1 = egui::pos2(
@@ -2444,6 +2406,9 @@ impl Lapis {
         if self.pdf_panning || touch_panning {
             ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
         }
+
+        // Above the drawings, and with the last word on the pointer.
+        self.paint_tape_buttons(ui, &painter, page_num, slide_rect);
 
         if self.annotation_tool == AnnotationTool::Select {
             self.selection.accent = rgb(self.theme.accent);
@@ -3129,6 +3094,10 @@ fn erase_on_page(
     probe: &annotations::ink::EraserProbe,
     whole: bool,
 ) -> Option<Vec<annotations::PageAnnotation>> {
+    // The eraser leaves tapes alone, so that one can work under them; they have a delete button.
+    if ann.kind == annotations::AnnotationKind::Tape {
+        return None;
+    }
     if whole || ann.kind != annotations::AnnotationKind::Freehand {
         return eraser_touches_annotation(ann, slide_rect, scale, probe).then(Vec::new);
     }
@@ -3804,6 +3773,68 @@ mod tests {
         assert!((tip.0 * 800.0 - 420.0).abs() < 1.0 && (tip.1 * 600.0 - 320.0).abs() < 1.0);
         h.app.undo_annotation(1);
         assert!(h.page().is_empty());
+    }
+
+    /// Two tapes, on screen from x = 160 to 400: around y = 120 and y = 300.
+    fn taped(h: &mut PageHarness) {
+        let tape = |y: f32| {
+            let mut a = line(y);
+            a.kind = annotations::AnnotationKind::Tape;
+            a.points = vec![(0.2, y - 0.04), (0.5, y + 0.04)];
+            a.color = [0, 0, 0];
+            a
+        };
+        h.app.annotations.insert(1, vec![tape(0.2), tape(0.5)]);
+    }
+
+    fn tape_click(h: &mut PageHarness, x: f32, y: f32) {
+        let pos = egui::pos2(x, y);
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        h.frame(vec![egui::Event::PointerMoved(pos)]);
+        h.frame(vec![button(true)]);
+        h.frame(vec![button(false)]);
+        h.frame(vec![]);
+    }
+
+    #[test]
+    fn peek_and_cover_buttons_work_without_drawing() {
+        let root = isolated_dir!(peek_and_cover_buttons_work_without_drawing);
+        let mut h = PageHarness::new(&root, AnnotationTool::Draw);
+        taped(&mut h);
+        let first = crate::workspace::tapes::key(1, &h.page()[0]);
+        tape_click(&mut h, 280.0, 120.0);
+        assert!(h.app.revealed_tapes.contains(&first));
+        assert_eq!(h.app.revealed_tapes.len(), 1);
+        assert_eq!(h.page().len(), 2, "the pen drew nothing");
+        // The cover button sits above the top right corner, at x = 400 and y = 96.
+        tape_click(&mut h, 408.0, 88.0);
+        assert!(h.app.revealed_tapes.is_empty());
+        assert_eq!(h.page().len(), 2);
+        // Elsewhere on a tape the pen writes, and the tape stays covered.
+        tape_click(&mut h, 190.0, 120.0);
+        assert!(h.app.revealed_tapes.is_empty());
+        assert_eq!(h.page().len(), 3);
+    }
+
+    #[test]
+    fn the_eraser_spares_tapes_and_their_delete_button_removes_only_one() {
+        let root = isolated_dir!(the_eraser_spares_tapes_and_their_delete_button_removes_only_one);
+        let mut h = PageHarness::new(&root, AnnotationTool::Eraser);
+        taped(&mut h);
+        tape_click(&mut h, 280.0, 120.0);
+        h.drag(&[(190.0, 100.0), (250.0, 200.0), (300.0, 320.0)]);
+        assert_eq!(h.page().len(), 2, "the eraser leaves tapes");
+        // Delete is above the top left corner of the revealed first tape.
+        tape_click(&mut h, 152.0, 88.0);
+        assert_eq!(h.page().len(), 1);
+        assert!(h.app.revealed_tapes.is_empty(), "the other one stays covered");
+        h.app.undo_annotation(1);
+        assert_eq!(h.page().len(), 2);
     }
 
     struct PageHarness {

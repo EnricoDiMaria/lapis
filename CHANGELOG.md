@@ -44,6 +44,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Occlusion tapes are revealed with their **Peek** button, covered again with a corner button and removed with a delete button that appears on hover. The eraser no longer removes them, so you can write and erase underneath.
 - The interface text is 10 % larger by default.
 - **New fonts:** Inter for the interface, Charter for notes and Phosphor icons, with Noto Sans Math and Noto Sans Symbols 2 as fallbacks. They replace the JetBrains Mono Nerd Font. Code uses Hack, and PDF export embeds Hack for characters outside the standard set.
 - The interface font and the notes font are set separately.
@@ -57,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Peeking under one occlusion tape no longer makes the others flash, and removing a revealed tape no longer reveals the next one.
 - Colors, shapes, text style and sketch settings picked while working belong to that file only. They no longer change the global defaults or carry over to other files.
 - **PDFs stripped by another editor:** notes are reattached after `docs.json` is lost, and Lapis offers to restore them if the file was also renamed or moved (**Restore notes from backup** in the file menu). Annotations the other editor kept are no longer duplicated.
 - Encrypted or write-protected PDFs no longer produce a save error on every attempt.

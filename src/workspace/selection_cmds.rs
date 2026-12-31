@@ -157,7 +157,6 @@ impl Lapis {
         self.selected_textbox = None;
         self.selected_image = None;
         self.textbox_epoch = self.textbox_epoch.wrapping_add(1);
-        self.revealed_tapes.retain(|&(p, _)| p != page);
         self.save_study_edit();
     }
 

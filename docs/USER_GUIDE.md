@@ -266,7 +266,7 @@ Lapis includes a collection of annotation tools for marking up PDF pages.
 
 ### Annotation colors
 
-The pen, highlighter, textboxes, underline, shapes and occlusion tape each remember their last-used color across restarts. The default pen color is blue and the default highlighter color is yellow. Choose a swatch in any annotation toolbar or the radial menu before or after choosing a tool. The chosen color stays pending until you create an annotation; only that tool then remembers it. Switching tools without drawing does not change their remembered colors. To recolor an existing textbox, use its own color popup instead of the global palette.
+The pen, highlighter, textboxes, underline, shapes and occlusion tape each remember their last-used color for each file. The default pen color is blue and the default highlighter color is yellow. Choose a swatch in any annotation toolbar or the radial menu before or after choosing a tool. The chosen color stays pending until you create an annotation; only that tool then remembers it. Switching tools without drawing does not change their remembered colors. To recolor an existing textbox, use its own color popup instead of the global palette.
 
 The PDF canvas shows a thin hollow ring for the pen, a small chisel-tip mark for the highlighter, and a thin crosshair with a tool glyph for other drawing tools. Colored cursors reflect the selected annotation color. The topbar annotation tools icon also reflects the active tool. Native text, link and resize cursors remain available.
 
@@ -396,7 +396,11 @@ Occlusion Tapes cover selected regions of a page.
 
 They are designed for self-testing: cover a formula, label, definition, or diagram component, then try to recall the hidden information before revealing it.
 
-Click an existing tape to peek at or reveal its covered content.
+- **Reveal:** press the **Peek** button in the middle of the tape (only an eye on small tapes).
+- **Cover again:** press the eye button above the tape’s top right corner.
+- **Delete:** move the pointer over the tape and press the **✕** above its top left corner, or select it with the Select tool and press `Delete`. `Ctrl + Z` brings it back.
+
+Pressing these buttons never draws, whichever tool you hold. The eraser leaves tapes alone, so you can write and erase underneath them.
 
 The Settings panel also provides actions to:
 

@@ -467,9 +467,9 @@ impl Lapis {
                                                                     .clicked()
                                                                 {
                                                                     for (&p, list) in &self.annotations {
-                                                                        for (idx, ann) in list.iter().enumerate() {
+                                                                        for ann in list {
                                                                             if matches!(ann.kind, annotations::AnnotationKind::Tape) {
-                                                                                self.revealed_tapes.insert((p, idx));
+                                                                                self.revealed_tapes.insert(crate::workspace::tapes::key(p, ann));
                                                                             }
                                                                         }
                                                                     }

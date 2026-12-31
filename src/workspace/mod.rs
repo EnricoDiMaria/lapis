@@ -42,6 +42,7 @@ mod onboarding;
 mod pdf_text;
 mod prefs;
 mod selection_cmds;
+mod tapes;
 mod save;
 #[cfg(test)]
 mod tests;
@@ -409,7 +410,9 @@ pub(crate) struct Lapis {
     undo_stack: HashMap<u32, Vec<Vec<annotations::PageAnnotation>>>,
     redo_stack: HashMap<u32, Vec<Vec<annotations::PageAnnotation>>>,
     /// Set of `(page_num, annotation_idx)` occlusion tapes currently peeked/revealed
-    revealed_tapes: std::collections::HashSet<(u32, usize)>,
+    revealed_tapes: std::collections::HashSet<tapes::TapeKey>,
+    /// The tape button being pressed.
+    tape_press: Option<tapes::TapeButton>,
     /// Temporary laser pointer points: `(normalized_pos, timestamp)`.
     laser_trail: Vec<((f32, f32), std::time::Instant)>,
     slideshow_tool_before_laser: Option<AnnotationTool>,
@@ -656,6 +659,7 @@ impl Lapis {
             undo_stack: HashMap::new(),
             redo_stack: HashMap::new(),
             revealed_tapes: HashSet::new(),
+            tape_press: None,
             laser_trail: Vec::new(),
             slideshow_tool_before_laser: None,
             active_snip_rect: None,
