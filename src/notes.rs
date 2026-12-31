@@ -1066,6 +1066,21 @@ fn remember_backup(path: &Path, data: DocData) {
     }
 }
 
+/// The backup of a document id, whether or not its PDF still exists.
+pub(crate) fn read_backup(id: &str) -> Option<DocData> {
+    let file = crate::paths::notes_backup_dir().join(format!("{id}.json"));
+    parse_doc_data_bytes(&fs::read(file).ok()?)
+}
+
+/// Makes a backup the newest revision, changing nothing else in it.
+pub(crate) fn promote_backup(id: &str) -> io::Result<()> {
+    let _guard = checkpoint_lock();
+    let file = crate::paths::notes_backup_dir().join(format!("{id}.json"));
+    let mut json: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;
+    json["rev"] = now_ms().into();
+    crate::paths::write_atomic(&file, &serde_json::to_vec(&json)?)
+}
+
 fn load_local_backup(pdf_path: &Path) -> Option<DocData> {
     if pdf_path.as_os_str().is_empty() {
         return None;
@@ -2732,6 +2747,24 @@ fn import_pdf_annotations(
                 "Could not read PDF annotations on page {page_num}: {err}"
             ))
         })?;
+        // Without its metadata the PDF may still hold what Lapis exported, stripped of the
+        // markers. Project the local annotations the same way, to recognise them.
+        let exported: Vec<PageAnnotation> = match target.get(&page_num) {
+            Some(local) if baseline.is_none() => local
+                .iter()
+                .flat_map(|ann| annotation_to_pdf_objects(ann, page_rect, rotation))
+                .filter_map(|out| {
+                    let mut dict = out.object.as_dict().ok()?.clone();
+                    // Drop the same markers: they would change how it reads back.
+                    for key in [b"LapisExported".as_slice(), b"LapisSig", b"LapisKind", b"LapisMedia"] {
+                        dict.remove(key);
+                    }
+                    Some(project_pdf_annotation(&doc, &dict, page_rect, rotation, disp_h))
+                })
+                .flatten()
+                .collect(),
+            _ => Vec::new(),
+        };
         for item in annots {
             let dict_obj = resolve_obj(&doc, item.clone());
             let Ok(dict) = dict_obj.as_dict() else {
@@ -2743,6 +2776,9 @@ fn import_pdf_annotations(
                 .and_then(|o| o.as_bool().ok())
                 == Some(true);
             let mut imported = project_pdf_annotation(&doc, dict, page_rect, rotation, disp_h);
+            if !is_lapis_exported {
+                imported.retain(|a| !exported.iter().any(|e| same_page_annotation(e, a)));
+            }
             if !is_lapis_exported && !imported.is_empty() {
                 identify_native_projection(dict, item, &mut imported);
                 let embedded = baseline

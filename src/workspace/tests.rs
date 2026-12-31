@@ -2103,3 +2103,86 @@ fn a_read_only_pdf_is_left_alone_and_can_be_copied() {
     assert!(app.open_pdf(pdf, &ctx));
     assert_eq!(app.notes.get(&1).map(String::as_str), Some("local only"));
 }
+
+#[test]
+fn a_stripped_and_renamed_pdf_can_be_relinked_to_its_backup() {
+    use crate::test_support::isolated_dir;
+    let root = isolated_dir!(a_stripped_and_renamed_pdf_can_be_relinked_to_its_backup);
+    let old = root.join("old.pdf");
+    crate::notes::tests::write_save_fixture_pdf(&old, 2, 0, false);
+    let ctx = egui::Context::default();
+    let mut app = Lapis::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+    assert!(app.open_pdf(old.clone(), &ctx));
+    app.current_note = "keep me".into();
+    app.sync_local_checkpoint().unwrap();
+    app.close_pdf();
+
+    // Another editor saves the PDF under a new name, without any Lapis data.
+    std::fs::remove_file(&old).unwrap();
+    let new = root.join("new.pdf");
+    crate::notes::tests::write_save_fixture_pdf(&new, 2, 90, false);
+    assert!(app.open_pdf(new.clone(), &ctx));
+    assert!(app.notes.is_empty(), "nothing is attached without asking");
+    assert_eq!(app.relink_offer.len(), 1);
+    let id = app.relink_offer[0].id.clone();
+    // Even after the PDF was saved in the meantime, the chosen backup wins.
+    notes::commit_doc_data(&new, &app.notes, &app.annotations, Default::default(), &app.sketches)
+        .unwrap();
+    app.restore_backup(&id, &ctx);
+    assert_eq!(app.notes.get(&1).map(String::as_str), Some("keep me"));
+
+    // Losing docs.json does not lose the link to a file that stayed in place.
+    app.close_pdf();
+    std::fs::remove_file(crate::paths::data_dir().join("docs.json")).unwrap();
+    crate::docid::forget_cached(&new);
+    crate::notes::tests::write_save_fixture_pdf(&new, 2, 180, false);
+    assert!(app.open_pdf(new, &ctx));
+    assert_eq!(app.notes.get(&1).map(String::as_str), Some("keep me"));
+}
+
+/// What an editor that drops private data does: remove Lapis keys and metadata, rewrite.
+fn strip_lapis_data(from: &std::path::Path, to: &std::path::Path) {
+    let mut d = lopdf::Document::load(from).unwrap();
+    let ids: Vec<_> = d.objects.keys().copied().collect();
+    for id in ids {
+        let o = d.objects.get_mut(&id).unwrap();
+        if let lopdf::Object::Stream(s) = o {
+            let c = s.decompressed_content().unwrap_or_else(|_| s.content.clone());
+            if c.windows(5).any(|w| w.eq_ignore_ascii_case(b"lapis")) && c.windows(6).any(|w| w == b"doc_id") {
+                d.objects.remove(&id);
+                continue;
+            }
+        }
+        if let Ok(dict) = d.objects.get_mut(&id).unwrap().as_dict_mut() {
+            let keys: Vec<Vec<u8>> = dict.iter().map(|(k, _)| k.clone()).filter(|k| k.starts_with(b"Lapis")).collect();
+            for k in keys { dict.remove(&k); }
+        }
+    }
+    d.prune_objects();
+    d.save(to).unwrap();
+}
+
+#[test]
+fn annotations_an_editor_kept_are_not_duplicated() {
+    use crate::test_support::isolated_dir;
+    use crate::annotations::{AnnotationKind::*, PageAnnotation};
+    let root = isolated_dir!(annotations_an_editor_kept_are_not_duplicated);
+    let kinds = [Highlight, Underline, Freehand, TextBox, Rect, Circle, Line, Arrow, Tape];
+    let all: Vec<_> = kinds.into_iter().enumerate().map(|(i, kind)| {
+        let y = 0.05 + i as f32 * 0.09;
+        PageAnnotation {
+            kind, color: [200, 30, 30], points: vec![(0.1234, y), (0.5, y + 0.05)], widths: vec![],
+            text: if kind == TextBox { "text long enough to wrap in its box".into() } else { String::new() },
+            font_size: 16.0, bold: false, italic: false, stroke_width: 2.5, native_source: None,
+        }
+    }).collect();
+    let pdf = root.join("kept.pdf");
+    crate::notes::tests::write_save_fixture_pdf(&pdf, 1, 0, false);
+    let _ = crate::notes::load_doc_data(&pdf);
+    let anns = std::collections::HashMap::from([(1, all.clone())]);
+    crate::notes::commit_doc_data(&pdf, &Default::default(), &anns, Default::default(), &Default::default()).unwrap();
+    strip_lapis_data(&pdf, &pdf);
+    crate::docid::forget_cached(&pdf);
+    assert!(crate::notes::read_trailing_doc_id(&pdf).is_none());
+    assert_eq!(crate::notes::load_doc_data(&pdf).annotations[&1], all);
+}

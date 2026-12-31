@@ -1225,6 +1225,18 @@ impl eframe::App for Lapis {
                                         close_requested = true;
                                     }
 
+                                    if menu_item(
+                                        ui,
+                                        "\u{e2fa}  Restore notes from backup...",
+                                        self.has_pdf() && self.has_no_notes(),
+                                    )
+                                    .on_hover_text("For a PDF that was renamed or moved and lost its Lapis data. Only while it has no notes")
+                                    .clicked()
+                                    {
+                                        self.offer_relink();
+                                        close_requested = true;
+                                    }
+
                                     menu_heading(ui, "NOTES & STUDY");
                                     if menu_item(ui, "  Import Notes (.txt / .md)...", true)
                                         .on_hover_text("Import notes mapped by page headers (e.g. # Page 1)")

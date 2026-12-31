@@ -177,7 +177,8 @@ pub fn resolve_key(pdf_path: &Path) -> String {
                     }
                     id
                 }
-                None => new_id(),
+                // docs.json was lost or damaged: the backup still says which file it was.
+                None => backup_for_path(&idx, &canon).unwrap_or_else(new_id),
             },
         };
         idx.paths.insert(norm, id.clone());
@@ -226,6 +227,75 @@ fn moved_by_content(idx: &Index, path: &Path) -> Option<String> {
         .into_iter()
         .find(|(_, p)| **p == print)
         .map(|(id, _)| id.clone())
+}
+
+/// The newest backup made from this very path that no other path has claimed.
+fn backup_for_path(idx: &Index, canon: &Path) -> Option<String> {
+    let want = norm_path(canon);
+    fs::read_dir(crate::paths::notes_backup_dir())
+        .ok()?
+        .flatten()
+        .filter_map(|entry| {
+            let file = entry.path();
+            let id = file.file_stem()?.to_str()?;
+            if file.extension()? != "json" || id.len() != 32 || idx.ids.contains_key(id) {
+                return None;
+            }
+            let source: SourceOnly = serde_json::from_slice(&fs::read(&file).ok()?).ok()?;
+            (norm_path(&source.source_path?) == want)
+                .then(|| (entry.metadata().and_then(|m| m.modified()).ok(), id.to_owned()))
+        })
+        .max()
+        .map(|(_, id)| id)
+}
+
+/// Whether this path has been opened before.
+pub fn is_known(path: &Path) -> bool {
+    dunce::canonicalize(path).is_ok_and(|canon| load_index().paths.contains_key(&norm_path(&canon)))
+}
+
+/// Every document id with the last path it was seen at.
+pub fn known_documents() -> Vec<(String, PathBuf)> {
+    load_index()
+        .ids
+        .into_iter()
+        .map(|(id, path)| (id, PathBuf::from(path)))
+        .collect()
+}
+
+/// Re-links the PDF at `path` to the data of `id`, after the user confirmed it is the same one.
+pub fn adopt(path: &Path, id: &str) -> std::io::Result<()> {
+    let canon = dunce::canonicalize(path)?;
+    let norm = norm_path(&canon);
+    {
+        let _guard = lock(&WRITE_LOCK);
+        let mut idx = load_index();
+        if let Some(old) = idx.ids.insert(id.to_owned(), canon.to_string_lossy().into_owned()) {
+            let old = Path::new(&old);
+            idx.paths.remove(&norm_path(old));
+            // The saved original is named after the file, so follow the rename.
+            if let (Some(from), Some(to)) = (old.file_name(), canon.file_name()) {
+                let dir = crate::paths::data_dir().join("originals");
+                move_if_absent(
+                    &dir.join(format!("{id}_{}.orig", from.to_string_lossy())),
+                    &dir.join(format!("{id}_{}.orig", to.to_string_lossy())),
+                );
+            }
+        }
+        if let Some(replaced) = idx.paths.insert(norm, id.to_owned())
+            && replaced != id
+        {
+            idx.ids.remove(&replaced);
+            idx.prints.remove(&replaced);
+            // Set the replaced document's backup aside: kept, but no longer matched by path.
+            let file = crate::paths::notes_backup_dir().join(format!("{replaced}.json"));
+            let _ = fs::rename(&file, file.with_extension("replaced.bak"));
+        }
+        save_index(&idx);
+    }
+    forget_cached(path);
+    // The user chose this backup, so it must win over anything saved in the PDF since.
+    crate::notes::promote_backup(id)
 }
 
 /// Notes the current content of a known document. Call when it is opened and left.

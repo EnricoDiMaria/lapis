@@ -461,6 +461,72 @@ impl Lapis {
         )
     }
 
+    /// Notes, sketches or bookmarks of its own; annotations may just come from the PDF.
+    pub(super) fn has_no_notes(&self) -> bool {
+        self.notes.is_empty() && self.sketches.is_empty() && self.user_bookmarks.is_empty()
+    }
+
+    /// The manual way in, listing every backup whose PDF is gone.
+    pub(super) fn offer_relink(&mut self) {
+        self.relink_offer = crate::relink::candidates(&self.pdf_path, self.total_pages, false);
+        if self.relink_offer.is_empty() {
+            self.toast_message = Some((
+                "No backups are waiting for a PDF".into(),
+                std::time::Instant::now(),
+            ));
+        }
+    }
+
+    fn relink_dialog(&mut self, ui: &mut egui::Ui) {
+        if self.relink_offer.is_empty() {
+            return;
+        }
+        let mut chosen = None;
+        let mut dismiss = false;
+        let response = egui::Modal::new(ui.make_persistent_id("relink_backup"))
+            .frame(self.modal_glass_frame(242))
+            .show(ui.ctx(), |ui| {
+                ui.set_max_width(480.0);
+                ui.heading("Restore notes from a backup?");
+                ui.label("These backups belong to PDFs that were renamed, moved or deleted. Restore one only if it is this document.");
+                egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                    for candidate in &self.relink_offer {
+                        ui.add_space(8.0);
+                        ui.label(candidate.old_path.to_string_lossy());
+                        ui.weak(format!(
+                            "Pages with notes: {} · annotations: {} · sketches: {}",
+                            candidate.notes, candidate.annotations, candidate.sketches
+                        ));
+                        if ui.button("Restore this backup").clicked() {
+                            chosen = Some(candidate.id.clone());
+                        }
+                    }
+                });
+                ui.add_space(10.0);
+                dismiss = ui.button("Not now").clicked();
+            });
+        if let Some(id) = chosen {
+            self.restore_backup(&id, ui.ctx());
+        } else if dismiss || response.should_close() {
+            self.relink_offer.clear();
+        }
+    }
+
+    pub(super) fn restore_backup(&mut self, id: &str, ctx: &egui::Context) {
+        self.relink_offer.clear();
+        let path = self.pdf_path.clone();
+        // Close first, so nothing of the empty document is written over the restored one.
+        self.close_pdf();
+        let result = crate::docid::adopt(&path, id);
+        if self.open_pdf(path, ctx) {
+            let message = match result {
+                Ok(()) => "Notes restored from the backup".into(),
+                Err(err) => format!("Could not restore the backup: {err}"),
+            };
+            self.toast_message = Some((message, std::time::Instant::now()));
+        }
+    }
+
     fn pdf_save_failed(&mut self, after: AfterPdfSave, message: String, checkpoint_ok: bool) {
         if matches!(&after, AfterPdfSave::Stay) {
             self.toast_message = Some((
@@ -605,6 +671,7 @@ impl Lapis {
             self.ensure_pdf_search_index(&ctx);
         }
         self.protection_notice(ui);
+        self.relink_dialog(ui);
         if let Some(failure) = self.pdf_save_failure.take() {
             let mut retry = false;
             let mut keep_working = false;

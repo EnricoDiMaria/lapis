@@ -56,6 +56,20 @@ Lapis stores document data locally and associates it with the PDF. A local backu
 
 When moving a PDF to another computer, remember to consider its associated Lapis data as well.
 
+### When another program edits your PDF
+
+Some editors rewrite a PDF and drop the data Lapis stored inside it. Your local backup is still matched to the file:
+
+| What happened to the PDF | What Lapis does |
+| :--- | :--- |
+| Changed, same name and folder | Restores your notes automatically |
+| Renamed or moved, content unchanged | Restores your notes automatically |
+| Renamed or moved **and** stripped | On first open, offers backups with the same file name or page count |
+
+If you chose **Not now**, open the file menu and choose **Restore notes from backup…**. It lists every backup whose PDF is gone, and is available while the open PDF has no notes, sketches or bookmarks. The restored backup takes precedence.
+
+Matching needs the local backup, so it works only on the computer where you wrote the notes. If you keep the old file and open an edited, stripped **copy** under another name, the backup still belongs to the old file and is not offered.
+
 ### Read-only PDFs
 
 The top bar shows **Read-only** next to the title when Lapis must not overwrite a PDF:

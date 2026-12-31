@@ -124,6 +124,8 @@ impl Lapis {
         tutorial: Option<Arc<crate::tutorial::PracticeSession>>,
     ) -> bool {
         let canonical = doc_lock::canonical(&path);
+        // Checked first: opening records the path.
+        let first_open = tutorial.is_none() && !crate::docid::is_known(&path);
         if tutorial.is_none() && crate::tutorial::session_dir_for(&canonical).is_some() {
             self.audio_toast("Open the tutorial from Home");
             return false;
@@ -343,6 +345,11 @@ impl Lapis {
         self.audio_dock_height = 0.0;
 
         self.page_pt = first_page_pt;
+        self.relink_offer = if first_open && self.has_no_notes() {
+            crate::relink::candidates(&path, total_pages, true)
+        } else {
+            Vec::new()
+        };
         self.viewer.start(path, ctx);
         // Do not reset a restored continuous-view session to page one.
         self.continuous_anchor_page = start_page;
@@ -389,6 +396,7 @@ impl Lapis {
         }
         self.protection = None;
         self.show_protection_notice = false;
+        self.relink_offer.clear();
         self.save_session_state();
         self.flush_session_state();
         self.remember_document_content();

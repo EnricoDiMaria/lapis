@@ -56,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **PDFs stripped by another editor:** notes are reattached after `docs.json` is lost, and Lapis offers to restore them if the file was also renamed or moved (**Restore notes from backup** in the file menu). Annotations the other editor kept are no longer duplicated.
 - Encrypted or write-protected PDFs no longer produce a save error on every attempt.
 - **KDE (Wayland) window icon:** the title bar shows the Lapis icon instead of the generic Wayland logo. Needs the `lapis.desktop` entry that `install.sh` creates.
 - **GNOME (Wayland) title bar:** the bare fallback bar is replaced by an Adwaita-style one with a title, window buttons, shadow and resize borders. It is light or dark to match the Lapis theme. Desktops that draw their own decorations, such as KDE, are unchanged.

@@ -19,6 +19,7 @@ mod notes;
 mod paths;
 mod persistence;
 mod protection;
+mod relink;
 mod screenshots;
 mod search;
 mod shortcuts;
