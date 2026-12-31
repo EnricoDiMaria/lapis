@@ -206,6 +206,9 @@ struct ImageDrag {
 pub(crate) struct Lapis {
     show_tutorial_offer: bool,
     window_tracker: crate::window_state::WindowTracker,
+    /// Why the open PDF must not be overwritten, if it must not.
+    protection: Option<crate::protection::Protection>,
+    show_protection_notice: bool,
     tutorial_session: Option<Arc<crate::tutorial::PracticeSession>>,
     current_page: u32,
     target_page: u32,
@@ -493,6 +496,8 @@ impl Lapis {
         let mut app = Self {
             show_tutorial_offer,
             window_tracker: crate::window_state::WindowTracker::new(cc.storage),
+            protection: None,
+            show_protection_notice: false,
             tutorial_session: None,
             current_page: 1,
             target_page: 1,
@@ -1349,6 +1354,7 @@ impl Lapis {
                             }
                         }
                     }
+                    DialogKind::SaveEditableCopy => self.finish_editable_copy(path, ctx),
                     DialogKind::ExportOriginalPdf => self.finish_download_original_pdf(path),
                     DialogKind::ExportAnki => self.finish_export_anki(path),
                     DialogKind::PickAsrModelDir { .. } => {}

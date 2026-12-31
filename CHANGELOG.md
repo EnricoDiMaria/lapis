@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Read-only PDFs:** encrypted, write-protected and locked files are detected on open and marked **Read-only** in the top bar. Lapis leaves them unchanged and keeps your work in the local backup. **Save as copy** makes an editable, unencrypted copy.
 - **The window is remembered:** Lapis reopens maximized, or windowed with its previous size and position. Fullscreen is not restored. On Wayland the position is chosen by the desktop.
 - The sketch scrolls while you move, resize, rotate or box-select at or past an edge of the canvas, like a text selection in the notes.
 - **Hold to snap:** rest at the end of a pen stroke, on the page or in the sketch, to turn it into a straight line, rectangle, circle, ellipse or triangle. A snapped line can still be aimed before you release. Can be turned off in Settings.
@@ -55,6 +56,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Encrypted or write-protected PDFs no longer produce a save error on every attempt.
 - **KDE (Wayland) window icon:** the title bar shows the Lapis icon instead of the generic Wayland logo. Needs the `lapis.desktop` entry that `install.sh` creates.
 - **GNOME (Wayland) title bar:** the bare fallback bar is replaced by an Adwaita-style one with a title, window buttons, shadow and resize borders. It is light or dark to match the Lapis theme. Desktops that draw their own decorations, such as KDE, are unchanged.
 - Choosing the pen again while drawing in the sketch no longer erases the stroke. Switching to another tool mid-stroke saves what is drawn, in the sketch and on the page.

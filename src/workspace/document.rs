@@ -313,6 +313,12 @@ impl Lapis {
         self.last_external_merge = None;
         self.pending_signed_page_op = None;
         self.pdf_path = path.clone();
+        self.protection = self
+            .tutorial_session
+            .is_none()
+            .then(|| crate::protection::detect(&path))
+            .flatten();
+        self.show_protection_notice = false;
         if self.app_state.tutorial_offer_seen {
             self.show_tutorial_offer = false;
         }
@@ -381,6 +387,8 @@ impl Lapis {
         if !self.has_pdf() {
             return;
         }
+        self.protection = None;
+        self.show_protection_notice = false;
         self.save_session_state();
         self.flush_session_state();
         self.remember_document_content();

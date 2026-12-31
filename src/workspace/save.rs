@@ -190,6 +190,13 @@ impl Lapis {
 
     /// Page edits rebuild the PDF from the local backup, so it must be current first.
     pub(super) fn checkpoint_before_structure_change(&mut self) -> bool {
+        if self.protection.is_some() {
+            self.toast_message = Some((
+                "Read-only PDF: save an editable copy to change its pages".into(),
+                std::time::Instant::now(),
+            ));
+            return false;
+        }
         let checkpoint = self
             .sync_local_checkpoint()
             .and_then(|()| AudioDocIndex::recover_page_change(&self.pdf_path));
@@ -288,6 +295,14 @@ impl Lapis {
             return;
         }
         let path = self.pdf_path.clone();
+        // Checked again at each save: permissions and locks can change while the file is open.
+        if self.tutorial_session.is_none() {
+            self.protection = crate::protection::detect(&path);
+        }
+        if self.protection.is_some() {
+            self.keep_local_only(after, ctx);
+            return;
+        }
         let snapshot = match notes::prepare_pdf_commit(
             &path,
             &self.notes,
@@ -326,6 +341,124 @@ impl Lapis {
             }
             Err(err) => self.pdf_save_failed(after, err.to_string(), true),
         }
+    }
+
+    /// The edits are already in the local backup: finish without touching the PDF.
+    fn keep_local_only(&mut self, after: AfterPdfSave, ctx: &egui::Context) {
+        if matches!(&after, AfterPdfSave::Stay) {
+            self.show_protection_notice = true;
+            ctx.request_repaint();
+        } else if self.complete_pdf_save(after, ctx) {
+            self.toast_message = Some((
+                "Read-only PDF: changes kept in the local backup".into(),
+                std::time::Instant::now(),
+            ));
+        }
+    }
+
+    fn protection_notice(&mut self, ui: &mut egui::Ui) {
+        let Some(protection) = self.protection.filter(|_| self.show_protection_notice) else {
+            return;
+        };
+        let mut save_copy = false;
+        let mut dismiss = false;
+        let response = egui::Modal::new(ui.make_persistent_id("pdf_protection_notice"))
+            .frame(self.modal_glass_frame(242))
+            .show(ui.ctx(), |ui| {
+                ui.set_max_width(440.0);
+                ui.heading("Read-only PDF");
+                ui.label(protection.reason());
+                ui.weak("The original was not changed. Your edits are saved in the local backup only.");
+                ui.add_space(10.0);
+                ui.horizontal(|ui| {
+                    save_copy = ui.button("Save as copy…").clicked();
+                    dismiss = ui.button("OK").clicked();
+                });
+            });
+        if save_copy {
+            self.prompt_editable_copy(ui.ctx());
+        }
+        if save_copy || dismiss || response.should_close() {
+            self.show_protection_notice = false;
+        }
+    }
+
+    fn prompt_editable_copy(&mut self, ctx: &egui::Context) {
+        let stem = self
+            .pdf_path
+            .file_stem()
+            .and_then(|s| s.to_str())
+            .unwrap_or("document");
+        let name = format!("{stem}_editable.pdf");
+        self.dialogs.open(
+            ctx,
+            DialogKind::SaveEditableCopy,
+            DialogSpec::save_file()
+                .file_name(name)
+                .filter("PDF Document", &["pdf"]),
+        );
+    }
+
+    pub(super) fn finish_editable_copy(&mut self, dest: PathBuf, ctx: &egui::Context) {
+        if !self.can_export_to(&dest) {
+            return;
+        }
+        match self.write_editable_copy(&dest) {
+            // Carry on in the copy, so that the next saves go into it.
+            Ok(()) => {
+                if self.open_pdf(dest, ctx) {
+                    self.toast_message = Some((
+                        "Now editing the new copy".into(),
+                        std::time::Instant::now(),
+                    ));
+                }
+            }
+            Err(err) => {
+                self.toast_message = Some((
+                    format!("Could not save the copy: {err}"),
+                    std::time::Instant::now(),
+                ));
+            }
+        }
+    }
+
+    /// Copies the PDF with its notes, annotations, sketches, pictures and bookmarks.
+    pub(super) fn write_editable_copy(&mut self, dest: &std::path::Path) -> std::io::Result<()> {
+        self.finish_sketch_edit();
+        self.sync_local_checkpoint()?;
+        crate::protection::write_unprotected_copy(&self.pdf_path, dest)?;
+        crate::docid::forget_cached(dest);
+        // Same first step as opening the copy: imports the annotations it already has.
+        notes::load_doc_data(dest);
+        if let Some(record) = &self.saved_record {
+            doc_store::save(&crate::docid::resolve_key(dest), record)?;
+        }
+
+        // Pictures are stored per document, so the copy needs its own.
+        let from = AudioDocIndex::media_dir_for_pdf(&self.pdf_path).join("screenshots");
+        let to = AudioDocIndex::media_dir_for_pdf(dest).join("screenshots");
+        if from.is_dir() {
+            std::fs::create_dir_all(&to)?;
+            for entry in std::fs::read_dir(&from)? {
+                let entry = entry?;
+                std::fs::copy(entry.path(), to.join(entry.file_name()))?;
+            }
+        }
+        let notes = self
+            .notes
+            .iter()
+            .map(|(page, text)| {
+                let portable = crate::media::portable_note(text);
+                (*page, crate::media::local_note(&portable, &to).into_owned())
+            })
+            .collect();
+        notes::commit_doc_data(
+            dest,
+            &notes,
+            &self.annotations,
+            self.blank_pages.clone(),
+            &self.sketches,
+        )
     }
 
     fn pdf_save_failed(&mut self, after: AfterPdfSave, message: String, checkpoint_ok: bool) {
@@ -471,6 +604,7 @@ impl Lapis {
         {
             self.ensure_pdf_search_index(&ctx);
         }
+        self.protection_notice(ui);
         if let Some(failure) = self.pdf_save_failure.take() {
             let mut retry = false;
             let mut keep_working = false;

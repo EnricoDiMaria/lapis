@@ -28,6 +28,7 @@ pub enum DialogKind {
     NewNotebook,
     ExportPdf { source: PathBuf },
     ExportOriginalPdf,
+    SaveEditableCopy,
     ExportAnki,
     PickAsrModelDir { retry: AsrRetry },
     ImportLectureMedia { media_dir: PathBuf },

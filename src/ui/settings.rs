@@ -1434,7 +1434,7 @@ impl Lapis {
                                                         });
 
                                                         settings_section(ui, "PDF revision history", "Rebuild the current PDF to remove historical Lapis incremental updates. Keeps a copy of the original alongside the PDF. Signed and encrypted PDFs are not supported.", |ui| {
-                                                        if ui.add_enabled(self.has_pdf() && self.pdf_save_job.is_none() && self.queued_pdf_save.is_none() && self.pdf_save_failure.is_none(), egui::Button::new("  Compact Lapis PDF history..."))
+                                                        if ui.add_enabled(self.has_pdf() && self.protection.is_none() && self.pdf_save_job.is_none() && self.queued_pdf_save.is_none() && self.pdf_save_failure.is_none(), egui::Button::new("  Compact Lapis PDF history..."))
                                                             .on_hover_text("Compact the current PDF (may rewrite external PDF revision history)")
                                                             .clicked()
                                                         {

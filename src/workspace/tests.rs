@@ -2059,3 +2059,47 @@ mod touch_pan_page_view_tests {
         assert_eq!(view.app.page_render_scale(1.0), main_only);
     }
 }
+
+#[test]
+fn a_read_only_pdf_is_left_alone_and_can_be_copied() {
+    use crate::test_support::isolated_dir;
+    let root = isolated_dir!(a_read_only_pdf_is_left_alone_and_can_be_copied);
+    let plain = root.join("plain.pdf");
+    crate::notes::tests::write_save_fixture_pdf(&plain, 2, 0, false);
+    let pdf = root.join("locked.pdf");
+    let mut options = mupdf::pdf::PdfWriteOptions::default();
+    options
+        .set_encryption(mupdf::pdf::Encryption::Rc4_128)
+        .set_owner_password("owner")
+        .set_permissions(mupdf::pdf::Permission::PRINT | mupdf::pdf::Permission::ANNOTATE);
+    mupdf::pdf::PdfDocument::open(plain.to_str().unwrap())
+        .unwrap()
+        .save_with_options(pdf.to_str().unwrap(), options)
+        .unwrap();
+    let before = std::fs::read(&pdf).unwrap();
+
+    let ctx = egui::Context::default();
+    let mut app = Lapis::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+    assert!(app.open_pdf(pdf.clone(), &ctx));
+    assert!(app.protection.is_some());
+    app.current_note = "local only".into();
+    app.request_pdf_save(AfterPdfSave::Stay, &ctx);
+    let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+        app.service_pdf_save(ui);
+    });
+    output.textures_delta.clear();
+    assert!(app.show_protection_notice);
+    assert!(app.pdf_save_job.is_none() && app.pdf_save_failure.is_none());
+    assert_eq!(std::fs::read(&pdf).unwrap(), before);
+
+    let copy = root.join("editable.pdf");
+    app.write_editable_copy(&copy).unwrap();
+    assert!(app.open_pdf(copy, &ctx));
+    assert_eq!(app.protection, None);
+    assert_eq!(app.notes.get(&1).map(String::as_str), Some("local only"));
+    assert_eq!(std::fs::read(&pdf).unwrap(), before);
+
+    // The original keeps its local edits.
+    assert!(app.open_pdf(pdf, &ctx));
+    assert_eq!(app.notes.get(&1).map(String::as_str), Some("local only"));
+}

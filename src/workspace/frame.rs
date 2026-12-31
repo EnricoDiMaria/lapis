@@ -1051,16 +1051,20 @@ impl eframe::App for Lapis {
                 let sym_w = (2.0 * ((center_x - left_end_x).min(right_start_x - center_x) - TITLE_GAP)).max(0.0);
                 let gap_w = (right_start_x - left_end_x - 2.0 * TITLE_GAP).max(0.0);
                 let max_title_w = if ALLOW_TITLE_SLIDE { gap_w } else { sym_w };
+                // The "Read-only" badge sits right of the title and takes part of its room.
+                const BADGE: &str = "\u{e2fa} Read-only";
+                let badge_w = if self.protection.is_some() { label_w(BADGE) } else { 0.0 };
 
                 let chosen_title = (1..=TITLE_MAX_CHARS)
                     .rev()
                     .map(title_for)
-                    .find(|t| label_w(&make_label(t.as_str(), "▾")) <= max_title_w)
+                    .find(|t| label_w(&make_label(t.as_str(), "▾")) + badge_w <= max_title_w)
                     .unwrap_or_default();
 
                 let menu_label = make_label(&chosen_title, arrow);
                 let measure_label = make_label(&chosen_title, "▾");
-                let total_size = egui::vec2(label_w(&measure_label), bar_h);
+                let button_size = egui::vec2(label_w(&measure_label), bar_h);
+                let total_size = button_size + egui::vec2(badge_w, 0.0);
                 let half = total_size.x / 2.0;
                 let lo = left_end_x + TITLE_GAP + half;
                 let hi = right_start_x - TITLE_GAP - half;
@@ -1082,10 +1086,15 @@ impl eframe::App for Lapis {
                 if !title_fits {
                     button_rect = left_more_rect;
                 } else {
-                    ui.scope_builder(egui::UiBuilder::new().max_rect(centered_rect), |ui| {
+                    ui.scope_builder(
+                        egui::UiBuilder::new()
+                            .max_rect(centered_rect)
+                            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+                        |ui| {
+                        ui.spacing_mut().item_spacing.x = 0.0;
                         let btn_resp = ui
                             .add_sized(
-                                total_size,
+                                button_size,
                                 crate::theme::selected_button(
                                     egui::RichText::new(menu_label).font(font_id),
                                     is_open,
@@ -1102,6 +1111,17 @@ impl eframe::App for Lapis {
 
                         if btn_resp.clicked() {
                             is_open = !is_open;
+                        }
+                        if let Some(protection) = self.protection {
+                            let badge = egui::Button::new(egui::RichText::new(BADGE).size(11.0).weak())
+                                .frame(false);
+                            if ui
+                                .add_sized(egui::vec2(badge_w, bar_h), badge)
+                                .on_hover_text(protection.reason())
+                                .clicked()
+                            {
+                                self.show_protection_notice = true;
+                            }
                         }
                     });
                 }

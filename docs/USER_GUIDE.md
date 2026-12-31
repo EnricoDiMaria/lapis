@@ -56,6 +56,20 @@ Lapis stores document data locally and associates it with the PDF. A local backu
 
 When moving a PDF to another computer, remember to consider its associated Lapis data as well.
 
+### Read-only PDFs
+
+The top bar shows **Read-only** next to the title when Lapis must not overwrite a PDF:
+
+- the PDF is encrypted, even if its permissions allow some changes;
+- the file or its folder is not writable;
+- another program has locked it.
+
+You can still write notes and annotate. Everything is kept in the local backup on this computer, so it does **not** travel with the PDF. Closing or switching files does not try to write the PDF, and page changes (insert, delete, reorder) and history compaction are unavailable.
+
+Saving with `Ctrl+S` or **Save Notes** explains why. Choose **Save as copy…** there (or click the badge) to make a new PDF that contains your notes, annotations, sketches and bookmarks. Lapis then continues in the copy. Audio recordings stay with the original.
+
+The copy of an encrypted PDF has no encryption and none of its restrictions. Only make one if you are allowed to. PDFs that need a password to open are still not supported.
+
 ### Window size and position
 
 Lapis reopens the way you closed it: maximized, or as a window with the same size. After a maximized session, restoring the window brings back the earlier windowed size. Fullscreen (`F11` or a slideshow) is not restored.
