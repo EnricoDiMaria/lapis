@@ -31,6 +31,7 @@ mod theme;
 mod theme_picker;
 mod tutorial;
 mod viewer;
+mod window_state;
 mod workspace;
 
 use eframe::egui;
@@ -75,6 +76,8 @@ fn main() -> eframe::Result<()> {
         viewport,
         // Handle paste on key-down so reading a browser's clipboard stays off the event loop.
         clipboard_shortcuts: false,
+        // Reopen with the last size, position and maximized state.
+        persist_window: true,
         ..Default::default()
     };
 

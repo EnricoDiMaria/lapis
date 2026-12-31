@@ -53,6 +53,7 @@ Each PDF page can have its own notes, annotations, audio references, transcript 
 - **Your radial menu** — Pick which tools the right-click menu shows.
 - **Page templates per file** — Each PDF remembers the blank page style you last picked for it.
 - **Hold to snap** — Rest at the end of a stroke to get a clean line, rectangle, ellipse or triangle.
+- **Remembers its window** — Reopens maximized or at its last size, and at its last position on Windows and X11.
 - **Keeps your place** — Switching between Fit Width and Fit Page does not jump back to the top.
 - **No extra clicks** — The first press on a page or sketch acts at once, and the notes follow the page while you type, unless you lock them.
 - **Ergonomic Drawing** — Hold Spacebar and move the pointer to draw on the PDF or Sketch canvas without clicking. The Sketch canvas makes room after you pause near its edge (optional). On laptops, you may need to turn off your OS’s “Disable touchpad while typing” setting.

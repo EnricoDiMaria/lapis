@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **The window is remembered:** Lapis reopens maximized, or windowed with its previous size and position. Fullscreen is not restored. On Wayland the position is chosen by the desktop.
 - The sketch scrolls while you move, resize, rotate or box-select at or past an edge of the canvas, like a text selection in the notes.
 - **Hold to snap:** rest at the end of a pen stroke, on the page or in the sketch, to turn it into a straight line, rectangle, circle, ellipse or triangle. A snapped line can still be aimed before you release. Can be turned off in Settings.
 - **Letter spacing** setting for the notes, from 0 to 1 px.

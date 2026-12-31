@@ -97,6 +97,20 @@ fn page_scroll_source(page_dragged: bool) -> ScrollSource {
 }
 
 impl eframe::App for Lapis {
+    // Runs after eframe has stored the window settings.
+    fn save(&mut self, storage: &mut dyn eframe::Storage) {
+        self.window_tracker.on_save(storage);
+    }
+
+    fn auto_save_interval(&self) -> std::time::Duration {
+        crate::window_state::SAVE_INTERVAL
+    }
+
+    // Only the window is restored; panels and scroll positions start fresh as before.
+    fn persist_egui_memory(&self) -> bool {
+        false
+    }
+
     fn on_exit(&mut self) {
         if !self.allow_window_close && !self.finish_audio_before_transition() {
             eprintln!("Lapis: could not finalize audio on forced exit");
@@ -140,6 +154,7 @@ impl eframe::App for Lapis {
     }
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
+        self.window_tracker.watch(ui.ctx());
         screenshots::translate_cut_and_copy(ui.ctx());
         self.begin_click_guard(ui.ctx());
         self.update_idle_cursor(ui.ctx());

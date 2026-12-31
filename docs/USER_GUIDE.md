@@ -56,6 +56,14 @@ Lapis stores document data locally and associates it with the PDF. A local backu
 
 When moving a PDF to another computer, remember to consider its associated Lapis data as well.
 
+### Window size and position
+
+Lapis reopens the way you closed it: maximized, or as a window with the same size. After a maximized session, restoring the window brings back the earlier windowed size. Fullscreen (`F11` or a slideshow) is not restored.
+
+The window position is restored on Windows and X11. **Wayland** (the default on current GNOME and KDE) does not let apps read or set it, so the desktop chooses it. On KDE you can add a window rule for `lapis` with **Position** set to **Remember**.
+
+The window settings are kept in `~/.local/share/lapis/app.ron` on Linux and `%APPDATA%\lapis\data\app.ron` on Windows. Delete that file to return to the default window.
+
 ### Per-document layout
 
 Lapis remembers, for each document, the page, zoom, view mode, and the size of the notes panel (side, bottom, or Slideshow + Notes). Reopening a file restores them. Slideshow modes are not restored; the document reopens in the mode you started the slideshow from.
