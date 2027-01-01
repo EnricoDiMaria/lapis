@@ -738,6 +738,15 @@ impl Lapis {
         !self.pdf_path.as_os_str().is_empty()
     }
 
+    /// The notes panel goes on the right unless the side panels are swapped.
+    fn notes_side_panel(&self, id: &'static str) -> egui::Panel {
+        if self.app_state.settings.swap_side_panels {
+            egui::Panel::left(id)
+        } else {
+            egui::Panel::right(id)
+        }
+    }
+
     fn fitted_notes_width(
         width: f32,
         height: f32,
@@ -810,8 +819,13 @@ impl Lapis {
             return;
         };
         let rect = panel.rect;
+        let divider = if self.app_state.settings.swap_side_panels {
+            rect.right()
+        } else {
+            rect.left()
+        };
         let near_divider =
-            (pos.x - rect.left()).abs() <= 5.0 && pos.y >= rect.top() && pos.y <= rect.bottom();
+            (pos.x - divider).abs() <= 5.0 && pos.y >= rect.top() && pos.y <= rect.bottom();
         let ctx = ui.ctx();
         if !near_divider || ctx.layer_id_at(pos) != Some(panel.layer_id) {
             return;

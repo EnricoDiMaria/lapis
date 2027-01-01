@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Swap side panels:** a setting puts Notes / Sketch on the left and Thumbnails / Outline on the right. The top bar buttons move with them.
 - **Stylus eraser end:** flipping the pen over selects the Eraser on pages and in the sketch, and flipping back restores your tool. Supported on Wayland, Windows and X11.
 - **Resizable thumbnails:** once a thumbnail card is twice as wide as its thumbnail, widening the sidebar enlarges the thumbnails, keeping their proportions and rendering them sharper.
 - **Page previews while scrolling:** a low-resolution draft of each page is prepared in the background around where you are, and shown until the sharp render is ready. Memory use is bounded for large PDFs.

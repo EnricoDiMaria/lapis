@@ -76,6 +76,10 @@ While a page is still rendering you see a blurry preview of it, which turns shar
 
 Previews are made in the background for the visible pages first, then for nearby ones (up to 48 behind and 112 ahead). Jumping elsewhere moves that window with you. The preview and sidebar thumbnail cache is shared and limited to 64 MB, and the farthest pages are dropped first. Previews are kept in memory only.
 
+### Swapping the side panels
+
+Open **Settings → Workspace → Panels** and turn on **Swap side panels** to put **Notes / Sketch** on the left and **Thumbnails / Outline** on the right, for example if you draw with your left hand. Their top bar buttons move with them, and each panel keeps its width. The slideshow notes panel follows the same setting. A Notes panel placed under the page in a tall window stays there.
+
 ### Stylus eraser
 
 Turn a pen that has an eraser end upside down and Lapis selects the **Eraser** on the page and in the sketch, with its usual cursor. Flip it back and your previous tool returns with its color and settings. If you pick another tool while the pen is inverted, that choice is kept.

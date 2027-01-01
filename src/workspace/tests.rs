@@ -2303,3 +2303,37 @@ fn the_stylus_eraser_borrows_the_tool_and_gives_it_back() {
     flip(&mut app, false);
     assert_eq!(app.annotation_tool, AnnotationTool::Highlight);
 }
+
+#[test]
+fn swapping_moves_the_notes_left_and_the_thumbnails_right() {
+    use crate::test_support::isolated_dir;
+    let root = isolated_dir!(swapping_moves_the_notes_left_and_the_thumbnails_right);
+    let pdf = root.join("pages.pdf");
+    crate::notes::tests::write_save_fixture_pdf(&pdf, 2, 0, false);
+    let ctx = egui::Context::default();
+    let mut app = Lapis::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+    assert!(app.open_pdf(pdf, &ctx));
+    (app.show_toc, app.show_notes) = (true, true);
+
+    let mut frame = eframe::Frame::_new_kittest();
+    // Space left of and right of the page view.
+    let mut margins = |app: &mut Lapis, swapped| {
+        app.app_state.settings.swap_side_panels = swapped;
+        for _ in 0..6 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1400.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
+            output.textures_delta.clear();
+        }
+        (app.canvas_rect.left(), 1400.0 - app.canvas_rect.right())
+    };
+    let (left, right) = margins(&mut app, false);
+    assert!(left > 100.0 && right > left, "{left} {right}");
+    let (left, right) = margins(&mut app, true);
+    assert!(right > 100.0 && left > right, "{left} {right}");
+}

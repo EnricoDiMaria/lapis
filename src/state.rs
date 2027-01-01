@@ -450,6 +450,8 @@ pub struct AppSettings {
     pub audio_dock: bool,
     pub audio_notes: bool,
     pub bottom_notes: bool,
+    /// Notes / Sketch panel on the left, thumbnails / outline on the right.
+    pub swap_side_panels: bool,
     pub default_page_style: crate::notes::BlankPageStyle,
     /// Show the per-page Sketch tab in the notes panel (and include sketches in exports).
     pub sketch_enabled: bool,
@@ -511,6 +513,7 @@ impl Default for AppSettings {
             audio_dock: true,
             audio_notes: true,
             bottom_notes: true,
+            swap_side_panels: false,
             default_page_style: crate::notes::BlankPageStyle::Ruled,
             sketch_enabled: true,
             sketch_auto_pan: true,

@@ -844,14 +844,10 @@ impl eframe::App for Lapis {
                     ui.set_height(bar_h);
 
                     if stage < 5 {
-                        let toc_arrow = if self.show_toc { "" } else { "" };
-                        let toc_btn = crate::theme::selected_button(format!(" {toc_arrow}"), self.show_toc, ui.visuals())
-                            .min_size(egui::vec2(44.0, bar_h));
-                        if ui.add(toc_btn)
-                            .on_hover_text(self.app_state.shortcuts.toggle_outline.hint("Toggle Outline"))
-                            .clicked()
-                        {
-                            self.show_toc = !self.show_toc;
+                        if self.app_state.settings.swap_side_panels {
+                            self.topbar_notes_button(ui, bar_h, true);
+                        } else {
+                            self.topbar_outline_button(ui, bar_h, true);
                         }
                         ui.separator();
 
@@ -920,31 +916,10 @@ impl eframe::App for Lapis {
                         ui.spacing_mut().button_padding = egui::vec2(6.0, pad_y);
 
                         if stage < 5 {
-                            // Notes
-                            let page_has_note = page_has_notes_or_sketch(
-                                self.current_page,
-                                self.note_page,
-                                &self.current_note,
-                                &self.notes,
-                                &self.sketches,
-                            );
-
-                            let notes_arrow = if self.show_notes { "" } else { "" };
-                            let notes_btn = crate::theme::selected_button(format!("{} ", notes_arrow), self.show_notes, ui.visuals())
-                                .min_size(egui::vec2(44.0, bar_h));
-
-                            let resp = ui.add(notes_btn);
-
-                            if page_has_note {
-                                self.paint_topbar_dot(ui, resp.rect);
-                            }
-
-                            let has_notes_hover = if page_has_note {"\n(This page contains notes or a sketch)"} else {""};
-                            if resp.on_hover_text(format!("{}{}", self.app_state.shortcuts.toggle_notes.hint("Toggle Notes Panel"), has_notes_hover)).clicked() {
-                                self.show_notes = !self.show_notes;
-                                if self.show_notes && self.note_mode == NoteMode::Edit {
-                                    self.focus_note_editor = true;
-                                }
+                            if self.app_state.settings.swap_side_panels {
+                                self.topbar_outline_button(ui, bar_h, false);
+                            } else {
+                                self.topbar_notes_button(ui, bar_h, false);
                             }
                             ui.separator();
                         }
@@ -1379,7 +1354,12 @@ impl eframe::App for Lapis {
                 self.last_synced_sidebar_page = self.current_page;
                 self.last_synced_sidebar_tab = self.sidebar_tab;
             }
-            egui::Panel::left("toc_panel")
+            let toc_panel = if self.app_state.settings.swap_side_panels {
+                egui::Panel::right("toc_panel")
+            } else {
+                egui::Panel::left("toc_panel")
+            };
+            toc_panel
                 .resizable(true)
                 .default_size(170.0)
                 .show(ui, |ui| {
@@ -2128,7 +2108,8 @@ impl eframe::App for Lapis {
                             max_w,
                         );
                     }
-                    let panel = egui::Panel::right("slideshow_notes_panel")
+                    let panel = self
+                        .notes_side_panel("slideshow_notes_panel")
                         .resizable(true)
                         .default_size(320.0)
                         .size_range(min_w..=max_w)
@@ -2205,7 +2186,8 @@ impl eframe::App for Lapis {
                             max_w,
                         );
                     }
-                    let notes_panel = egui::Panel::right("notes_panel")
+                    let notes_panel = self
+                        .notes_side_panel("notes_panel")
                         .resizable(true)
                         .default_size(350.0)
                         .size_range(min_w..=max_w)
@@ -4434,6 +4416,62 @@ impl eframe::App for Lapis {
         }
         self.checkpoint_after_frame(&ctx);
         self.service_session_state(&ctx);
+    }
+}
+
+impl Lapis {
+    /// Toggle for the thumbnails / outline panel, at the end of the top bar it sits on.
+    fn topbar_outline_button(&mut self, ui: &mut egui::Ui, bar_h: f32, on_left: bool) {
+        // The caret points where the panel will move.
+        let toc_arrow = if self.show_toc == on_left { "" } else { "" };
+        let label = if on_left {
+            format!(" {toc_arrow}")
+        } else {
+            format!("{toc_arrow} ")
+        };
+        let toc_btn = crate::theme::selected_button(label, self.show_toc, ui.visuals())
+            .min_size(egui::vec2(44.0, bar_h));
+        if ui.add(toc_btn)
+            .on_hover_text(self.app_state.shortcuts.toggle_outline.hint("Toggle Outline"))
+            .clicked()
+        {
+            self.show_toc = !self.show_toc;
+        }
+    }
+
+    /// Toggle for the notes / sketch panel.
+    fn topbar_notes_button(&mut self, ui: &mut egui::Ui, bar_h: f32, on_left: bool) {
+        // Notes
+        let page_has_note = page_has_notes_or_sketch(
+            self.current_page,
+            self.note_page,
+            &self.current_note,
+            &self.notes,
+            &self.sketches,
+        );
+
+        let notes_arrow = if self.show_notes != on_left { "" } else { "" };
+        let label = if on_left {
+            format!(" {notes_arrow}")
+        } else {
+            format!("{notes_arrow} ")
+        };
+        let notes_btn = crate::theme::selected_button(label, self.show_notes, ui.visuals())
+            .min_size(egui::vec2(44.0, bar_h));
+
+        let resp = ui.add(notes_btn);
+
+        if page_has_note {
+            self.paint_topbar_dot(ui, resp.rect);
+        }
+
+        let has_notes_hover = if page_has_note {"\n(This page contains notes or a sketch)"} else {""};
+        if resp.on_hover_text(format!("{}{}", self.app_state.shortcuts.toggle_notes.hint("Toggle Notes Panel"), has_notes_hover)).clicked() {
+            self.show_notes = !self.show_notes;
+            if self.show_notes && self.note_mode == NoteMode::Edit {
+                self.focus_note_editor = true;
+            }
+        }
     }
 }
 

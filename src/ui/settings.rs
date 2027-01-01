@@ -513,7 +513,17 @@ impl Lapis {
                                                     SettingsTab::Workspace => {
                                                         settings_page_header(ui, "Workspace", "Panels, audio, and how pages and slideshows behave.");
 
-                                                        settings_section(ui, "Panels", "What Lapis restores when you reopen a document.", |ui| {
+                                                        settings_section(ui, "Panels", "Where the side panels sit and what Lapis restores when you reopen a document.", |ui| {
+                                                            if settings_toggle(
+                                                                ui,
+                                                                &mut self.app_state.settings.swap_side_panels,
+                                                                "Swap side panels",
+                                                                "Put the Notes / Sketch panel on the left and Thumbnails / Outline on the right.",
+                                                            )
+                                                            .changed()
+                                                            {
+                                                                settings_dirty = true;
+                                                            }
                                                             if settings_toggle(
                                                                 ui,
                                                                 &mut self.app_state.settings.restore_show_notes,
