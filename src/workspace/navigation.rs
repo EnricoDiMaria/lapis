@@ -337,7 +337,7 @@ impl Lapis {
             self.last_slide_rects.clear();
         }
         self.continuous_scroll_to_page = Some(page);
-        // Keep the last texture visible until the destination is ready.
+        // A page with no render yet shows a blank of its own, never the previous page.
 
         // Rendering requests are issued once per frame by `pump_render_requests`.
         if let Some((handle, dims)) = self.viewer.page(page) {
@@ -347,7 +347,7 @@ impl Lapis {
             self.viewer.touch_page(page);
         } else {
             self.is_rendering = true;
-            // Prefer a destination thumbnail; otherwise retain the previous render.
+            self.texture_handle = None;
             if let Some((h, dims)) = self.viewer.thumbnail(page) {
                 self.texture_handle = Some(h.clone());
                 self.page_dims = *dims;
@@ -373,6 +373,8 @@ impl Lapis {
         let scale = self.page_render_scale(ctx.pixels_per_point());
         self.viewer
             .request_pages(self.render_view(), scale, self.pdf_dark_mode);
+        self.viewer
+            .request_previews(self.render_view(), self.pdf_dark_mode);
     }
 
     /// The scale to render pages at: sharp where the main view shows them and, when the split-view

@@ -5,7 +5,8 @@ use eframe::egui;
 use mupdf::{Colorspace, Document, Matrix};
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::thread;
 
 const SCALE_STEP: f32 = 0.25;
@@ -13,7 +14,9 @@ const MIN_RENDER_SCALE: f32 = 0.5;
 const MAX_RENDER_SCALE: f32 = 4.0;
 const MAX_PAGE_PIXELS: f32 = 12_000_000.0;
 const MAX_TEXTURE_SIDE: f32 = 8192.0;
-const MAX_THUMBNAIL_SIDE: f32 = 512.0;
+const MAX_THUMBNAIL_SIDE: f32 = 256.0;
+/// Previews that may wait for upload, so they never delay a sharp page for long.
+const MAX_QUEUED_PREVIEWS: usize = 4;
 
 /// MuPDF scale for the on-screen width, quantized upwards and capped by texture limits.
 pub(crate) fn render_scale(
@@ -46,6 +49,26 @@ pub(super) struct RenderRequest {
     pub(super) scale: f32,
     pub(super) pages: Vec<i32>,
     pub(super) dark_mode: bool,
+    /// Leading previews that do not wait for sharp pages (unused by the page worker).
+    pub(super) urgent: usize,
+}
+
+/// Scheduling state shared by the two workers and the UI.
+#[derive(Default)]
+pub(super) struct Gate {
+    /// The page worker is rendering sharp pages.
+    busy: AtomicBool,
+    queued: AtomicUsize,
+}
+
+impl Gate {
+    pub(super) fn preview_received(&self) {
+        // Only the UI thread subtracts, so the count cannot drop below zero in between.
+        if self.queued.load(Ordering::Relaxed) > 0 {
+            self.queued.fetch_sub(1, Ordering::Relaxed);
+        }
+
+    }
 }
 
 pub(super) struct RenderResult {
@@ -191,6 +214,7 @@ fn spawn_worker(
     res_tx: Sender<WorkerMsg>,
     ctx: egui::Context,
     is_thumb: bool,
+    gate: Arc<Gate>,
 ) -> (Sender<RenderRequest>, thread::JoinHandle<()>) {
     let (req_tx, req_rx) = channel::<RenderRequest>();
 
@@ -230,15 +254,35 @@ fn spawn_worker(
                 req = newer;
             }
             let key = scale_key(req.scale);
+            if !is_thumb {
+                gate.busy.store(true, Ordering::Relaxed);
+            }
 
-            for idx in req.pages.iter().copied() {
+            for (position, idx) in req.pages.iter().copied().enumerate() {
+                // Previews give way: to a full upload queue, and for background pages also to
+                // sharp rendering. A newer request or a closed document ends the wait.
+                while is_thumb
+                    && (gate.queued.load(Ordering::Relaxed) >= MAX_QUEUED_PREVIEWS
+                        || (position >= req.urgent && gate.busy.load(Ordering::Relaxed)))
+                {
+                    match req_rx.try_recv() {
+                        Ok(newer) => {
+                            pending = Some(newer);
+                            continue 'outer;
+                        }
+                        Err(TryRecvError::Disconnected) => break 'outer,
+                        Err(TryRecvError::Empty) => {
+                            thread::sleep(std::time::Duration::from_millis(5));
+                        }
+                    }
+                }
                 match req_rx.try_recv() {
                     Ok(newer) => {
                         pending = Some(newer);
                         continue 'outer;
                     }
-                    Err(std::sync::mpsc::TryRecvError::Disconnected) => break 'outer,
-                    Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                    Err(TryRecvError::Disconnected) => break 'outer,
+                    Err(TryRecvError::Empty) => {}
                 }
                 if let Some((page_pt, image, links)) =
                     render_page(&doc, idx, req.scale, req.dark_mode, is_thumb)
@@ -252,6 +296,9 @@ fn spawn_worker(
                         dark_mode: req.dark_mode,
                         links,
                     };
+                    if is_thumb {
+                        gate.queued.fetch_add(1, Ordering::Relaxed);
+                    }
                     if res_tx.send(WorkerMsg::Page(res)).is_err() {
                         break 'outer; // UI gone / document closed
                     }
@@ -272,6 +319,9 @@ fn spawn_worker(
                     ctx.request_repaint();
                 }
             }
+            if !is_thumb {
+                gate.busy.store(false, Ordering::Relaxed);
+            }
         }
     });
 
@@ -283,19 +333,28 @@ pub(super) struct RenderWorkers {
     pub(super) page_requests: Sender<RenderRequest>,
     pub(super) thumbnail_requests: Sender<RenderRequest>,
     pub(super) results: Receiver<WorkerMsg>,
+    pub(super) gate: Arc<Gate>,
     pub(super) threads: Vec<thread::JoinHandle<()>>,
 }
 
 impl RenderWorkers {
     pub(super) fn start(path: PathBuf, ctx: egui::Context) -> Self {
         let (results_tx, results) = channel();
-        let (page_requests, page_thread) =
-            spawn_worker(path.clone(), results_tx.clone(), ctx.clone(), false);
-        let (thumbnail_requests, thumbnail_thread) = spawn_worker(path, results_tx, ctx, true);
+        let gate = Arc::new(Gate::default());
+        let (page_requests, page_thread) = spawn_worker(
+            path.clone(),
+            results_tx.clone(),
+            ctx.clone(),
+            false,
+            gate.clone(),
+        );
+        let (thumbnail_requests, thumbnail_thread) =
+            spawn_worker(path, results_tx, ctx, true, gate.clone());
         Self {
             page_requests,
             thumbnail_requests,
             results,
+            gate,
             threads: vec![page_thread, thumbnail_thread],
         }
     }

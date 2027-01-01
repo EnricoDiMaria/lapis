@@ -70,6 +70,12 @@ If you chose **Not now**, open the file menu and choose **Restore notes from bac
 
 Matching needs the local backup, so it works only on the computer where you wrote the notes. If you keep the old file and open an edited, stripped **copy** under another name, the backup still belongs to the old file and is not offered.
 
+### Fast scrolling and large PDFs
+
+While a page is still rendering you see a blurry preview of it, which turns sharp in place. If even the preview is not ready, a blank page with its number appears, so you always know where you are.
+
+Previews are made in the background for the visible pages first, then for nearby ones (up to 48 behind and 112 ahead). Jumping elsewhere moves that window with you. The preview and sidebar thumbnail cache is shared and limited to 48 MB, and the farthest pages are dropped first. Previews are kept in memory only.
+
 ### Read-only PDFs
 
 The top bar shows **Read-only** next to the title when Lapis must not overwrite a PDF:

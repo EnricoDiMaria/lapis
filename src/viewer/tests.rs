@@ -16,6 +16,7 @@ fn connect_workers(
         page_requests,
         thumbnail_requests,
         results,
+        gate: Default::default(),
         threads: Vec::new(),
     });
     (pages, thumbnails, sender)
@@ -57,6 +58,7 @@ impl Viewer {
                     pages: vec![0],
                     scale: 0.25,
                     dark_mode: false,
+                    urgent: 1,
                 })
                 .unwrap();
             loop {
@@ -124,9 +126,14 @@ fn requests_prioritize_visible_pages_and_deduplicate_unchanged_state() {
     assert_eq!(request.pages, [4, 3, 5, 6, 2, 7, 1]);
     assert!(request.dark_mode);
 
+    viewer.request_previews(test_view(), false);
+    let request = thumbnails.try_recv().unwrap();
+    // Visible page and neighbors first, then outwards. Page 5 already has a sharp render.
+    assert_eq!(request.pages, [5, 3, 6, 7, 2, 1, 0]);
+    assert_eq!(request.urgent, 3);
     viewer.request_thumbnails(8, 3, 5, false);
     let request = thumbnails.try_recv().unwrap();
-    assert_eq!(request.pages, [4, 3, 5, 2, 6, 1, 7, 0]);
+    assert_eq!(request.pages, [5, 3, 6, 4, 2, 1, 7, 0]);
     assert_eq!(request.scale, THUMB_SCALE);
     viewer.request_thumbnails(8, 3, 5, false);
     assert!(matches!(
@@ -240,6 +247,7 @@ fn render_workers_send_the_page_image_before_text_and_render_thumbnails_separate
             scale: 0.5,
             pages: vec![0],
             dark_mode: true,
+            urgent: 1,
         })
         .unwrap();
     let WorkerMsg::Page(image) = results.recv_timeout(timeout).unwrap() else {
@@ -259,6 +267,7 @@ fn render_workers_send_the_page_image_before_text_and_render_thumbnails_separate
             scale: 0.25,
             pages: vec![0],
             dark_mode: false,
+            urgent: 1,
         })
         .unwrap();
     let WorkerMsg::Page(thumbnail) = results.recv_timeout(timeout).unwrap() else {
@@ -273,12 +282,13 @@ fn render_workers_send_the_page_image_before_text_and_render_thumbnails_separate
             scale: 1.0,
             pages: vec![0],
             dark_mode: false,
+            urgent: 1,
         })
         .unwrap();
     let WorkerMsg::Page(capped) = results.recv_timeout(timeout).unwrap() else {
         panic!("The thumbnail worker should return an image");
     };
-    assert_eq!(capped.image.size, [512, 288]);
+    assert_eq!(capped.image.size, [256, 144]);
     drop((pages, thumbs));
     assert!(matches!(
         results.recv_timeout(timeout),
@@ -305,4 +315,19 @@ fn retired_workers_release_the_pdf_for_replacement() {
     assert!(viewer.resume_workers(&pdf, &ctx));
     viewer.render_first_page_for_test();
     viewer.stop_workers();
+}
+
+#[test]
+fn previews_stay_in_a_bounded_window_and_follow_jumps() {
+    let mut viewer = Viewer::default();
+    let (_, previews, _) = connect_workers(&mut viewer);
+    let mut view = test_view();
+    view.total_pages = 2000;
+    for current in [1000, 1500] {
+        view.current_page = current;
+        viewer.request_previews(view, false);
+        let pages = previews.try_recv().unwrap().pages;
+        assert_eq!(pages[0], current as i32 - 1);
+        assert_eq!(pages.len(), (1 + PREVIEWS_BEHIND + PREVIEWS_AHEAD) as usize);
+    }
 }

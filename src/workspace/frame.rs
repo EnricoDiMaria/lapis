@@ -3268,6 +3268,8 @@ impl eframe::App for Lapis {
                     if let Some((handle, dims)) = self.viewer.page_or_thumbnail(self.current_page) {
                         self.texture_handle = Some(handle.clone());
                         self.page_dims = *dims;
+                    } else {
+                        self.texture_handle = None;
                     }
                 }
                 let page_w = self.page_dims.0 as f32;
@@ -4160,7 +4162,7 @@ impl eframe::App for Lapis {
                                 })
                                 .inner;
 
-                            // The retained image is only visual; never draw or select on it.
+                            // Never draw or select on a page that is not the current one.
                             if current_texture_ready {
                                 self.handle_slide_annotations(
                                     ui,
@@ -4170,9 +4172,28 @@ impl eframe::App for Lapis {
                                 );
                             }
                         } else {
-                            // On first open there is no previous texture to display.
-                            ui.allocate_exact_size(
-                                egui::vec2(display_w, display_h), egui::Sense::hover(),
+                            // Nothing rendered yet: a numbered blank, centred like the page.
+                            let (area, _) = ui.allocate_exact_size(
+                                egui::vec2(display_w.max(visible_w), display_h.max(visible_h)),
+                                egui::Sense::hover(),
+                            );
+                            let blank = egui::Rect::from_center_size(
+                                area.center(),
+                                egui::vec2(display_w, display_h),
+                            );
+                            let (paper, ink) = if self.pdf_dark_mode {
+                                (egui::Color32::from_rgb(22, 24, 31), egui::Color32::GRAY)
+                            } else {
+                                (egui::Color32::WHITE, egui::Color32::DARK_GRAY)
+                            };
+                            ui.painter().rect_filled(blank, 2.0, paper);
+                            ui.painter().text(
+                                // The page can be taller than the view: label what is visible.
+                                blank.intersect(ui.clip_rect()).center(),
+                                egui::Align2::CENTER_CENTER,
+                                format!("Page {}", self.current_page),
+                                egui::FontId::proportional(18.0),
+                                ink,
                             );
                         }
                     });

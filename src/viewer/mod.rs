@@ -21,7 +21,11 @@ use render::{RenderRequest, RenderWorkers, WorkerMsg, scale_key};
 
 const THUMB_SCALE: f32 = 0.22;
 const PAGE_CACHE_BYTES: usize = 384 * 1024 * 1024;
-const THUMBNAIL_CACHE_BYTES: usize = 32 * 1024 * 1024;
+const THUMBNAIL_CACHE_BYTES: usize = 48 * 1024 * 1024;
+/// Pages pre-rendered around the current one, mostly ahead. At 256 px a preview is at most
+/// 256 KiB, so the whole window fits in the budget however long the document is.
+const PREVIEWS_BEHIND: u32 = 48;
+const PREVIEWS_AHEAD: u32 = 112;
 const IMAGES_PER_FRAME: usize = 2;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -114,6 +118,14 @@ impl TextureCache {
     }
 }
 
+/// Visible sidebar rows with a margin, as 0-based `lo..hi` and their middle.
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct SidebarRows {
+    lo: usize,
+    hi: usize,
+    mid: usize,
+}
+
 struct PageRequest {
     view: RenderView,
     key: u32,
@@ -134,7 +146,9 @@ pub(crate) struct Viewer {
     text: HashMap<u32, Arc<PageText>>,
     links: HashMap<u32, Vec<PdfLinkZone>>,
     last_page_request: Option<PageRequest>,
-    last_thumbnail_request: Option<(usize, usize, bool)>,
+    sidebar: Option<SidebarRows>,
+    preview_view: Option<(RenderView, bool)>,
+    last_preview_request: Option<(RenderView, Option<SidebarRows>, bool)>,
 }
 
 impl Viewer {
@@ -148,7 +162,7 @@ impl Viewer {
             return false;
         }
         self.last_page_request = None;
-        self.last_thumbnail_request = None;
+        self.last_preview_request = None;
         self.workers = Some(RenderWorkers::start(path.to_path_buf(), ctx.clone()));
         true
     }
@@ -201,7 +215,7 @@ impl Viewer {
         self.pages = TextureCache::default();
         self.thumbnails = TextureCache::default();
         self.last_page_request = None;
-        self.last_thumbnail_request = None;
+        self.last_preview_request = None;
     }
 
     pub(crate) fn touch_page(&mut self, page: u32) {
@@ -223,15 +237,19 @@ impl Viewer {
         }
     }
 
+    /// Evicts the previews farthest from the current page first.
     fn evict_thumbnails(&mut self, view: RenderView, budget: usize) {
         if self.thumbnails.bytes <= budget {
             return;
         }
-        let sidebar = self.last_thumbnail_request;
+        let mut order: Vec<u32> = self.thumbnails.order.drain(..).collect();
+        order.sort_by_key(|page| std::cmp::Reverse(page.abs_diff(view.current_page)));
+        self.thumbnails.order = order.into();
+        let sidebar = self.sidebar;
         self.thumbnails.evict(budget, |page| {
             page == view.current_page
                 || Some(page) == view.split_page
-                || sidebar.is_some_and(|(lo, hi, _)| (lo..hi).contains(&((page - 1) as usize)))
+                || sidebar.is_some_and(|s| (s.lo..s.hi).contains(&((page - 1) as usize)))
         });
         // A large sidebar range can itself exceed the budget. Keep the active page's fallback.
         self.thumbnails
@@ -281,11 +299,18 @@ impl Viewer {
                 scale,
                 pages,
                 dark_mode,
+                urgent: 0,
             });
         }
     }
 
-    /// Request the visible sidebar rows plus a margin, starting near the center.
+    /// Keeps low-resolution previews coming around the viewport. Cheap to call every frame.
+    pub(crate) fn request_previews(&mut self, view: RenderView, dark_mode: bool) {
+        self.preview_view = Some((view, dark_mode));
+        self.send_previews();
+    }
+
+    /// The visible sidebar rows plus a margin; they share the preview queue and cache.
     pub(crate) fn request_thumbnails(
         &mut self,
         total_pages: u32,
@@ -293,35 +318,77 @@ impl Viewer {
         end_row: usize,
         dark_mode: bool,
     ) {
-        let lo = first_row.saturating_sub(3);
-        let hi = (end_row + 3).min(total_pages as usize);
-        if self.last_thumbnail_request == Some((lo, hi, dark_mode)) {
+        self.sidebar = Some(SidebarRows {
+            lo: first_row.saturating_sub(3),
+            hi: (end_row + 3).min(total_pages as usize),
+            mid: (first_row + end_row) / 2,
+        });
+        if let Some((view, _)) = self.preview_view {
+            self.request_previews(view, dark_mode);
+        }
+    }
+
+    /// Replaces the preview queue when the viewport moves: visible pages and neighbors, then
+    /// sidebar rows, then outwards from the current page.
+    fn send_previews(&mut self) {
+        let Some((view, dark_mode)) = self.preview_view else {
+            return;
+        };
+        let request = (view, self.sidebar, dark_mode);
+        if self.last_preview_request == Some(request) {
             return;
         }
-        self.last_thumbnail_request = Some((lo, hi, dark_mode));
-        let mid = ((first_row + end_row) / 2) as i32;
+        self.last_preview_request = Some(request);
+
+        let mut queued = std::collections::HashSet::new();
         let mut pages = Vec::new();
-        for index in lo..hi {
-            let page = (index + 1) as u32;
-            if self
+        // Sidebar rows need a preview even when a sharp render is cached.
+        let mut push = |page: u32, sharp_is_enough: bool| {
+            let cached = self
                 .thumbnails
                 .entries
                 .get(&page)
                 .is_some_and(|entry| entry.key == u32::from(dark_mode))
-            {
-                self.thumbnails.touch(page);
-            } else {
-                pages.push(index as i32);
+                || sharp_is_enough
+                    && self
+                        .pages
+                        .entries
+                        .get(&page)
+                        .is_some_and(|entry| entry.key % 2 == u32::from(dark_mode));
+            if (1..=view.total_pages).contains(&page) && !cached && queued.insert(page) {
+                pages.push((page - 1) as i32);
+            }
+            pages.len()
+        };
+        let mut urgent = 0;
+        for page in view.wanted_pages() {
+            urgent = push(page, true);
+        }
+        if let Some(rows) = self.sidebar {
+            let mut indices: Vec<usize> = (rows.lo..rows.hi).collect();
+            indices.sort_by_key(|i| i.abs_diff(rows.mid));
+            for index in indices {
+                push((index + 1) as u32, false);
             }
         }
-        if !pages.is_empty()
-            && let Some(workers) = &self.workers
-        {
-            pages.sort_by_key(|&i| (i - mid).abs());
+        // Two pages ahead for each one behind.
+        for step in 0..PREVIEWS_AHEAD.div_ceil(2) {
+            for offset in [2 * step + 1, 2 * step + 2] {
+                if offset <= PREVIEWS_AHEAD {
+                    push(view.current_page.saturating_add(offset), true);
+                }
+            }
+            if step < PREVIEWS_BEHIND {
+                push(view.current_page.saturating_sub(step + 1), true);
+            }
+        }
+        if let Some(workers) = &self.workers {
+            // Sent even when empty, to cancel what is no longer wanted.
             let _ = workers.thumbnail_requests.send(RenderRequest {
                 scale: THUMB_SCALE,
                 pages,
                 dark_mode,
+                urgent,
             });
         }
     }
@@ -353,6 +420,9 @@ impl Viewer {
             self.links.insert(page, result.links);
 
             if result.is_thumb {
+                if let Some(workers) = &self.workers {
+                    workers.gate.preview_received();
+                }
                 if result.dark_mode != dark_mode || texture_bytes(dims) > THUMBNAIL_CACHE_BYTES {
                     continue;
                 }

@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Page previews while scrolling:** a low-resolution draft of each page is prepared in the background around where you are, and shown until the sharp render is ready. Memory use is bounded for large PDFs.
 - **Default tool settings** in Settings > Drawing: colors per tool, shape, text style, and sketch color, thickness and paper.
 - **Read-only PDFs:** encrypted, write-protected and locked files are detected on open and marked **Read-only** in the top bar. Lapis leaves them unchanged and keeps your work in the local backup. **Save as copy** makes an editable, unencrypted copy.
 - **The window is remembered:** Lapis reopens maximized, or windowed with its previous size and position. Fullscreen is not restored. On Wayland the position is chosen by the desktop.
@@ -58,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Jumping or scrolling fast no longer leaves the previous page on screen while the new one renders.
 - Tool pointers, including the eraser circle, have black and white rims and stay visible on light and dark pages.
 - Peeking under one occlusion tape no longer makes the others flash, and removing a revealed tape no longer reveals the next one.
 - Colors, shapes, text style and sketch settings picked while working belong to that file only. They no longer change the global defaults or carry over to other files.
