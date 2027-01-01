@@ -2337,3 +2337,149 @@ fn swapping_moves_the_notes_left_and_the_thumbnails_right() {
     let (left, right) = margins(&mut app, true);
     assert!(right > 100.0 && left > right, "{left} {right}");
 }
+
+/// Drives the app with real pointer input, to drag the panel edges.
+struct ResizeRig {
+    ctx: egui::Context,
+    app: Lapis,
+    frame: eframe::Frame,
+}
+
+impl ResizeRig {
+    fn step(&mut self, events: Vec<egui::Event>) {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1500.0, 800.0),
+            )),
+            events,
+            ..Default::default()
+        };
+        let (app, frame) = (&mut self.app, &mut self.frame);
+        let mut output = self.ctx.run_ui(input, |ui| eframe::App::ui(app, ui, frame));
+        output.textures_delta.clear();
+    }
+
+    fn settle(&mut self) {
+        for _ in 0..10 {
+            self.step(Vec::new());
+        }
+    }
+
+    fn wheel(&mut self, dy: f32) {
+        let over = self.app.canvas_rect.center();
+        self.step(vec![egui::Event::PointerMoved(over)]);
+        self.step(vec![egui::Event::MouseWheel {
+            unit: egui::MouseWheelUnit::Point,
+            delta: egui::vec2(0.0, dy),
+            source: egui::MouseWheelSource::Unknown,
+            phase: egui::TouchPhase::Move,
+            modifiers: Default::default(),
+        }]);
+        for _ in 0..40 {
+            self.step(Vec::new());
+        }
+    }
+
+    fn button(pos: egui::Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: Default::default(),
+        }
+    }
+
+    /// Drags a panel edge by `dx` in `steps` frames, then lets go.
+    fn drag(&mut self, left_edge: bool, dx: f32, steps: u32) {
+        let rect = self.app.canvas_rect;
+        // One point inside the panel: the boundary itself belongs to the page view.
+        let x = if left_edge { rect.left() - 1.0 } else { rect.right() + 1.0 };
+        let start = egui::pos2(x, 500.0);
+        let width = rect.width();
+        self.step(vec![egui::Event::PointerMoved(start)]);
+        // The handle reacts to hover before it can be pressed.
+        self.settle();
+        self.step(vec![Self::button(start, true)]);
+        for i in 1..=steps {
+            let pos = start + egui::vec2(dx * i as f32 / steps as f32, 0.0);
+            self.step(vec![egui::Event::PointerMoved(pos)]);
+        }
+        self.step(vec![Self::button(start + egui::vec2(dx, 0.0), false)]);
+        self.settle();
+        assert!((self.app.canvas_rect.width() - width).abs() > 5.0, "the panel did not move: {left_edge} {dx} {rect:?} {:?}", self.app.canvas_rect);
+    }
+
+    /// The document point at the top edge: row, and fraction of the page height.
+    fn top(&self) -> (f32, f32) {
+        // The two-page view has its own scroll area and page size.
+        let (y, height) = match self.app.paged_anchor {
+            Some(a) if self.app.view_mode == ViewMode::TwoPage => (a.seen.y, a.page_size.y),
+            _ => (self.app.pdf_scroll_offset.y, self.app.last_layout.1),
+        };
+        let pitch = height + CONTINUOUS_GAP;
+        let row = if self.app.view_mode == ViewMode::Continuous {
+            (y / pitch).floor()
+        } else {
+            0.0
+        };
+        (row, (y - row * pitch) / height)
+    }
+}
+
+#[test]
+fn resizing_a_side_panel_keeps_the_top_line() {
+    use crate::test_support::isolated_dir;
+    let root = isolated_dir!(resizing_a_side_panel_keeps_the_top_line);
+    let pdf = root.join("pages.pdf");
+    crate::notes::tests::write_save_fixture_pdf(&pdf, 30, 0, false);
+    let ctx = egui::Context::default();
+    let app = Lapis::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+    let mut rig = ResizeRig { ctx, app, frame: eframe::Frame::_new_kittest() };
+    assert!(rig.app.open_pdf(pdf, &rig.ctx));
+    (rig.app.show_toc, rig.app.show_notes) = (true, true);
+    let mut failures = Vec::new();
+
+    for mode in [ViewMode::Continuous, ViewMode::SinglePage, ViewMode::TwoPage] {
+        rig.app.set_view_mode(mode);
+        rig.app.zoom_mode = ZoomMode::FitWidth;
+        if mode == ViewMode::TwoPage {
+            // A fitted spread is shorter than the view: zoom in so that it scrolls.
+            (rig.app.zoom_mode, rig.app.zoom_scale) = (ZoomMode::Custom, 2.5);
+        }
+        rig.settle();
+        for (name, page) in [("middle", 20), ("end", 30)] {
+            let ctx = rig.ctx.clone();
+            rig.app.go_to_page(page, &ctx);
+            rig.settle();
+            // Single page: scroll down the page. Continuous: go back up off the clamp.
+            rig.wheel(if mode == ViewMode::Continuous { 137.0 } else { -233.0 });
+            let before = rig.top();
+            // Fast and slow drags, both edges, there and back.
+            for (left_edge, dx, steps) in [
+                (true, 90.0, 6),
+                (true, -90.0, 6),
+                (false, -160.0, 5),
+                (false, 160.0, 5),
+                (true, 30.0, 100),
+                (true, -30.0, 100),
+                (false, 200.0, 20),
+                (false, -200.0, 20),
+            ] {
+                rig.drag(left_edge, dx, steps);
+            }
+            let after = rig.top();
+            let height = match rig.app.paged_anchor {
+                Some(a) if mode == ViewMode::TwoPage => a.page_size.y,
+                _ => rig.app.last_layout.1,
+            };
+            assert!(before.1 > 0.05, "{mode:?} {name}: not scrolled, {before:?}");
+            // Panels may come back a point or two off, so compare document positions.
+            let drift = (after.0 - before.0) * (height + CONTINUOUS_GAP) + (after.1 - before.1) * height;
+            if drift.abs() > 1.5 {
+                failures.push(format!("{mode:?} {name}: {before:?} -> {after:?} ({drift:.1} pt)"));
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
+}

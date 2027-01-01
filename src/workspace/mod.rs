@@ -36,6 +36,7 @@ mod audio_session;
 mod document;
 mod frame;
 mod navigation;
+mod scroll_anchor;
 mod click_guard;
 mod idle_cursor;
 mod onboarding;
@@ -461,6 +462,12 @@ pub(crate) struct Lapis {
     jump_lock_y: Option<f32>,
     continuous_anchor_page: u32,
     continuous_anchor_frac: f32,
+    /// Rest of the continuous view's top anchor, see `scroll_anchor`.
+    continuous_anchor_gap: f32,
+    continuous_anchor_offset: f32,
+    /// A zoom moved the top of the view: read the anchor again.
+    continuous_anchor_stale: bool,
+    paged_anchor: Option<scroll_anchor::PagedAnchor>,
     continuous_prev_layout: (f32, f32, f32),
     jump_lock_frame: u64,
     reanchor_left: u16,
@@ -707,6 +714,10 @@ impl Lapis {
             jump_lock_y: None,
             continuous_anchor_page: 1,
             continuous_anchor_frac: 0.0,
+            continuous_anchor_gap: 0.0,
+            continuous_anchor_offset: 0.0,
+            continuous_anchor_stale: false,
+            paged_anchor: None,
             continuous_prev_layout: (0.0, 0.0, 0.0),
             jump_lock_frame: 0,
             reanchor_left: 0,

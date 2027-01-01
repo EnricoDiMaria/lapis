@@ -3,6 +3,8 @@ use super::navigation::FitPageReturn;
 use egui::scroll_area::{DragScroll, ScrollSource};
 
 // Select the row layout before placing any controls, including on the first resize frame.
+use super::scroll_anchor::{TopAnchor, view_moved};
+
 fn topbar_stage(width: f32, density: state::UiDensity) -> usize {
     [1050.0, 910.0, 770.0, 610.0, 480.0]
         .into_iter()
@@ -3573,9 +3575,10 @@ impl eframe::App for Lapis {
     }
 
     // Reanchor after zoom, resize, or fit-mode changes.
-    let row_layout_changed = (row_h - self.continuous_prev_layout.2).abs() > 0.5
-        || (display_w - self.continuous_prev_layout.0).abs() > 0.5
-        || (display_h - self.continuous_prev_layout.1).abs() > 0.5;
+    // Any change counts: a slow drag moves less than half a point per frame.
+    let row_layout_changed = (row_h - self.continuous_prev_layout.2).abs() > 0.01
+        || (display_w - self.continuous_prev_layout.0).abs() > 0.01
+        || (display_h - self.continuous_prev_layout.1).abs() > 0.01;
 
 
     let needs_reanchor = !just_jumped && (zoom_fix.is_some() || row_layout_changed);
@@ -3596,6 +3599,7 @@ impl eframe::App for Lapis {
         self.reanchor_frac =
             ((doc_y - idx as f32 * old_pitch) / old_display_h).clamp(0.0, 1.0);
         self.reanchor_ref_y = cy;
+        self.continuous_anchor_stale = true;
     } else if let (true, Some((_, old))) = (from_zoom, zoom_fix.as_ref()) {
         // Fit, 100% and keyboard zoom keep what is at the top of the view there.
         let old_display_h = old.1.max(1.0);
@@ -3627,11 +3631,22 @@ impl eframe::App for Lapis {
         self.reanchor_page = page;
         self.reanchor_frac = frac;
         self.reanchor_ref_y = 0.0;
+        self.continuous_anchor_stale = true;
     } else {
-        // Keep the current page at the top after resize.
+        // A resize keeps the same line at the top. Straight after a zoom, read it from the
+        // previous layout first.
+        if std::mem::take(&mut self.continuous_anchor_stale) {
+            let old_h = self.continuous_prev_layout.1.max(1.0);
+            let old_pitch = old_h + gap;
+            let idx = ((self.pdf_scroll_offset.y / old_pitch).floor() as usize)
+                .min(total_rows - 1);
+            let top = TopAnchor::capture(self.pdf_scroll_offset.y - idx as f32 * old_pitch, old_h);
+            self.continuous_anchor_page = visible_doc_pages[idx];
+            (self.continuous_anchor_frac, self.continuous_anchor_gap) = (top.frac, top.gap);
+        }
         self.reanchor_page = self.continuous_anchor_page;
         self.reanchor_frac = self.continuous_anchor_frac;
-        self.reanchor_ref_y = 0.0;
+        self.reanchor_ref_y = -self.continuous_anchor_gap;
     }
     self.reanchor_left = 6;
     self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
@@ -3655,10 +3670,12 @@ impl eframe::App for Lapis {
             .iter()
             .position(|&p| p >= self.reanchor_page)
             .unwrap_or(visible_doc_pages.len() - 1);
-        let new_offset_y = ((new_row_idx as f32) * row_pitch
-            + self.reanchor_frac * display_h
-            - self.reanchor_ref_y)
-            .clamp(0.0, max_scroll_y);
+        let target_y = (new_row_idx as f32) * row_pitch + self.reanchor_frac * display_h
+            - self.reanchor_ref_y;
+        if !self.continuous_anchor_stale {
+            self.continuous_anchor_offset = target_y;
+        }
+        let new_offset_y = target_y.clamp(0.0, max_scroll_y);
 
         reanchor_desired = Some(new_offset_y);   // FUORI da qualsiasi if
         scroll_area = scroll_area.vertical_scroll_offset(new_offset_y);
@@ -3786,7 +3803,7 @@ impl eframe::App for Lapis {
         let expected_h = total_rows as f32 * row_pitch;
         let content_ok = (out.content_size.y - expected_h).abs() < 2.0;
         let at_target = reanchor_desired
-            .is_none_or(|d| (actual_y - d.min(real_max)).abs() < 40.0);
+            .is_none_or(|d| (actual_y - d.min(real_max)).abs() < 1.0);
         if content_ok && at_target {
             self.reanchor_left = 0;
             ui.ctx().request_repaint();
@@ -3813,12 +3830,18 @@ impl eframe::App for Lapis {
             }
         }
 
-        // 2. Keep the top-page anchor and fraction updated.
-        let row_idx = ((actual_y / row_pitch.max(1.0)).floor() as isize)
-            .clamp(0, total_rows as isize - 1) as usize;
-        self.continuous_anchor_page = visible_doc_pages[row_idx];
-        self.continuous_anchor_frac =
-            ((actual_y - row_idx as f32 * row_pitch) / display_h.max(1.0)).clamp(0.0, 1.0);
+        // 2. Move the top anchor only when the view itself moved.
+        let max_y = (out.content_size.y - out.inner_rect.height()).max(0.0);
+        if std::mem::take(&mut self.continuous_anchor_stale)
+            || view_moved(actual_y, self.continuous_anchor_offset, max_y)
+        {
+            let row_idx = ((actual_y / row_pitch.max(1.0)).floor() as isize)
+                .clamp(0, total_rows as isize - 1) as usize;
+            let top = TopAnchor::capture(actual_y - row_idx as f32 * row_pitch, display_h);
+            self.continuous_anchor_page = visible_doc_pages[row_idx];
+            (self.continuous_anchor_frac, self.continuous_anchor_gap) = (top.frac, top.gap);
+            self.continuous_anchor_offset = actual_y;
+        }
     }
 
     // 3. At the bottom, select the last page;
@@ -3895,10 +3918,18 @@ impl eframe::App for Lapis {
                         book_page_w
                     };
 
-                    let book_out = egui::ScrollArea::both()
-                        .id_salt("pdf_book_twopage_scroll")
+                    let page_size = egui::vec2(book_page_w, book_page_h);
+                    let book_area = egui::ScrollArea::both()
                         .auto_shrink([false, false])
-                        .scroll_source(page_scroll_source(page_dragged))
+                        .scroll_source(page_scroll_source(page_dragged));
+                    let book_area = self.keep_top_line(
+                        book_area,
+                        "pdf_book_twopage_scroll",
+                        page_size,
+                        visible_w,
+                        zoom_changed,
+                    );
+                    let book_out = book_area
                         .show(ui, |ui| {
                             if pan_delta != egui::Vec2::ZERO {
                                 pan_page(ui, pan_delta, instant_pan);
@@ -4012,6 +4043,7 @@ impl eframe::App for Lapis {
                             });
                         });
                     self.canvas_rect = book_out.inner_rect;
+                    self.note_top_line(&book_out, page_size, visible_w, zoom_changed);
                     return;
                 }
                 if self.view_mode == ViewMode::SinglePage || self.view_mode == ViewMode::Slideshow || self.view_mode == ViewMode::SlideshowWithNotes  {
@@ -4067,6 +4099,15 @@ impl eframe::App for Lapis {
 
                         canvas_scroll = canvas_scroll.scroll_offset(egui::vec2(x, y));
                     }
+
+                    let page_size = egui::vec2(display_w, display_h);
+                    canvas_scroll = self.keep_top_line(
+                        canvas_scroll,
+                        "pdf_canvas_scroll",
+                        page_size,
+                        visible_w,
+                        zoom_changed,
+                    );
 
                     // Coming from Continuous mode: keep the position inside the page.
                     let pending_offset = self.mode_switch_offset.take();
@@ -4221,6 +4262,7 @@ impl eframe::App for Lapis {
                         out.content_size,
                         out.inner_rect.size(),
                     );
+                    self.note_top_line(&out, page_size, visible_w, zoom_changed);
                     if let Some((time, delta)) = wheel
                         && ui.rect_contains_pointer(out.inner_rect)
                     {

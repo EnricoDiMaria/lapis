@@ -359,6 +359,10 @@ impl Lapis {
         // Do not reset a restored continuous-view session to page one.
         self.continuous_anchor_page = start_page;
         self.continuous_anchor_frac = 0.0;
+        self.continuous_anchor_gap = 0.0;
+        self.continuous_anchor_offset = 0.0;
+        self.continuous_anchor_stale = false;
+        self.paged_anchor = None;
         self.continuous_scroll_to_page = if self.view_mode == ViewMode::Continuous {
             Some(start_page)
         } else {

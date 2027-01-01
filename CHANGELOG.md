@@ -57,6 +57,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Resizing a side panel no longer scrolls the page: the line at the top of the view stays there in continuous, single-page and two-page views.
 - Hiding or showing another page no longer moves you off the current page in continuous view.
 - Jumping or scrolling fast no longer leaves the previous page on screen while the new one renders.
 - Tool pointers, including the eraser circle, have black and white rims and stay visible on light and dark pages.

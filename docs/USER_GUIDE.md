@@ -76,6 +76,10 @@ While a page is still rendering you see a blurry preview of it, which turns shar
 
 Previews are made in the background for the visible pages first, then for nearby ones (up to 48 behind and 112 ahead). Jumping elsewhere moves that window with you. The preview and sidebar thumbnail cache is shared and limited to 64 MB, and the farthest pages are dropped first. Previews are kept in memory only.
 
+### Resizing the side panels
+
+Resizing either panel keeps the line at the top of the view where it is, in continuous, single-page and two-page views, even when the page is resized to fit the new width. Near the end of a document there may not be enough page left to hold that line at the top; it returns there when you resize back.
+
 ### Swapping the side panels
 
 Open **Settings → Workspace → Panels** and turn on **Swap side panels** to put **Notes / Sketch** on the left and **Thumbnails / Outline** on the right, for example if you draw with your left hand. Their top bar buttons move with them, and each panel keeps its width. The slideshow notes panel follows the same setting. A Notes panel placed under the page in a tall window stays there.
