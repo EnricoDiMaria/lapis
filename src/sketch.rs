@@ -877,14 +877,11 @@ fn paint_cursor(
     }
     ui.ctx().set_cursor_icon(egui::CursorIcon::None);
     if tool == AnnotationTool::Eraser {
-        painter.circle_stroke(
-            pos,
-            ink.eraser_reach(Viewport {
-                zoom: st.zoom,
-                pixels_per_point: ui.ctx().pixels_per_point(),
-            }),
-            Stroke::new(1.0, Color32::from_black_alpha(140)),
-        );
+        let reach = ink.eraser_reach(Viewport {
+            zoom: st.zoom,
+            pixels_per_point: ui.ctx().pixels_per_point(),
+        });
+        annotations::cursor::eraser_ring(painter, pos, reach);
         return;
     }
     let color = Color32::from_rgb(st.color[0], st.color[1], st.color[2]);

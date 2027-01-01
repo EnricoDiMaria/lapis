@@ -352,12 +352,9 @@ fn paint_rotate_cursor(painter: &egui::Painter, p: Pos2) {
         })
         .collect();
     let tip = arc[0];
-    for (width, color) in [(1.5, Color32::BLACK), (0.75, Color32::WHITE)] {
-        let stroke = Stroke::new(width, color);
-        painter.add(egui::Shape::line(arc.clone(), stroke));
-        painter.line_segment([tip, tip + vec2(-5.0, -1.0)], stroke);
-        painter.line_segment([tip, tip + vec2(1.0, 5.0)], stroke);
-    }
+    super::cursor::path(painter, &arc, Color32::WHITE);
+    let head = [[tip, tip + vec2(-5.0, -1.0)], [tip, tip + vec2(1.0, 5.0)]];
+    super::cursor::lines(painter, &head, Color32::WHITE);
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]

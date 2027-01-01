@@ -1,5 +1,6 @@
 //! Annotation data and drawing tools shared by the viewer, sketchpad, and export.
 
+pub(crate) mod cursor;
 pub mod ink;
 pub(crate) mod markup;
 pub mod pen;

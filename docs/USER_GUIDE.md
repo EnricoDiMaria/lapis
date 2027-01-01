@@ -524,7 +524,7 @@ Hold **Spacebar** and move the pointer to draw in the Sketch canvas without clic
 - `Ctrl + Plus`, `Ctrl + Minus` and `Ctrl + 0` zoom the sketch.
 - The radial menu and the command palette choose sketch tools too.
 
-Move the pointer over the PDF page, or click a tool on the PDF annotation bar, to send shortcuts back to the page. Drawing tools show the same pointers as on the page.
+Move the pointer over the PDF page, or click a tool on the PDF annotation bar, to send shortcuts back to the page. Drawing tools show the same pointers as on the page. Every drawn pointer has a black and a white rim, so it stays visible on light and dark surfaces.
 
 **Toolbar:**
 

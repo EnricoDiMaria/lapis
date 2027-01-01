@@ -89,46 +89,32 @@ pub(crate) fn paint_tool_cursor(
         return;
     }
     let painter = ctx.layer_painter(layer).with_clip_rect(ctx.content_rect());
+    use annotations::cursor;
     if tool == AnnotationTool::Laser {
+        // The same two rims around the red spot.
+        painter.circle_stroke(pos, 7.0, egui::Stroke::new(2.0, egui::Color32::BLACK));
+        painter.circle_stroke(pos, 5.8, egui::Stroke::new(1.2, egui::Color32::WHITE));
         paint_laser_spot(&painter, pos, 255);
         return;
     }
     // Snap the painted cursor, not the annotation coordinates.
     let ppp = ctx.pixels_per_point();
     let pos = egui::pos2((pos.x * ppp).round() / ppp, (pos.y * ppp).round() / ppp);
+    let at = |x: f32, y: f32| pos + egui::vec2(x, y);
     if tool == AnnotationTool::Draw {
-        painter.circle_stroke(pos, 3.0, egui::Stroke::new(1.5, egui::Color32::BLACK));
-        painter.circle_stroke(pos, 3.0, egui::Stroke::new(0.75, color));
+        cursor::circle(&painter, pos, 3.5, color);
         return;
     }
-    let line = |a: (f32, f32), b: (f32, f32)| {
-        let points = [pos + egui::vec2(a.0, a.1), pos + egui::vec2(b.0, b.1)];
-        painter.line_segment(points, egui::Stroke::new(1.5, egui::Color32::BLACK));
-        painter.line_segment(points, egui::Stroke::new(0.75, color));
-    };
     if tool == AnnotationTool::Highlight {
-        let corners = [(-7.0, 3.0), (3.0, -7.0), (7.0, -3.0), (-3.0, 7.0)];
-        let points = corners
-            .iter()
-            .map(|&(x, y)| pos + egui::vec2(x, y))
-            .collect();
-        painter.add(egui::Shape::convex_polygon(
-            points,
-            color,
-            egui::Stroke::new(0.9, egui::Color32::BLACK),
-        ));
+        let corners = [at(-7.0, 3.0), at(3.0, -7.0), at(7.0, -3.0), at(-3.0, 7.0)];
+        cursor::polygon(&painter, corners.to_vec(), color);
         return;
     }
-    line((-5.0, 0.0), (5.0, 0.0));
-    line((0.0, -5.0), (0.0, 5.0));
+    let cross = [[at(-6.0, 0.0), at(6.0, 0.0)], [at(0.0, -6.0), at(0.0, 6.0)]];
+    cursor::lines(&painter, &cross, color);
     // Keep the glyph at a fixed offset instead of flipping at screen edges.
-    painter.text(
-        pos + egui::vec2(12.0, 12.0),
-        egui::Align2::CENTER_CENTER,
-        glyph,
-        egui::FontId::proportional(13.0),
-        color,
-    );
+    let font = egui::FontId::proportional(13.0);
+    cursor::glyph(&painter, at(14.0, 14.0), glyph, font, color);
 }
 
 use crate::annotations::sizing::{MAX_DOC_WIDTH, MIN_DOC_WIDTH, ToolSize, Viewport};
@@ -2032,11 +2018,7 @@ impl Lapis {
                         && !crate::workspace::cursor_hidden(ui.ctx())
                     {
                         // The circle is the real reach of the eraser.
-                        ui.painter().circle_stroke(
-                            pos,
-                            radius,
-                            egui::Stroke::new(1.0, egui::Color32::from_black_alpha(140)),
-                        );
+                        annotations::cursor::eraser_ring(ui.painter(), pos, radius);
                     }
                     if img_resp.clicked() || img_resp.dragged() || hold_key_down {
                         // Test the whole path since the previous frame, so that a quick sweep

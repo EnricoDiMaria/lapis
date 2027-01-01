@@ -58,6 +58,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Tool pointers, including the eraser circle, have black and white rims and stay visible on light and dark pages.
 - Peeking under one occlusion tape no longer makes the others flash, and removing a revealed tape no longer reveals the next one.
 - Colors, shapes, text style and sketch settings picked while working belong to that file only. They no longer change the global defaults or carry over to other files.
 - **PDFs stripped by another editor:** notes are reattached after `docs.json` is lost, and Lapis offers to restore them if the file was also renamed or moved (**Restore notes from backup** in the file menu). Annotations the other editor kept are no longer duplicated.
