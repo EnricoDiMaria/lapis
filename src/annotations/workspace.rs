@@ -91,9 +91,12 @@ pub(crate) fn paint_tool_cursor(
     let painter = ctx.layer_painter(layer).with_clip_rect(ctx.content_rect());
     use annotations::cursor;
     if tool == AnnotationTool::Laser {
-        // The same two rims around the red spot.
-        painter.circle_stroke(pos, 7.0, egui::Stroke::new(2.0, egui::Color32::BLACK));
-        painter.circle_stroke(pos, 5.8, egui::Stroke::new(1.2, egui::Color32::WHITE));
+        // A single thin dark rim keeps the bright spot crisp on light surfaces.
+        painter.circle_stroke(
+            pos,
+            5.6,
+            egui::Stroke::new(1.2, egui::Color32::from_black_alpha(180)),
+        );
         paint_laser_spot(&painter, pos, 255);
         return;
     }
@@ -102,19 +105,19 @@ pub(crate) fn paint_tool_cursor(
     let pos = egui::pos2((pos.x * ppp).round() / ppp, (pos.y * ppp).round() / ppp);
     let at = |x: f32, y: f32| pos + egui::vec2(x, y);
     if tool == AnnotationTool::Draw {
-        cursor::circle(&painter, pos, 3.5, color);
+        cursor::circle(&painter, pos, 3.0, color);
         return;
     }
     if tool == AnnotationTool::Highlight {
-        let corners = [at(-7.0, 3.0), at(3.0, -7.0), at(7.0, -3.0), at(-3.0, 7.0)];
+        let corners = [at(-6.2, 2.8), at(2.8, -6.2), at(6.2, -2.8), at(-2.8, 6.2)];
         cursor::polygon(&painter, corners.to_vec(), color);
         return;
     }
-    let cross = [[at(-6.0, 0.0), at(6.0, 0.0)], [at(0.0, -6.0), at(0.0, 6.0)]];
+    let cross = [[at(-5.2, 0.0), at(5.2, 0.0)], [at(0.0, -5.2), at(0.0, 5.2)]];
     cursor::lines(&painter, &cross, color);
     // Keep the glyph at a fixed offset instead of flipping at screen edges.
-    let font = egui::FontId::proportional(13.0);
-    cursor::glyph(&painter, at(14.0, 14.0), glyph, font, color);
+    let font = egui::FontId::proportional(12.5);
+    cursor::glyph(&painter, at(12.5, 12.5), glyph, font, color);
 }
 
 use crate::annotations::sizing::{MAX_DOC_WIDTH, MIN_DOC_WIDTH, ToolSize, Viewport};
