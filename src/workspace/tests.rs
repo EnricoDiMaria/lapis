@@ -2269,3 +2269,37 @@ fn hiding_another_page_keeps_the_reader_on_the_same_page() {
         assert_eq!(app.current_page, 18, "{mode:?}: previous visible");
     }
 }
+
+#[test]
+fn the_stylus_eraser_borrows_the_tool_and_gives_it_back() {
+    let ctx = egui::Context::default();
+    let mut app = Lapis::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut flip = |app: &mut Lapis, pressed| {
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key: crate::shortcuts::ERASER_KEY,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers: Default::default(),
+            }],
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
+        output.textures_delta.clear();
+    };
+    app.annotation_tool = AnnotationTool::Draw;
+    app.sketch.tool = SketchTool::Rect;
+    flip(&mut app, true);
+    assert_eq!(app.annotation_tool, AnnotationTool::Eraser);
+    assert_eq!(app.sketch.tool, SketchTool::Eraser);
+    flip(&mut app, false);
+    assert_eq!(app.annotation_tool, AnnotationTool::Draw);
+    assert_eq!(app.sketch.tool, SketchTool::Rect);
+
+    flip(&mut app, true);
+    app.annotation_tool = AnnotationTool::Highlight;
+    flip(&mut app, false);
+    assert_eq!(app.annotation_tool, AnnotationTool::Highlight);
+}

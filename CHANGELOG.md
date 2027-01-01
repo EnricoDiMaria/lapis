@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Stylus eraser end:** flipping the pen over selects the Eraser on pages and in the sketch, and flipping back restores your tool. Supported on Wayland, Windows and X11.
 - **Resizable thumbnails:** once a thumbnail card is twice as wide as its thumbnail, widening the sidebar enlarges the thumbnails, keeping their proportions and rendering them sharper.
 - **Page previews while scrolling:** a low-resolution draft of each page is prepared in the background around where you are, and shown until the sharp render is ready. Memory use is bounded for large PDFs.
 - **Default tool settings** in Settings > Drawing: colors per tool, shape, text style, and sketch color, thickness and paper.
@@ -31,17 +32,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Global defaults with per-document overrides:** pen and eraser sizes set in Settings apply to every document; sizes changed on the annotation bar apply to the open document only.
 - **Hidden pages, bookmarks and per-document pen, eraser and spellcheck choices are saved inside the PDF**, so they travel with the file.
 - **Disable spellcheck for this document** in Settings > Dictionaries, next to the switch for all documents.
-
 - Initial native Wayland support for Wacom tablets and stylus input on Linux.
 - Choose the **Eraser size** (2-40 px) in Settings > Drawing, or with the slider on the annotation bar while the eraser is selected. The sketch eraser has the same slider. The size is shared by the PDF pages and the sketch.
 - Choose the **Stroke smoothing** (0-100 %) in Settings > Drawing. At 0 % a stroke stays exactly as drawn.
-
 - **Pressure-sensitive strokes** with a pen tablet: the stroke gets wider the harder you press, on PDF pages and in the sketch. Switch it off, or choose how strongly the width follows the pressure, in Settings > Drawing; switched off, every stroke has the same width as before. A mouse draws the same width everywhere. A tap with the pen leaves a dot as large as it was pressed, and the width is kept when the notes are exported to PDF (a PDF ink annotation, which has a single width, gets the average).
-
 - **Drag the page with the pen** (or a finger): with the Cursor tool, dragging the page moves it like a hand, in the single-page and continuous views, following the pen exactly. In the single-page view, pulling past the top or bottom of the page turns it, like the wheel (one page per drag). A mouse still selects text. You can turn this off, to select text with the pen too, in Settings > Page scrolling.
-
 - **The split-view pane is remembered.** Whether it is open, its page and its zoom are saved with the document and come back when it is reopened. Closing the pane and opening it again also brings back the page you left it on, instead of the page after the current one.
-
 - **Pasted images travel with the PDF.** Screenshots and snips pasted on a page are saved in the PDF as standard stamp annotations, so they show in any PDF viewer and load on other devices. Images in notes are saved as hidden file attachments on the page of the note, and the note refers to them by name instead of by the path on your computer. When a document is opened on a device that does not have an image yet, it is restored from the PDF. Notes and PDFs saved by earlier versions keep working, and their images are embedded the next time the document is saved. Versions of Lapis without this feature show the images of such notes as missing.
 
 ### Changed
@@ -89,7 +85,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - With several windows open, one window no longer overwrites the settings and recent files saved by another.
 - The pen width, shape, text box style, book cover mode, sidebar tab and flashcard auto-sync are remembered between sessions.
 - View changes such as zoom, night mode and panel visibility are saved as they happen, not only when the document is closed.
-
 - Existing pen strokes, shapes, arrowheads and dots keep their size relative to the page when it is resized or zoomed. Stroke widths are measured in points of the page, as in the exported PDF, so the screen and the export agree. How a new mark gets its size is set in Settings > Drawing.
 - Text on small pages (PDF text boxes and sketch text) is no longer held at a minimum of 6 px, which made it grow relative to the page, and sketch text boxes wrap the same at any zoom.
 - Dots and very short strokes (shorter than a click) are now drawn on PDF pages, as in the sketch. Taps used to leave nothing.

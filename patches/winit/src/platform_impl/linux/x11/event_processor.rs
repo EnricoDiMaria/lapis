@@ -1044,6 +1044,48 @@ impl EventProcessor {
         callback(&self.target, event);
     }
 
+    /// Holds `F28` while the latest pointer input comes from a stylus eraser. Core XInput2 has
+    /// no proximity events, so it changes with the next input from another device.
+    fn xinput2_eraser<T: 'static, F>(&self, event: &XIDeviceEvent, callback: &mut F)
+    where
+        F: FnMut(&RootAEL, Event<T>),
+    {
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use crate::event::KeyEvent;
+        use crate::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
+        use crate::platform_impl::KeyEventExtra;
+        static HELD: AtomicBool = AtomicBool::new(false);
+        let eraser = match self.devices.borrow().get(&DeviceId(event.sourceid as xinput::DeviceId)) {
+            Some(device) => device.eraser,
+            None => return,
+        };
+        if HELD.swap(eraser, Ordering::Relaxed) == eraser {
+            return;
+        }
+        let key = Key::Named(NamedKey::F28);
+        let key_event = KeyEvent {
+            physical_key: PhysicalKey::Code(KeyCode::F28),
+            logical_key: key.clone(),
+            text: None,
+            location: KeyLocation::Standard,
+            state: if eraser { ElementState::Pressed } else { ElementState::Released },
+            repeat: false,
+            platform_specific: KeyEventExtra {
+                text_with_all_modifiers: None,
+                key_without_modifiers: key,
+            },
+        };
+        let event = Event::WindowEvent {
+            window_id: mkwid(event.event as xproto::Window),
+            event: WindowEvent::KeyboardInput {
+                device_id: mkdid(event.deviceid as xinput::DeviceId),
+                event: key_event,
+                is_synthetic: false,
+            },
+        };
+        callback(&self.target, event);
+    }
+
     fn xinput2_button_input<T: 'static, F>(
         &self,
         event: &XIDeviceEvent,
@@ -1063,6 +1105,8 @@ impl EventProcessor {
         if (event.flags & xinput2::XIPointerEmulated) != 0 {
             return;
         }
+
+        self.xinput2_eraser(event, &mut callback);
 
         let event = match event.detail as u32 {
             xlib::Button1 => {
@@ -1109,6 +1153,8 @@ impl EventProcessor {
 
         // Set the timestamp.
         wt.xconn.set_timestamp(event.time as xproto::Timestamp);
+
+        self.xinput2_eraser(event, &mut callback);
 
         let device_id = mkdid(event.deviceid as xinput::DeviceId);
         let window = event.event as xproto::Window;

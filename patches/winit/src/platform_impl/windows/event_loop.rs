@@ -56,7 +56,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_IME_SETCONTEXT, WM_IME_STARTCOMPOSITION, WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_KEYDOWN,
     WM_KEYUP, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP,
     WM_MENUCHAR, WM_MOUSEHWHEEL, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NCACTIVATE, WM_NCCALCSIZE,
-    WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_PAINT, WM_POINTERDOWN, WM_POINTERUP,
+    WM_NCCREATE, WM_NCDESTROY, WM_NCLBUTTONDOWN, WM_PAINT, WM_POINTERDOWN, WM_POINTERLEAVE, WM_POINTERUP,
     WM_POINTERUPDATE, WM_RBUTTONDOWN, WM_RBUTTONUP, WM_SETCURSOR, WM_SETFOCUS, WM_SETTINGCHANGE,
     WM_SIZE, WM_SIZING, WM_SYSCOMMAND, WM_SYSKEYDOWN, WM_SYSKEYUP, WM_TOUCH, WM_WINDOWPOSCHANGED,
     WM_WINDOWPOSCHANGING, WM_XBUTTONDOWN, WM_XBUTTONUP, WNDCLASSEXW, WS_EX_LAYERED,
@@ -2085,6 +2085,7 @@ unsafe fn public_window_callback_inner(
                             })
                         },
                         PT_PEN => {
+                            update_eraser(userdata, window, pointer_info);
                             let mut pen_info = mem::MaybeUninit::uninit();
                             util::GET_POINTER_PEN_INFO.and_then(|GetPointerPenInfo| {
                                 match unsafe {
@@ -2127,6 +2128,14 @@ unsafe fn public_window_callback_inner(
                 unsafe { SkipPointerFrameMessages(pointer_id) };
             }
             result = ProcResult::Value(0);
+        },
+
+        // The pen left detection range: the eraser end is no longer over the window.
+        WM_POINTERLEAVE => {
+            if ERASER_HELD.swap(false, Ordering::Relaxed) {
+                send_eraser_key(userdata, window, false);
+            }
+            result = ProcResult::DefWindowProc(wparam);
         },
 
         WM_NCACTIVATE => {
@@ -2673,4 +2682,50 @@ fn get_pointer_move_kind(
     } else {
         PointerMoveKind::None
     }
+}
+
+static ERASER_HELD: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// Holds `F28` while the pen is inverted (hovering) or erasing (in contact).
+fn update_eraser(
+    userdata: &WindowData,
+    window: HWND,
+    pointer: &windows_sys::Win32::UI::Input::Pointer::POINTER_INFO,
+) {
+    let mut info = mem::MaybeUninit::uninit();
+    let flags = util::GET_POINTER_PEN_INFO.and_then(|GetPointerPenInfo| {
+        match unsafe { GetPointerPenInfo(pointer.pointerId, info.as_mut_ptr()) } {
+            0 => None,
+            _ => Some(unsafe { info.assume_init() }.penFlags),
+        }
+    });
+    let Some(flags) = flags else { return };
+    // PEN_FLAG_INVERTED | PEN_FLAG_ERASER
+    let eraser = flags & (0x2 | 0x4) != 0;
+    if ERASER_HELD.swap(eraser, Ordering::Relaxed) != eraser {
+        send_eraser_key(userdata, window, eraser);
+    }
+}
+
+fn send_eraser_key(userdata: &WindowData, window: HWND, pressed: bool) {
+    use crate::event::{ElementState, KeyEvent};
+    use crate::keyboard::{Key, KeyCode, KeyLocation, NamedKey, PhysicalKey};
+    use crate::platform_impl::KeyEventExtra;
+    let key = Key::Named(NamedKey::F28);
+    let event = KeyEvent {
+        physical_key: PhysicalKey::Code(KeyCode::F28),
+        logical_key: key.clone(),
+        text: None,
+        location: KeyLocation::Standard,
+        state: if pressed { ElementState::Pressed } else { ElementState::Released },
+        repeat: false,
+        platform_specific: KeyEventExtra {
+            text_with_all_modifiers: None,
+            key_without_modifiers: key,
+        },
+    };
+    userdata.send_event(Event::WindowEvent {
+        window_id: RootWindowId(WindowId(window)),
+        event: WindowEvent::KeyboardInput { device_id: DEVICE_ID, event, is_synthetic: false },
+    });
 }

@@ -76,6 +76,18 @@ While a page is still rendering you see a blurry preview of it, which turns shar
 
 Previews are made in the background for the visible pages first, then for nearby ones (up to 48 behind and 112 ahead). Jumping elsewhere moves that window with you. The preview and sidebar thumbnail cache is shared and limited to 64 MB, and the farthest pages are dropped first. Previews are kept in memory only.
 
+### Stylus eraser
+
+Turn a pen that has an eraser end upside down and Lapis selects the **Eraser** on the page and in the sketch, with its usual cursor. Flip it back and your previous tool returns with its color and settings. If you pick another tool while the pen is inverted, that choice is kept.
+
+| System | When it switches |
+| :--- | :--- |
+| Wayland | As the eraser end comes into or leaves the pen's range |
+| Windows (Windows Ink) | When the pen is inverted or erasing, and when it leaves range |
+| X11 | On the eraser's first movement; back on the next movement of the nib or mouse. The driver must list a device whose name contains "eraser" |
+
+macOS is not supported.
+
 ### Thumbnail size
 
 Drag the edge of the left sidebar to resize it. Thumbnails stay compact until their card is twice as wide as the thumbnail. Beyond that they grow with the sidebar, staying at half the card's width and keeping the page's proportions.

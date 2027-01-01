@@ -209,6 +209,8 @@ pub(crate) struct Lapis {
     window_tracker: crate::window_state::WindowTracker,
     /// Width over height of the open document's pages, as the sidebar lays them out.
     sidebar_aspect: Option<f32>,
+    /// Page and sketch tools to return to while the stylus eraser borrows them.
+    tools_before_eraser: Option<(AnnotationTool, SketchTool)>,
     /// Why the open PDF must not be overwritten, if it must not.
     protection: Option<crate::protection::Protection>,
     show_protection_notice: bool,
@@ -505,6 +507,7 @@ impl Lapis {
             window_tracker: crate::window_state::WindowTracker::new(cc.storage),
             protection: None,
             sidebar_aspect: None,
+            tools_before_eraser: None,
             show_protection_notice: false,
             relink_offer: Vec::new(),
             tutorial_session: None,
@@ -957,6 +960,25 @@ impl Lapis {
     }
 
     /// Selects a tool where the user is working: the sketch or the PDF page.
+    /// Switches to the Eraser while the stylus is inverted, on the page and in the sketch.
+    fn sync_stylus_eraser(&mut self, ctx: &egui::Context) {
+        let inverted = ctx.input(|i| i.keys_down.contains(&crate::shortcuts::ERASER_KEY));
+        if inverted && self.tools_before_eraser.is_none() {
+            self.tools_before_eraser = Some((self.annotation_tool, self.sketch.tool));
+            // Assigned directly: `set_tool` would also drop the sketch selection.
+            self.annotation_tool = AnnotationTool::Eraser;
+            self.sketch.tool = SketchTool::Eraser;
+        } else if !inverted && let Some((page, sketch)) = self.tools_before_eraser.take() {
+            // A tool picked in the meantime is kept.
+            if self.annotation_tool == AnnotationTool::Eraser {
+                self.annotation_tool = page;
+            }
+            if self.sketch.tool == SketchTool::Eraser {
+                self.sketch.tool = sketch;
+            }
+        }
+    }
+
     fn choose_tool(&mut self, tool: AnnotationTool) {
         if !self.sketch_focused() {
             self.annotation_tool = tool;

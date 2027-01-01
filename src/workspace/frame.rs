@@ -155,10 +155,17 @@ impl eframe::App for Lapis {
 
     fn ui(&mut self, ui: &mut egui::Ui, _frame: &mut eframe::Frame) {
         self.window_tracker.watch(ui.ctx());
+        self.sync_stylus_eraser(ui.ctx());
         screenshots::translate_cut_and_copy(ui.ctx());
         self.begin_click_guard(ui.ctx());
         self.update_idle_cursor(ui.ctx());
-        if !ui.input(|i| i.pointer.primary_down() || !i.keys_down.is_empty()) {
+        // The stylus eraser is not a held shortcut: it must not keep the gesture open.
+        if !ui.input(|i| {
+            i.pointer.primary_down()
+                || i.keys_down
+                    .iter()
+                    .any(|k| *k != crate::shortcuts::ERASER_KEY)
+        }) {
             self.erase_gesture_page = None;
         }
         self.handle_selection_keys(ui.ctx());

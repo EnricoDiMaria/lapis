@@ -37,6 +37,7 @@
 //! | Stylus button 1 (`BTN_STYLUS`)       | `F25`         |
 //! | Stylus button 2 (`BTN_STYLUS2`)      | `F26`         |
 //! | Stylus button 3 (`BTN_STYLUS3`)      | `F27`         |
+//! | Eraser end in proximity              | `F28`         |
 //!
 //! Buttons still held when the pad or the tool loses its surface are released, so no key stays
 //! stuck.
@@ -77,7 +78,7 @@ use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_seat_v2::{
     self, Event as TabletSeatEvent, ZwpTabletSeatV2,
 };
 use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_tool_v2::{
-    ButtonState as ToolButtonState, Event as TabletToolEvent, ZwpTabletToolV2,
+    ButtonState as ToolButtonState, Event as TabletToolEvent, Type as ToolType, ZwpTabletToolV2,
 };
 use sctk::reexports::protocols::wp::tablet::zv2::client::zwp_tablet_v2::{
     Event as TabletEvent, ZwpTabletV2,
@@ -150,6 +151,7 @@ fn function_key(n: u8) -> Option<(KeyCode, NamedKey)> {
         25 => (KeyCode::F25, NamedKey::F25),
         26 => (KeyCode::F26, NamedKey::F26),
         27 => (KeyCode::F27, NamedKey::F27),
+        28 => (KeyCode::F28, NamedKey::F28),
         _ => return None,
     })
 }
@@ -171,6 +173,9 @@ fn stylus_button_key(code: u32) -> Option<u8> {
         _ => None,
     }
 }
+
+/// Held while the eraser end of a stylus is in proximity.
+const ERASER_KEY: u8 = 28;
 
 /// Report a press or release of function key `n` to the window.
 fn push_function_key(state: &mut WinitState, window_id: WindowId, n: u8, pressed: bool) {
@@ -370,6 +375,8 @@ pub(crate) struct TabletToolState {
     cursor: Arc<TabletToolCursor>,
     /// Function keys of the stylus buttons currently held.
     held_keys: Vec<u8>,
+    /// This tool is the eraser end of a stylus.
+    eraser: bool,
 }
 
 impl TabletToolState {
@@ -387,6 +394,7 @@ impl TabletToolState {
             touch_id: NEXT_TOOL_TOUCH_ID.fetch_add(1, Ordering::Relaxed),
             cursor,
             held_keys: Vec::new(),
+            eraser: false,
         }
     }
 }
@@ -602,6 +610,10 @@ impl Dispatch<ZwpTabletToolV2, (), WinitState> for TabletState {
         };
 
         match event {
+            // Sent once, when the compositor announces the tool.
+            TabletToolEvent::Type { tool_type } => {
+                tool.eraser = tool_type == WEnum::Value(ToolType::Eraser);
+            },
             TabletToolEvent::ProximityIn { serial, surface, .. } => {
                 tool.surface = Some(surface.clone());
                 tool.down = false;
@@ -703,6 +715,15 @@ fn flush_tool(state: &mut WinitState, tool_id: &ObjectId) {
     // Hovering (or just lifted).
     if !tool.down && (entered || dirty || ended) {
         events.push(ToolEvent::CursorMoved);
+    }
+
+    // Before the other events, so the first contact already erases. Released with the
+    // stylus buttons when the tool leaves.
+    if entered && tool.eraser && !tool.held_keys.contains(&ERASER_KEY) {
+        if let Some(surface) = tool.surface.clone() {
+            tool.held_keys.push(ERASER_KEY);
+            push_function_key(state, wayland::make_wid(&surface), ERASER_KEY, true);
+        }
     }
 
     for event in events {

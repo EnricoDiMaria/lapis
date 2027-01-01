@@ -92,6 +92,9 @@ pub struct ShortcutBinding {
     pub pad_key: Option<String>,
 }
 
+/// Held by the patched `winit` while the eraser end of a stylus is in use. Never bindable.
+pub const ERASER_KEY: egui::Key = egui::Key::F28;
+
 /// Names of the keys that the windowing layer reports for the buttons of a graphics tablet
 /// (Linux/Wayland): pad buttons 1-12 are `F13`-`F24`, pen buttons 1-3 are `F25`-`F27`.
 pub fn pad_key_label(name: &str) -> Option<String> {
@@ -450,7 +453,7 @@ pub fn capture_shortcut(ui: &egui::Ui) -> Option<Capture> {
             } = ev
             {
                 let name = key.name();
-                if is_modifier_key_name(name) {
+                if is_modifier_key_name(name) || *key == ERASER_KEY {
                     continue;
                 }
                 let ctrl = modifiers.ctrl || modifiers.command;

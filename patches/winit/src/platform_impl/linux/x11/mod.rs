@@ -974,6 +974,8 @@ fn mkdid(w: xinput::DeviceId) -> crate::event::DeviceId {
 #[derive(Debug)]
 pub struct Device {
     _name: String,
+    /// The eraser end of a stylus, which X11 drivers list as a device of its own.
+    eraser: bool,
     scroll_axes: Vec<(i32, ScrollAxis)>,
     // For master devices, this is the paired device (pointer <-> keyboard).
     // For slave devices, this is the master.
@@ -1018,7 +1020,8 @@ impl Device {
         }
 
         let mut device =
-            Device { _name: name.into_owned(), scroll_axes, attachment: info.attachment };
+            Device { eraser: name.to_ascii_lowercase().contains("eraser"),
+            _name: name.into_owned(), scroll_axes, attachment: info.attachment };
         device.reset_scroll_position(info);
         device
     }
