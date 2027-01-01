@@ -483,9 +483,31 @@ impl Lapis {
         }
     }
 
+    /// Rows of the continuous view above `page`.
+    fn visible_rows_before(&self, page: u32) -> f32 {
+        (1..page)
+            .filter(|p| !self.hidden_pages.contains(p))
+            .count() as f32
+    }
+
+    /// The continuous view scrolls by row, so after pages above the current one are hidden or
+    /// shown, move the scroll with it. `rows_before` is its row before the change.
+    fn keep_current_page_in_place(&mut self, rows_before: f32) {
+        if self.view_mode != ViewMode::Continuous {
+            return;
+        }
+        let pitch = self.last_layout.1 + CONTINUOUS_GAP;
+        let off = self.pdf_scroll_offset;
+        self.continuous_scroll_to_page = Some(self.current_page);
+        // Where the view sits relative to the top of the current page.
+        self.mode_switch_offset = Some(egui::vec2(off.x, off.y - rows_before * pitch));
+    }
+
     pub(super) fn toggle_hide_page(&mut self, page: u32, ctx: &egui::Context) {
+        let rows_before = self.visible_rows_before(self.current_page);
         if self.hidden_pages.contains(&page) {
             self.hidden_pages.remove(&page);
+            self.keep_current_page_in_place(rows_before);
             self.save_session_state();
         } else {
             // Prevent hiding every single page in the document
@@ -507,6 +529,8 @@ impl Lapis {
                 if let Some(target) = next_vis {
                     self.go_to_page(target, ctx);
                 }
+            } else {
+                self.keep_current_page_in_place(rows_before);
             }
         }
     }

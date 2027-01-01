@@ -2186,3 +2186,68 @@ fn annotations_an_editor_kept_are_not_duplicated() {
     assert!(crate::notes::read_trailing_doc_id(&pdf).is_none());
     assert_eq!(crate::notes::load_doc_data(&pdf).annotations[&1], all);
 }
+
+#[test]
+fn hiding_another_page_keeps_the_reader_on_the_same_page() {
+    use crate::test_support::isolated_dir;
+    let root = isolated_dir!(hiding_another_page_keeps_the_reader_on_the_same_page);
+    let pdf = root.join("pages.pdf");
+    crate::notes::tests::write_save_fixture_pdf(&pdf, 20, 0, false);
+    let ctx = egui::Context::default();
+    let mut app = Lapis::new(&eframe::CreationContext::_new_kittest(ctx.clone()), None);
+    assert!(app.open_pdf(pdf, &ctx));
+
+    let mut frame = eframe::Frame::_new_kittest();
+    let mut run = |app: &mut Lapis| {
+        for _ in 0..12 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1200.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| eframe::App::ui(app, ui, &mut frame));
+            output.textures_delta.clear();
+        }
+    };
+
+    for mode in [ViewMode::Continuous, ViewMode::SinglePage, ViewMode::TwoPage] {
+        app.hidden_pages.clear();
+        app.set_view_mode(mode);
+        app.go_to_page(1, &ctx);
+        run(&mut app);
+        app.go_to_page(10, &ctx);
+        run(&mut app);
+        assert_eq!(app.current_page, 10, "{mode:?}: setup");
+
+        // Before, after and next to the current page, then showing one again.
+        for page in [8, 2, 15, 9, 11, 8] {
+            // As after scrolling by hand: nothing holds the page in place.
+            app.jump_lock_y = None;
+            app.toggle_hide_page(page, &ctx);
+            run(&mut app);
+            assert_eq!(app.current_page, 10, "{mode:?}: toggled page {page}");
+        }
+
+        // Hiding the current page moves forward.
+        app.toggle_hide_page(10, &ctx);
+        run(&mut app);
+        assert_eq!(app.current_page, 12, "{mode:?}: next visible");
+    }
+
+    // With nothing visible after it, it moves back.
+    for mode in [ViewMode::Continuous, ViewMode::SinglePage] {
+        app.hidden_pages.clear();
+        app.set_view_mode(mode);
+        app.go_to_page(20, &ctx);
+        run(&mut app);
+        app.jump_lock_y = None;
+        app.toggle_hide_page(19, &ctx);
+        run(&mut app);
+        assert_eq!(app.current_page, 20, "{mode:?}: before the last page");
+        app.toggle_hide_page(20, &ctx);
+        run(&mut app);
+        assert_eq!(app.current_page, 18, "{mode:?}: previous visible");
+    }
+}

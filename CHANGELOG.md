@@ -59,6 +59,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Hiding or showing another page no longer moves you off the current page in continuous view.
 - Jumping or scrolling fast no longer leaves the previous page on screen while the new one renders.
 - Tool pointers, including the eraser circle, have black and white rims and stay visible on light and dark pages.
 - Peeking under one occlusion tape no longer makes the others flash, and removing a revealed tape no longer reveals the next one.

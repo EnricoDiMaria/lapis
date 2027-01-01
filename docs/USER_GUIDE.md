@@ -76,6 +76,10 @@ While a page is still rendering you see a blurry preview of it, which turns shar
 
 Previews are made in the background for the visible pages first, then for nearby ones (up to 48 behind and 112 ahead). Jumping elsewhere moves that window with you. The preview and sidebar thumbnail cache is shared and limited to 48 MB, and the farthest pages are dropped first. Previews are kept in memory only.
 
+### Hiding pages
+
+Hiding or showing any other page leaves you on the page you are reading. If you hide the current page, Lapis moves to the next visible page, or to the previous one when none follows. At least one page always stays visible.
+
 ### Read-only PDFs
 
 The top bar shows **Read-only** next to the title when Lapis must not overwrite a PDF:
