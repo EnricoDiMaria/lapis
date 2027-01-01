@@ -74,7 +74,11 @@ Matching needs the local backup, so it works only on the computer where you wrot
 
 While a page is still rendering you see a blurry preview of it, which turns sharp in place. If even the preview is not ready, a blank page with its number appears, so you always know where you are.
 
-Previews are made in the background for the visible pages first, then for nearby ones (up to 48 behind and 112 ahead). Jumping elsewhere moves that window with you. The preview and sidebar thumbnail cache is shared and limited to 48 MB, and the farthest pages are dropped first. Previews are kept in memory only.
+Previews are made in the background for the visible pages first, then for nearby ones (up to 48 behind and 112 ahead). Jumping elsewhere moves that window with you. The preview and sidebar thumbnail cache is shared and limited to 64 MB, and the farthest pages are dropped first. Previews are kept in memory only.
+
+### Thumbnail size
+
+Drag the edge of the left sidebar to resize it. Thumbnails stay compact until their card is twice as wide as the thumbnail. Beyond that they grow with the sidebar, staying at half the card's width and keeping the page's proportions.
 
 ### Hiding pages
 

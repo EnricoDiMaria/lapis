@@ -21,7 +21,7 @@ use render::{RenderRequest, RenderWorkers, WorkerMsg, scale_key};
 
 const THUMB_SCALE: f32 = 0.22;
 const PAGE_CACHE_BYTES: usize = 384 * 1024 * 1024;
-const THUMBNAIL_CACHE_BYTES: usize = 48 * 1024 * 1024;
+const THUMBNAIL_CACHE_BYTES: usize = 64 * 1024 * 1024;
 /// Pages pre-rendered around the current one, mostly ahead. At 256 px a preview is at most
 /// 256 KiB, so the whole window fits in the budget however long the document is.
 const PREVIEWS_BEHIND: u32 = 48;
@@ -124,6 +124,8 @@ struct SidebarRows {
     lo: usize,
     hi: usize,
     mid: usize,
+    /// Long side of their thumbnails in pixels; 0 for the usual small preview.
+    side: u32,
 }
 
 struct PageRequest {
@@ -147,6 +149,7 @@ pub(crate) struct Viewer {
     links: HashMap<u32, Vec<PdfLinkZone>>,
     last_page_request: Option<PageRequest>,
     sidebar: Option<SidebarRows>,
+    sidebar_side: u32,
     preview_view: Option<(RenderView, bool)>,
     last_preview_request: Option<(RenderView, Option<SidebarRows>, bool)>,
 }
@@ -300,6 +303,7 @@ impl Viewer {
                 pages,
                 dark_mode,
                 urgent: 0,
+                large: None,
             });
         }
     }
@@ -322,10 +326,22 @@ impl Viewer {
             lo: first_row.saturating_sub(3),
             hi: (end_row + 3).min(total_pages as usize),
             mid: (first_row + end_row) / 2,
+            side: self.sidebar_side,
         });
         if let Some((view, _)) = self.preview_view {
             self.request_previews(view, dark_mode);
         }
+    }
+
+    /// The long side, in screen pixels, that the sidebar draws its thumbnails at. Takes effect
+    /// with the next `request_thumbnails`.
+    pub(crate) fn set_thumbnail_size(&mut self, pixels: f32) {
+        // Steps avoid rendering again for every pixel of a resize.
+        self.sidebar_side = match pixels {
+            p if p <= 280.0 => 0,
+            p if p <= 512.0 => 512,
+            _ => 768,
+        };
     }
 
     /// Replaces the preview queue when the viewport moves: visible pages and neighbors, then
@@ -343,12 +359,16 @@ impl Viewer {
         let mut queued = std::collections::HashSet::new();
         let mut pages = Vec::new();
         // Sidebar rows need a preview even when a sharp render is cached.
+        let rows = self.sidebar;
         let mut push = |page: u32, sharp_is_enough: bool| {
+            let side = rows
+                .filter(|r| (r.lo..r.hi).contains(&(page.saturating_sub(1) as usize)))
+                .map_or(0, |r| r.side);
             let cached = self
                 .thumbnails
                 .entries
                 .get(&page)
-                .is_some_and(|entry| entry.key == u32::from(dark_mode))
+                .is_some_and(|entry| entry.key % 2 == u32::from(dark_mode) && entry.key / 2 >= side)
                 || sharp_is_enough
                     && self
                         .pages
@@ -389,6 +409,10 @@ impl Viewer {
                 pages,
                 dark_mode,
                 urgent,
+                large: self
+                    .sidebar
+                    .filter(|rows| rows.side > 0)
+                    .map(|rows| (rows.lo as i32..rows.hi as i32, rows.side)),
             });
         }
     }
@@ -419,6 +443,7 @@ impl Viewer {
             let dims = (w as u32, h as u32);
             self.links.insert(page, result.links);
 
+            let result_key = result.scale_key * 2 + u32::from(result.dark_mode);
             if result.is_thumb {
                 if let Some(workers) = &self.workers {
                     workers.gate.preview_received();
@@ -432,12 +457,11 @@ impl Viewer {
                     egui::TextureOptions::LINEAR,
                 );
                 self.thumbnails
-                    .insert(page, (handle, dims), u32::from(result.dark_mode));
+                    .insert(page, (handle, dims), result_key);
                 self.evict_thumbnails(view, THUMBNAIL_CACHE_BYTES);
                 continue;
             }
 
-            let result_key = result.scale_key * 2 + u32::from(result.dark_mode);
             // A superseded request may finish after the viewport changes.
             if let Some(last) = &self.last_page_request
                 && last.wanted.contains(&page)

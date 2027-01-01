@@ -501,6 +501,8 @@ impl Lapis {
         self.continuous_scroll_to_page = Some(self.current_page);
         // Where the view sits relative to the top of the current page.
         self.mode_switch_offset = Some(egui::vec2(off.x, off.y - rows_before * pitch));
+        // A fresh scroll state: the old content height would pull the view back from a new end.
+        self.scroll_epoch = self.scroll_epoch.wrapping_add(1);
     }
 
     pub(super) fn toggle_hide_page(&mut self, page: u32, ctx: &egui::Context) {

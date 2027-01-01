@@ -2240,8 +2240,26 @@ fn hiding_another_page_keeps_the_reader_on_the_same_page() {
     for mode in [ViewMode::Continuous, ViewMode::SinglePage] {
         app.hidden_pages.clear();
         app.set_view_mode(mode);
+        // Let the view take in the restored pages before jumping to the end.
+        run(&mut app);
         app.go_to_page(20, &ctx);
         run(&mut app);
+        // Showing a page again makes the document longer than in the previous frame.
+        // Where the view sits relative to the top of page 20, which must not change.
+        let within = |app: &Lapis| {
+            let above = (1..20).filter(|p| !app.hidden_pages.contains(p)).count() as f32;
+            app.pdf_scroll_offset.y - above * (app.last_layout.1 + CONTINUOUS_GAP)
+        };
+        for page in [5, 5] {
+            let before = within(&app);
+            app.jump_lock_y = None;
+            app.toggle_hide_page(page, &ctx);
+            run(&mut app);
+            assert_eq!(app.current_page, 20, "{mode:?}: toggled page {page} at the end");
+            if mode == ViewMode::Continuous {
+                assert!((within(&app) - before).abs() < 2.0, "the view moved: {page}");
+            }
+        }
         app.jump_lock_y = None;
         app.toggle_hide_page(19, &ctx);
         run(&mut app);

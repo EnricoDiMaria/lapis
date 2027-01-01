@@ -54,6 +54,7 @@ Each PDF page can have its own notes, annotations, audio references, transcript 
 - **Page templates per file** — Each PDF remembers the blank page style you last picked for it.
 - **Hold to snap** — Rest at the end of a stroke to get a clean line, rectangle, ellipse or triangle.
 - **Hides pages without losing your place** — Hiding another page keeps the current one in view.
+- **Resizable thumbnails** — Widen the sidebar to see larger page thumbnails.
 - **Keeps up with fast scrolling** — Low-resolution previews fill in until each page is sharp, even in very long PDFs.
 - **Recovers your notes** — If another editor removes Lapis data from a PDF, notes come back from the local backup; after a rename, Lapis asks first.
 - **Read-only PDFs** — Encrypted, write-protected or locked files are marked and never overwritten; save an editable copy when you need one.

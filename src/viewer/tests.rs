@@ -59,6 +59,7 @@ impl Viewer {
                     scale: 0.25,
                     dark_mode: false,
                     urgent: 1,
+                    large: None,
                 })
                 .unwrap();
             loop {
@@ -248,6 +249,7 @@ fn render_workers_send_the_page_image_before_text_and_render_thumbnails_separate
             pages: vec![0],
             dark_mode: true,
             urgent: 1,
+            large: None,
         })
         .unwrap();
     let WorkerMsg::Page(image) = results.recv_timeout(timeout).unwrap() else {
@@ -268,6 +270,7 @@ fn render_workers_send_the_page_image_before_text_and_render_thumbnails_separate
             pages: vec![0],
             dark_mode: false,
             urgent: 1,
+            large: None,
         })
         .unwrap();
     let WorkerMsg::Page(thumbnail) = results.recv_timeout(timeout).unwrap() else {
@@ -283,6 +286,7 @@ fn render_workers_send_the_page_image_before_text_and_render_thumbnails_separate
             pages: vec![0],
             dark_mode: false,
             urgent: 1,
+            large: None,
         })
         .unwrap();
     let WorkerMsg::Page(capped) = results.recv_timeout(timeout).unwrap() else {
@@ -330,4 +334,17 @@ fn previews_stay_in_a_bounded_window_and_follow_jumps() {
         assert_eq!(pages[0], current as i32 - 1);
         assert_eq!(pages.len(), (1 + PREVIEWS_BEHIND + PREVIEWS_AHEAD) as usize);
     }
+}
+
+#[test]
+fn large_sidebar_thumbnails_are_rendered_again_at_the_new_size() {
+    let mut viewer = Viewer::default();
+    let (_, thumbnails, _) = connect_workers(&mut viewer);
+    viewer.request_previews(test_view(), false);
+    let _ = thumbnails.try_recv().unwrap();
+    viewer.request_thumbnails(8, 3, 5, false);
+    assert_eq!(thumbnails.try_recv().unwrap().large, None);
+    viewer.set_thumbnail_size(400.0);
+    viewer.request_thumbnails(8, 3, 5, false);
+    assert_eq!(thumbnails.try_recv().unwrap().large, Some((0..8, 512)));
 }

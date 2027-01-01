@@ -319,6 +319,7 @@ impl Lapis {
         self.last_external_merge = None;
         self.pending_signed_page_op = None;
         self.pdf_path = path.clone();
+        self.sidebar_aspect = None;
         self.protection = self
             .tutorial_session
             .is_none()

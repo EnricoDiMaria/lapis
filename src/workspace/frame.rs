@@ -1421,7 +1421,18 @@ impl eframe::App for Lapis {
 
                     match self.sidebar_tab {
                         SidebarTab::Thumbnails => {
-                            let row_h = 116.0; // Compact row height
+                            // Thumbnails keep the compact size until their card is twice as
+                            // wide, then grow with it and stay at half its width.
+                            let aspect = self.sidebar_aspect.unwrap_or(595.0 / 842.0);
+                            let compact_w = (86.0 * aspect).min(146.0);
+                            let card_w = (ui.available_width() - 14.0).max(90.0);
+                            let grow = (card_w / (2.0 * compact_w)).max(1.0);
+                            let thumb_w = compact_w * grow;
+                            // The image area plus the card's footer and spacing.
+                            let row_h = 86.0 * grow + 30.0;
+                            let long_side = thumb_w.max(thumb_w / aspect);
+                            self.viewer
+                                .set_thumbnail_size(long_side * ui.ctx().pixels_per_point());
                             let total = self.total_pages as usize;
                             let mut thumb_rows: Option<(usize, usize)> = None;
                             let avail_h = ui.available_height();
@@ -1444,6 +1455,17 @@ impl eframe::App for Lapis {
                                 .id_salt("thumbs_scroll")
                                 .auto_shrink([false, false]);
 
+                            // Keep the same rows in view when a resize changes their height.
+                            let scroll_id = ui.make_persistent_id("thumb_scroll_state");
+                            let previous: Option<(f32, f32)> =
+                                ui.ctx().data(|d| d.get_temp(scroll_id));
+                            if let Some((offset, old_row_h)) = previous
+                                && (old_row_h - row_h).abs() > 0.1
+                            {
+                                thumb_scroll =
+                                    thumb_scroll.vertical_scroll_offset(offset * row_h / old_row_h);
+                            }
+
                             if scroll_sidebar_to_current || page_just_changed {
                                 let max_offset = (total as f32 * row_h - avail_h).max(0.0);
 
@@ -1464,7 +1486,7 @@ impl eframe::App for Lapis {
                                 i.pointer.interact_pos().or_else(|| i.pointer.hover_pos())
                             });
 
-                            thumb_scroll.show_rows(ui, row_h, total, |ui, row_range| {
+                            let shown = thumb_scroll.show_rows(ui, row_h, total, |ui, row_range| {
                                 thumb_rows = Some((row_range.start, row_range.end));
                                 let avail_w = ui.available_width();
 
@@ -1485,7 +1507,7 @@ impl eframe::App for Lapis {
                                         egui::Sense::hover(),
                                     );
 
-                                    let card_w = (avail_w - 14.0).clamp(90.0, 156.0);
+                                    let card_w = (avail_w - 14.0).max(90.0);
                                     let card_h = row_h - 6.0;
                                     let card_rect = egui::Rect::from_center_size(
                                         row_rect.center(),
@@ -1564,7 +1586,8 @@ impl eframe::App for Lapis {
 
                                     if let Some((tex, (tw, th))) = self.viewer.thumbnail(p) {
                                         let ar = (*tw as f32 / (*th as f32).max(1.0)).max(0.1);
-                                        let mut w = img_rect.width();
+                                        self.sidebar_aspect.get_or_insert(ar);
+                                        let mut w = img_rect.width().min(thumb_w);
                                         let mut h = w / ar;
                                         if h > img_rect.height() {
                                             h = img_rect.height();
@@ -1899,6 +1922,9 @@ impl eframe::App for Lapis {
                                     }
                                 }
                             });
+
+                            ui.ctx()
+                                .data_mut(|d| d.insert_temp(scroll_id, (shown.state.clamped_offset().y, row_h)));
 
                             let drag_released = ui.input(|i| i.pointer.any_released());
                             if drag_released {

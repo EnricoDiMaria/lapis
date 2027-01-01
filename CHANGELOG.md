@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Resizable thumbnails:** once a thumbnail card is twice as wide as its thumbnail, widening the sidebar enlarges the thumbnails, keeping their proportions and rendering them sharper.
 - **Page previews while scrolling:** a low-resolution draft of each page is prepared in the background around where you are, and shown until the sharp render is ready. Memory use is bounded for large PDFs.
 - **Default tool settings** in Settings > Drawing: colors per tool, shape, text style, and sketch color, thickness and paper.
 - **Read-only PDFs:** encrypted, write-protected and locked files are detected on open and marked **Read-only** in the top bar. Lapis leaves them unchanged and keeps your work in the local backup. **Save as copy** makes an editable, unencrypted copy.

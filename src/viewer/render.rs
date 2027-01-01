@@ -51,6 +51,8 @@ pub(super) struct RenderRequest {
     pub(super) dark_mode: bool,
     /// Leading previews that do not wait for sharp pages (unused by the page worker).
     pub(super) urgent: usize,
+    /// Thumbnails shown large: page indices and the long side in pixels to render them at.
+    pub(super) large: Option<(std::ops::Range<i32>, u32)>,
 }
 
 /// Scheduling state shared by the two workers and the UI.
@@ -160,7 +162,7 @@ pub(crate) fn render_to_image(
     scale: f32,
     dark_mode: bool,
 ) -> Option<((f32, f32), egui::ColorImage, Vec<PdfLinkZone>)> {
-    render_page(doc, idx, scale, dark_mode, false)
+    render_page(doc, idx, scale, dark_mode, false, None)
 }
 
 fn render_page(
@@ -169,12 +171,15 @@ fn render_page(
     scale: f32,
     dark_mode: bool,
     thumbnail: bool,
+    large_side: Option<u32>,
 ) -> Option<((f32, f32), egui::ColorImage, Vec<PdfLinkZone>)> {
     let page = doc.load_page(idx).ok()?;
     let b = page.bounds().ok()?;
     let pw = b.x1 - b.x0;
     let ph = b.y1 - b.y0;
-    let scale = if thumbnail {
+    let scale = if let Some(side) = large_side {
+        side as f32 / pw.max(ph)
+    } else if thumbnail {
         scale.min(MAX_THUMBNAIL_SIDE / pw.max(ph))
     } else {
         scale
@@ -284,12 +289,17 @@ fn spawn_worker(
                     Err(TryRecvError::Disconnected) => break 'outer,
                     Err(TryRecvError::Empty) => {}
                 }
+                let large_side = req
+                    .large
+                    .as_ref()
+                    .filter(|(pages, _)| pages.contains(&idx))
+                    .map(|(_, side)| *side);
                 if let Some((page_pt, image, links)) =
-                    render_page(&doc, idx, req.scale, req.dark_mode, is_thumb)
+                    render_page(&doc, idx, req.scale, req.dark_mode, is_thumb, large_side)
                 {
                     let res = RenderResult {
                         page_idx: idx,
-                        scale_key: key,
+                        scale_key: if is_thumb { large_side.unwrap_or(0) } else { key },
                         page_pt,
                         image,
                         is_thumb,

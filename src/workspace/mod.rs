@@ -207,6 +207,8 @@ struct ImageDrag {
 pub(crate) struct Lapis {
     show_tutorial_offer: bool,
     window_tracker: crate::window_state::WindowTracker,
+    /// Width over height of the open document's pages, as the sidebar lays them out.
+    sidebar_aspect: Option<f32>,
     /// Why the open PDF must not be overwritten, if it must not.
     protection: Option<crate::protection::Protection>,
     show_protection_notice: bool,
@@ -502,6 +504,7 @@ impl Lapis {
             show_tutorial_offer,
             window_tracker: crate::window_state::WindowTracker::new(cc.storage),
             protection: None,
+            sidebar_aspect: None,
             show_protection_notice: false,
             relink_offer: Vec::new(),
             tutorial_session: None,
